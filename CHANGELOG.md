@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-11-28 — v0.3.0
+- YouTube research with the teacher's favourite channels (premium flags, needs `VEL_YOUTUBE_API_KEY`).
+- RAG librarian over lessons and scraped pages: API, admin page, audited for future billing.
+- New blocks: `video`, `match`, `fill_blank`; narrated mode in English, Hindi and Gujarati.
+- 10 designs (studio, reels, neon, chalkboard, notebook, magazine, glass, comic, minimal, terminal), switchable per viewer; bundled OFL fonts.
+
 ## 2026-11-28 — v0.2.1 (audit fixes)
 - Reliability: a bad inbox folder is parked and never blocks the queue. Runs send a heartbeat so long jobs are not picked up twice. Failed scrapes are retried after 1 day. The scraper client is closed after every run. Missing lesson files return a 404.
 - Security: refuses to start in production with default secrets. Suspended institutions are locked out. Login is throttled (10 failures per 15 minutes). Uploads use unique temp files. The scraper checks the connected address (DNS-rebinding guard).

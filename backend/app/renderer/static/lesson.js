@@ -451,7 +451,7 @@
     $$(".reveal", sec).forEach((r) => (io ? io.observe(r) : r.classList.add("in")));
     setTimeout(() => $$(".reveal", sec).forEach((r) => r.classList.add("in")), 2500); // never leave content hidden
     requestAnimationFrame(() => sec._showHooks.forEach((h) => { try { h(); } catch (e) { console.error(e); } }));
-    document.body.classList.remove("side-open"); window.scrollTo({ top: 0, behavior: first ? "auto" : "smooth" }); first = false;
+    document.body.classList.remove("side-open"); window.scrollTo({ top: 0, behavior: first ? "auto" : "smooth" }); main.scrollTop = 0; first = false;
     store.set("cur", cur); history.replaceState(null, "", "#" + sec.id);
   }
   function go(d) { show(cur + d); if (speaking) narrate(true); }
@@ -469,6 +469,14 @@
   $("#fontDown").onclick = () => { fs = Math.max(13, fs - 1); applyFs(); store.set("fs", fs); };
   $("#fontUp").onclick = () => { fs = Math.min(22, fs + 1); applyFs(); store.set("fs", fs); };
   $("#presentBtn").onclick = () => document.body.classList.toggle("present");
+  const pick = $("#designPick"), designs = Array.from(pick.options).map((o) => o.value);
+  const setDesign = (d) => {
+    if (!designs.includes(d)) return;
+    document.documentElement.setAttribute("data-design", d); pick.value = d; store.set("design", d);
+    if (window.Plotly) setTimeout(() => $$(".js-plotly-plot").forEach((p) => { Plotly.relayout(p, { "font.color": cssVar("--ink") }); Plotly.Plots.resize(p); }), 50);
+  };
+  setDesign(new URLSearchParams(location.search).get("design") || store.get("design", document.documentElement.dataset.design));
+  pick.onchange = (e) => setDesign(e.target.value);
   $("#narrateBtn").onclick = () => narrate(!speaking);
   $("#narrateLang").value = store.get("lang", "en-IN");
   $("#narrateLang").onchange = (e) => { store.set("lang", e.target.value); if (speaking) narrate(true); };

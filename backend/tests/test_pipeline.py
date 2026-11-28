@@ -80,8 +80,18 @@ def test_renderer_escapes_script_breakout():
 
 def test_standalone_render_inlines_assets():
     spec = LessonSpec.model_validate_json(GALLERY.read_text())
-    html = render_lesson(spec, inline=True)
+    html = render_lesson(spec, inline=True, design="chalkboard")
     assert "/static/" not in html and "url(fonts/" not in html and "Plotly" in html
+    assert 'data-design="chalkboard"' in html and "VEL Hand" in html
+
+
+def test_designs_are_selectable_and_unknown_falls_back():
+    from app.renderer.render import DESIGNS
+    spec = LessonSpec.model_validate_json(GALLERY.read_text())
+    assert len(DESIGNS) == 10
+    assert 'data-design="studio"' in render_lesson(spec, design="<script>")
+    html = render_lesson(spec, design="reels")
+    assert 'data-design="reels"' in html and all(f'value="{d}"' in html for d in DESIGNS)
 
 
 # ----------------------------------------------------------------------------- LLM wiring (fake provider)

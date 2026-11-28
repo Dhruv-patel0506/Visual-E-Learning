@@ -1,0 +1,109 @@
+/* 10 learning designs over the same LessonSpec. Selected by <html data-design="...">.
+   Light designs change type, shape and accents and still follow the light/dark toggle;
+   dark-native designs (neon, chalkboard, terminal, reels) set their own palette. */
+
+/* Bundled handwriting fonts (SIL OFL 1.1, via @fontsource) so designs look the same on every device */
+@font-face{font-family:"VEL Hand";font-weight:400;font-display:swap;src:url(fonts/caveat-latin-400-normal.woff2) format("woff2")}
+@font-face{font-family:"VEL Hand";font-weight:700;font-display:swap;src:url(fonts/caveat-latin-700-normal.woff2) format("woff2")}
+@font-face{font-family:"VEL Comic";font-weight:400;font-display:swap;src:url(fonts/comic-neue-latin-400-normal.woff2) format("woff2")}
+@font-face{font-family:"VEL Comic";font-weight:700;font-display:swap;src:url(fonts/comic-neue-latin-700-normal.woff2) format("woff2")}
+.section{scroll-margin-top:84px}
+.tb-btn{white-space:nowrap}
+
+/* 1. studio — the reference tutorial look (lesson.css defaults) */
+
+/* 2. reels — short-form vertical: one idea per screen, swipe/scroll-snap, bold captions */
+[data-design="reels"]{--bg:#0b0b12;--surface:#161624;--surface-2:#222236;--ink:#fff;--ink-2:#c9c9e0;--ink-3:#8a8aa8;--line:#2c2c44;
+  --accent:#ff3d71;--accent-2:#ffb800;--accent-3:#00e0a4;--accent-4:#7c5cff;--radius:22px;--shadow:0 10px 40px rgba(0,0,0,.5)}
+[data-design="reels"] body{background:radial-gradient(1200px 600px at 50% -10%,#2a1446 0%,var(--bg) 60%)}
+[data-design="reels"] .sidebar{display:none}
+[data-design="reels"] main{margin-left:0;padding:58px 0 0;height:100vh;overflow-y:auto;scroll-snap-type:y mandatory}
+[data-design="reels"] .section{max-width:560px}
+[data-design="reels"] .section.active>*{min-height:calc(100vh - 58px);scroll-snap-align:start;display:flex;flex-direction:column;justify-content:center;padding:28px 18px;margin:0}
+[data-design="reels"] .mod-head{flex-direction:column;text-align:center}
+[data-design="reels"] .mod-head h1{font-size:2.4rem;font-weight:900;letter-spacing:-.02em;background:linear-gradient(90deg,#fff,#ffb3c8);-webkit-background-clip:text;background-clip:text;color:transparent}
+[data-design="reels"] h2{font-size:1.6rem;font-weight:900;justify-content:center;text-align:center}
+[data-design="reels"] h2::before{display:none}
+[data-design="reels"] .card,[data-design="reels"] .mini,[data-design="reels"] .lab{border:0;background:var(--surface)}
+[data-design="reels"] .lab,[data-design="reels"] .stepper{grid-template-columns:1fr}
+[data-design="reels"] .grid.g3{grid-template-columns:1fr}
+[data-design="reels"] .mod-badge{width:96px;height:96px;font-size:44px;border-radius:50%;background:linear-gradient(135deg,var(--accent),var(--accent-4))}
+
+/* 3. neon — dark tech, glowing accents */
+[data-design="neon"]{--bg:#05060f;--surface:#0d1022;--surface-2:#151a33;--ink:#e8ecff;--ink-2:#a9b1d6;--ink-3:#6b7399;--line:#1f2547;
+  --accent:#22d3ee;--accent-2:#f472b6;--accent-3:#4ade80;--accent-4:#a78bfa;--shadow:0 0 0 1px #1f2547,0 0 30px rgba(34,211,238,.08)}
+[data-design="neon"] body{background:linear-gradient(180deg,#05060f,#0a0b1e)}
+[data-design="neon"] h1,[data-design="neon"] h2{text-shadow:0 0 18px color-mix(in srgb,var(--accent) 55%,transparent)}
+[data-design="neon"] h2::before{box-shadow:0 0 12px var(--accent)}
+[data-design="neon"] .card:hover,[data-design="neon"] .mini:hover{box-shadow:0 0 0 1px var(--accent),0 0 24px rgba(34,211,238,.25)}
+[data-design="neon"] .btn{box-shadow:0 0 16px color-mix(in srgb,var(--accent) 50%,transparent)}
+
+/* 4. chalkboard — classroom board, chalk lettering */
+[data-design="chalkboard"]{--bg:#1f3b2d;--surface:#24473a;--surface-2:#2c5445;--ink:#f4f1e8;--ink-2:#d9d4c4;--ink-3:#a8b5a8;--line:#3d6656;
+  --accent:#ffe27a;--accent-2:#ff9f80;--accent-3:#9ee6a0;--accent-4:#9fd3ff;--radius:6px;--shadow:none}
+[data-design="chalkboard"] body{background:#1f3b2d repeating-linear-gradient(115deg,rgba(255,255,255,.015) 0 2px,transparent 2px 7px);
+  font-family:"VEL Comic","Chalkboard SE",cursive}
+[data-design="chalkboard"] h1,[data-design="chalkboard"] h2,[data-design="chalkboard"] h3,[data-design="chalkboard"] .brand{font-family:"VEL Hand",cursive;font-size:1.3em;letter-spacing:.01em}
+[data-design="chalkboard"] .topbar,[data-design="chalkboard"] .sidebar{background:#183126;border-color:#3d6656}
+[data-design="chalkboard"] .card,[data-design="chalkboard"] .mini{border:2px dashed rgba(244,241,232,.35)}
+[data-design="chalkboard"] .lab-canvas,[data-design="chalkboard"] .svg-wrap{background:transparent}
+
+/* 5. notebook — lined paper, handwritten headings, sticky-note callouts */
+[data-design="notebook"]{--accent:#3b6fd8;--accent-4:#d8513b;--radius:4px;--shadow:2px 3px 0 rgba(0,0,0,.08)}
+[data-design="notebook"]:not([data-theme="dark"]) body{background:#fffdf6 repeating-linear-gradient(#fffdf6 0 31px,#d9e4f5 31px 32px)}
+[data-design="notebook"] main{background:linear-gradient(90deg,transparent 46px,#f3b3b3 46px 48px,transparent 48px)}
+[data-design="notebook"] h1,[data-design="notebook"] h2,[data-design="notebook"] h4{font-family:"VEL Hand",cursive;font-size:1.35em}
+[data-design="notebook"] h2::before{display:none}
+[data-design="notebook"] .callout{background:#fff4a8;color:#1d1d1d;border:0;transform:rotate(-.6deg);box-shadow:3px 4px 0 rgba(0,0,0,.12)}
+[data-design="notebook"] .callout.warn{background:#ffd3b0}[data-design="notebook"] .callout.teach{background:#cfe8ff}
+
+/* 6. magazine — editorial serif, generous whitespace */
+[data-design="magazine"]{--accent:#c2410c;--accent-4:#1e3a8a;--radius:2px;--shadow:none}
+[data-design="magazine"] body{font-family:Georgia,"Iowan Old Style","Times New Roman",serif}
+[data-design="magazine"] .section{max-width:860px}
+[data-design="magazine"] .mod-head h1{font-size:3rem;font-weight:400;letter-spacing:-.01em}
+[data-design="magazine"] h2{font-weight:400;font-style:italic;border-bottom:1px solid var(--line);padding-bottom:8px}
+[data-design="magazine"] h2::before{display:none}
+[data-design="magazine"] .card > p:first-of-type::first-letter{float:left;font-size:3.2em;line-height:.85;padding:4px 8px 0 0;color:var(--accent)}
+[data-design="magazine"] .mini,[data-design="magazine"] .card{border-left:0;border-right:0;border-radius:0}
+[data-design="magazine"] .mod-badge{display:none}
+
+/* 7. glass — frosted panels over colourful gradients */
+[data-design="glass"]{--surface:rgba(255,255,255,.55);--surface-2:rgba(255,255,255,.4);--line:rgba(255,255,255,.6);--radius:20px;
+  --shadow:0 8px 32px rgba(31,38,135,.15);--accent:#6d28d9;--accent-4:#db2777}
+[data-design="glass"][data-theme="dark"]{--surface:rgba(20,20,35,.55);--surface-2:rgba(40,40,60,.45);--line:rgba(255,255,255,.12)}
+[data-design="glass"] body{background:radial-gradient(600px 400px at 10% 10%,#a5b4fc,transparent),radial-gradient(500px 400px at 90% 20%,#f9a8d4,transparent),
+  radial-gradient(600px 500px at 50% 100%,#99f6e4,transparent),var(--bg);background-attachment:fixed}
+[data-design="glass"] .card,[data-design="glass"] .mini,[data-design="glass"] .lab,[data-design="glass"] .topbar,[data-design="glass"] .sidebar,
+[data-design="glass"] .objectives,[data-design="glass"] .callout{backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px)}
+
+/* 8. comic — bold outlines, playful colour, speech-bubble callouts */
+[data-design="comic"]{--accent:#ff4d4d;--accent-2:#ffbe0b;--accent-3:#06d6a0;--accent-4:#3a86ff;--line:#111;--radius:14px;--shadow:5px 5px 0 #111}
+[data-design="comic"] body{font-family:"VEL Comic","Comic Sans MS",cursive;background-image:radial-gradient(rgba(0,0,0,.07) 1px,transparent 1px);background-size:10px 10px}
+[data-design="comic"] .card,[data-design="comic"] .mini,[data-design="comic"] .lab,[data-design="comic"] .callout,[data-design="comic"] .opt{border:3px solid #111}
+[data-design="comic"] .mod-head h1{font-weight:900;text-transform:uppercase;transform:rotate(-1.5deg);text-shadow:3px 3px 0 var(--accent-2)}
+[data-design="comic"] .callout{position:relative;border-radius:24px}
+[data-design="comic"] .callout::after{content:"";position:absolute;left:36px;bottom:-16px;border:8px solid transparent;border-top-color:#111}
+[data-design="comic"] .btn{border:3px solid #111;box-shadow:3px 3px 0 #111;font-weight:800}
+
+/* 9. minimal — focus mode: no sidebar, big type, monochrome */
+[data-design="minimal"]{--accent:#111;--accent-3:#111;--accent-4:#444;--shadow:none;--radius:10px}
+[data-design="minimal"][data-theme="dark"]{--accent:#f5f5f5;--accent-3:#f5f5f5;--accent-4:#bbb}
+[data-design="minimal"] .sidebar{display:none}
+[data-design="minimal"] main{margin-left:0}
+[data-design="minimal"] .section{max-width:760px}
+[data-design="minimal"] body{font-size:1.06rem}
+[data-design="minimal"] .mod-badge,[data-design="minimal"] .mini .ic{display:none}
+[data-design="minimal"] h2::before{display:none}
+[data-design="minimal"] .card,[data-design="minimal"] .mini{border-color:transparent;background:transparent;padding-left:0}
+[data-design="minimal"] .progress>div{background:var(--accent)}
+
+/* 10. terminal — code-first, monospace, green-on-black */
+[data-design="terminal"]{--bg:#0a0f0a;--surface:#0f170f;--surface-2:#142014;--ink:#c8facc;--ink-2:#8fd694;--ink-3:#5a8f5e;--line:#1f3a22;
+  --accent:#39ff14;--accent-2:#ffcc00;--accent-3:#39ff14;--accent-4:#00e5ff;--radius:0;--shadow:none}
+[data-design="terminal"] body{font-family:"Cascadia Code",Consolas,"Fira Code",monospace;font-size:.95rem}
+[data-design="terminal"] h1::before{content:"$ ";color:var(--accent)}
+[data-design="terminal"] h2::before{content:">";width:auto;height:auto;background:none;color:var(--accent)}
+[data-design="terminal"] .mod-badge{display:none}
+[data-design="terminal"] .card,[data-design="terminal"] .mini,[data-design="terminal"] .lab{border:1px solid var(--line)}
+[data-design="terminal"] .btn{background:transparent;color:var(--accent);border-color:var(--accent)}

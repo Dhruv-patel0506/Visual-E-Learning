@@ -26,23 +26,30 @@ You can see all of them live in `output-contract/visual_formats_gallery.standalo
 | `quiz` | Multiple choice with instant feedback, explanations, score and confetti | Quick checks; completes the module |
 | `ordering` | Drag (or ↑/↓) items into the right order | Sequences, reasoning chains |
 | `text` | Light markdown | Short explanations |
+| `video` | Privacy-enhanced YouTube embed of a video found by research (premium) | Seeing it explained another way |
+| `match` | Tap a term, then its partner | Terms ↔ definitions, symbols ↔ meanings |
+| `fill_blank` | Type the missing words or numbers (numbers accept a tolerance) | Active recall of key facts |
 
-Shell features (same as the reference tutorial): progress bar, module sidebar with completion ticks, keyboard ← →, presentation mode (P), font size, light/dark theme, progress remembered per browser, mobile layout, reduced-motion support, and print.
+Shell features (same as the reference tutorial): progress bar, module sidebar with completion ticks, keyboard ← →, presentation mode (P), font size, light/dark theme, **🔊 narrated mode** (browser voice in English, Hindi or Gujarati; no server cost), **10 designs**, progress remembered per browser, mobile layout, reduced-motion support, and print.
 
-## Options for what to add next (your Q8)
+## 10 designs
 
-These are grouped by effort. All of them fit the same "declarative block" contract.
+Every lesson can be shown in 10 looks over the same data: studio, reels, neon, chalkboard, notebook, magazine, glass, comic, minimal, terminal. Open a lesson with `?design=reels` or use the picker in the top bar; the viewer's choice is remembered. Previews are in [`designs/index.html`](designs/index.html).
+
+The designs are not copied from any specific creator. They follow common styles in short-form education content (reels-style vertical cards, bold captions, dark "tech" looks, classroom chalkboards).
+
+## Options for what to add next
+
+These are grouped by effort. All of them fit the same "declarative block" contract. Already built: `match`, `fill_blank`, narrated mode, and YouTube videos.
 
 **Fast to add (renderer only)**
-1. `hotspot`: an image or diagram with clickable labelled regions (anatomy, circuits, maps).
-2. `match`: drag terms onto definitions.
-3. `fill_blank`: type the missing word or number, with tolerance for numeric answers.
-4. `number_line` / `unit_circle` / `vector`: maths micro-visualisations driven by sliders.
-5. `reveal_card`: "predict first, then reveal" (strong for learning).
-6. `kinetic_text`: animated key sentence for narration-style intros.
+1. `hotspot`: an image or diagram with clickable labelled regions (anatomy, circuits, maps). This needs an image asset library first.
+2. `number_line` / `unit_circle` / `vector`: maths micro-visualisations driven by sliders.
+3. `reveal_card`: "predict first, then reveal" (strong for learning).
+4. `kinetic_text`: animated key sentence for narration-style intros.
 
 **Medium**
-7. **Narrated mode**: TTS voice-over in English, Gujarati or Hindi, synced to `steps` and `flow`. This needs a TTS provider.
+7. **Neural narration**: studio-quality TTS voices (a server-side provider) in place of the browser's voices.
 8. **Rendered MP4 video** of any `steps` or `flow` sequence, using headless browser capture. It shares the same spec, so there is no second pipeline.
 9. `simulation` presets: vetted physics, chemistry and biology mini-simulations (projectile, pendulum, titration, population growth). The model picks the preset and parameters.
 10. `graph_network`: interactive node graph (knowledge graphs, food webs, data structures).
@@ -50,6 +57,5 @@ These are grouped by effort. All of them fit the same "declarative block" contra
 
 **Larger**
 12. **3-D models** (molecules, organs, machines) through a vetted glTF/three.js viewer and an asset library.
-13. **YouTube clips** (premium): best explanatory segments, with timestamps, from the teacher's favourite channels.
-14. **AI tutor side panel** that answers questions grounded in the lesson and the institution's library (the paid RAG librarian).
-15. **Adaptive path**: the next module is chosen from quiz performance.
+13. **AI tutor side panel** inside the lesson, calling the librarian API (`POST /api/v1/librarian/ask`).
+14. **Adaptive path**: the next module is chosen from quiz performance.
