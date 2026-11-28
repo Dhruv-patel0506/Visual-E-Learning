@@ -7,15 +7,16 @@ from __future__ import annotations
 import json
 import logging
 from concurrent.futures import ThreadPoolExecutor
-from typing import Literal
+from typing import Callable, Literal
 
 from pydantic import BaseModel, ConfigDict
 
 from ...providers.llm import LLMProvider, Usage
 from .. import baseline
 from ..contracts import (
-    BLOCK_TYPES, CleanSegment, CleanTranscript, Edit, EnglishSegment, EnglishTranscript, LessonSpec, Module,
-    RawTranscript, ResearchPack, Source, TopicOutline, TopicResearch,
+    BLOCK_TYPES, SEGMENT_CATEGORIES, CategorizedTranscript, CleanSegment, CleanTranscript, Edit, EnglishSegment,
+    EnglishTranscript, LessonSpec, Module, RawTranscript, ResearchPack, ScrapedPage, SegmentLabel, Source,
+    TopicOutline, TopicResearch,
 )
 
 log = logging.getLogger(__name__)
@@ -64,25 +65,33 @@ def _chunks(items: list, size_of, limit: int = CHUNK_CHARS) -> list[list]:
 
 # ------------------------------------------------------------------------------------- clean
 CLEAN_SYSTEM = """You clean raw classroom lecture transcripts (any subject; may be Gujarati, Hindi,
-Hinglish/code-mixed or English; may be messy ASR output).
+Hinglish/code-mixed or English; may be messy ASR output). Online-class exports often write English technical
+words in Devanagari/Gujarati script (e.g. "गेस्ट पोस्टिंग" = "guest posting", "सर्वर" = "server"); auto-transcription
+also mishears them ("गैस पोस्टिंग" for guest posting). Each segment shows the speaker's role label.
 For each segment:
 - Remove disfluencies (um, uh, false starts), stutters, accidental repetition, ASR noise tags.
 - Fix obvious ASR spelling errors and technical terms ONLY when context makes the intended term clear.
 - Keep the original language and script (translation happens later). Keep teacher emphasis,
   meaningful repetition, negations, numbers, formulas, code and examples exactly.
 - Set keep=false only for non-teaching content: attendance, audio checks, discipline, logistics,
-  unrelated chatter. Give a short filter_reason. When unsure, keep it.
+  unrelated chatter (jobs, personal talk, connection problems). Give a short filter_reason. When unsure, keep it.
+  Student questions and the teacher's answers are teaching content: keep them.
+- Privacy: replace any person's name inside the text with their role ("the teacher", "a student").
 Record every substantive change in `edits` (original span -> replacement, kind, reason)."""
 
 
-def clean(raw: RawTranscript, llm: LLMProvider | None, usage: Usage) -> CleanTranscript:
+def clean(raw: RawTranscript, llm: LLMProvider | None, usage: Usage, *,
+          roles: dict[str, tuple[str, str]] | None = None, speakers: list | None = None) -> CleanTranscript:
+    roles = roles or {}
     if llm is None or raw.source_kind == "topics":
-        return baseline.clean(raw)
+        return baseline.clean(raw, roles, speakers)
     by_idx = {s.index: s for s in raw.segments}
+    role_of = {s.index: roles.get(s.speaker or "", (None, "unknown")) for s in raw.segments}
     segs: list[CleanSegment] = []
     edits: list[Edit] = []
     for chunk in _chunks(raw.segments, lambda s: len(s.text)):
-        payload = json.dumps([{"index": s.index, "text": s.text} for s in chunk], ensure_ascii=False)
+        payload = json.dumps([{"index": s.index, "speaker": role_of[s.index][0] or "unknown", "text": s.text}
+                              for s in chunk], ensure_ascii=False)
         r = llm.structured(system=CLEAN_SYSTEM, prompt=f"Segments:\n{payload}", schema=_CleanChunk)
         usage.add(r.usage)
         got = {c.index: c for c in r.value.segments}
@@ -91,10 +100,11 @@ def clean(raw: RawTranscript, llm: LLMProvider | None, usage: Usage) -> CleanTra
             segs.append(CleanSegment(
                 index=s.index, original_text=s.text, cleaned_text=(c.cleaned_text if c else s.text),
                 keep=(c.keep if c else True), filter_reason=(c.filter_reason if c else ""),
-                start_ms=by_idx[s.index].start_ms, end_ms=by_idx[s.index].end_ms))
+                start_ms=by_idx[s.index].start_ms, end_ms=by_idx[s.index].end_ms,
+                speaker_label=role_of[s.index][0], speaker_role=role_of[s.index][1]))  # type: ignore[arg-type]
         edits += r.value.edits
     return CleanTranscript(segments=segs, edits=edits, detected_languages=baseline.detect_languages(raw.full_text),
-                           provider=f"{llm.name}")
+                           speakers=speakers or [], provider=f"{llm.name}")
 
 
 # ---------------------------------------------------------------------------------- translate
@@ -114,7 +124,8 @@ def translate(ct: CleanTranscript, llm: LLMProvider | None, usage: Usage) -> Eng
     for chunk in _chunks(kept, lambda s: len(s.cleaned_text)):
         if all(baseline.detect_languages(s.cleaned_text) == ["en"] for s in chunk):
             out += [EnglishSegment(index=s.index, source_text=s.cleaned_text, english_text=s.cleaned_text,
-                                   source_language="en", start_ms=s.start_ms, end_ms=s.end_ms) for s in chunk]
+                                   source_language="en", start_ms=s.start_ms, end_ms=s.end_ms,
+                                   speaker_label=s.speaker_label, speaker_role=s.speaker_role) for s in chunk]
             continue
         payload = json.dumps([{"index": s.index, "text": s.cleaned_text} for s in chunk], ensure_ascii=False)
         r = llm.structured(system=TRANSLATE_SYSTEM, prompt=f"Segments:\n{payload}", schema=_TransChunk)
@@ -125,8 +136,52 @@ def translate(ct: CleanTranscript, llm: LLMProvider | None, usage: Usage) -> Eng
             out.append(EnglishSegment(index=s.index, source_text=s.cleaned_text,
                                       english_text=t.english_text if t else s.cleaned_text,
                                       source_language=t.source_language if t else "und",
-                                      start_ms=s.start_ms, end_ms=s.end_ms))
+                                      start_ms=s.start_ms, end_ms=s.end_ms,
+                                      speaker_label=s.speaker_label, speaker_role=s.speaker_role))
     return EnglishTranscript(segments=out, provider=llm.name)
+
+
+# --------------------------------------------------------------------------------- categorize
+CATEGORIZE_SYSTEM = f"""You are a librarian and instructional analyst. Given an English classroom transcript
+(segments prefixed with [index] and speaker role):
+1. Label EVERY segment with exactly one category: {", ".join(SEGMENT_CATEGORIES)}.
+   teaching = explanation of subject matter; example = concrete example/case; demonstration = teacher showing a
+   tool/screen/steps live; question / answer = Q&A about the subject; assignment = homework/tasks/deadlines;
+   recap = summary or revision; admin = logistics, audio checks, attendance; chit_chat = unrelated talk.
+   topic_hint: 2-5 words naming the subject topic for teaching-type segments, else "".
+2. Build the library catalogue entry (taxonomy) for the whole lecture: subject, domain, subdomain, topics actually
+   taught (in order), search keywords, difficulty, Bloom levels exercised, prerequisites, audience, content types.
+Use standard English terminology. Base everything on the transcript only."""
+
+
+class _LabelChunk(_S):
+    labels: list[SegmentLabel]
+
+
+def categorize(et: EnglishTranscript, llm: LLMProvider | None, usage: Usage, *, subject: str) -> CategorizedTranscript:
+    if llm is None:
+        return baseline.categorize(et, subject=subject)
+    labels: list[SegmentLabel] = []
+    chunks = _chunks(et.segments, lambda s: len(s.english_text), limit=24000)
+    for chunk in chunks[:-1]:
+        text = "\n".join(f"[{s.index}] ({s.speaker_label or 'unknown'}) {s.english_text}" for s in chunk)
+        r = llm.structured(system=CATEGORIZE_SYSTEM + "\nReturn only the labels for this part.",
+                           prompt=text, schema=_LabelChunk)
+        usage.add(r.usage)
+        labels += r.value.labels
+    last = chunks[-1] if chunks else []
+    text = "\n".join(f"[{s.index}] ({s.speaker_label or 'unknown'}) {s.english_text}" for s in last)
+    overview = " | ".join(s.english_text[:160] for s in et.segments[:: max(1, len(et.segments) // 40)])
+    r = llm.structured(system=CATEGORIZE_SYSTEM, schema=CategorizedTranscript, max_tokens=48000,
+                       prompt=f"Course subject hint: {subject or 'infer'}\nWhole-lecture sample: {overview}\n\n"
+                              f"Segments to label:\n{text}")
+    usage.add(r.usage)
+    known = {s.index for s in et.segments}
+    labels = [lab for lab in labels + r.value.labels if lab.index in known]
+    got = {lab.index for lab in labels}
+    labels += [SegmentLabel(index=i, category="teaching") for i in known - got]  # never lose a segment
+    labels.sort(key=lambda lab: lab.index)
+    return CategorizedTranscript(labels=labels, taxonomy=r.value.taxonomy, provider=llm.name)
 
 
 # --------------------------------------------------------------------------------- understand
@@ -176,28 +231,62 @@ STRUCTURE_RESEARCH_SYSTEM = """Convert research notes into the required JSON. Ke
 notes. Map each topic by its topic_id. Put the URLs that support each topic in its `sources`."""
 
 
-def research(outline: TopicOutline, llm: LLMProvider | None, usage: Usage, *, max_searches: int,
-             enabled: bool) -> ResearchPack:
-    if llm is None or not enabled:
+PageFetcher = Callable[[str, str], "tuple[ScrapedPage, str] | None"]  # (url, topic) -> (meta, full text)
+EXCERPT_CHARS = 6000
+
+
+def research(outline: TopicOutline, llm: LLMProvider | None, usage: Usage, *, max_searches: int, enabled: bool,
+             fetch_page: PageFetcher | None = None, pages_per_topic: int = 3,
+             discover: Callable[[str], list[dict[str, str]]] | None = None) -> ResearchPack:
+    """discover -> scrape -> ground. Discovery: Claude web search (with key) or `discover` (e.g. Wikipedia).
+    Scraping: `fetch_page` (cached web scraper). Grounding: notes are built from scraped page text."""
+    if not enabled or (llm is None and (discover is None or fetch_page is None)):
         return baseline.research(outline)
     packs: list[TopicResearch] = []
-    provider = llm.name
+    scraped: dict[str, ScrapedPage] = {}
+    provider = llm.name if llm else "scraper"
     for group in _chunks(outline.topics, lambda t: 1, limit=4):
-        listing = "\n".join(f"- {t.id}: {t.title} — {t.summary} (queries: {'; '.join(t.research_queries)})"
-                            for t in group)
-        sr = llm.research(system=RESEARCH_SYSTEM, prompt=f"Subject: {outline.subject}\nTopics:\n{listing}",
-                          max_searches=max_searches)
-        usage.add(sr.usage)
-        provider = sr.provider
-        src_list = "\n".join(f"- {s['title']} <{s['url']}>" for s in sr.sources)
-        r = llm.structured(system=STRUCTURE_RESEARCH_SYSTEM, schema=ResearchPack,
-                           prompt=f"Topic ids: {[t.id for t in group]}\n\nNotes:\n{sr.notes}\n\nSources found:\n{src_list}")
-        usage.add(r.usage)
-        known = {s["url"] for s in sr.sources}
-        for tr in r.value.topics:  # only keep URLs that the search actually returned
-            tr.sources = [s for s in tr.sources if s.url in known] or [Source(**s) for s in sr.sources[:3]]
-            packs.append(tr)
-    return ResearchPack(topics=packs, provider=provider)
+        notes, found = "", []
+        if llm is not None:
+            listing = "\n".join(f"- {t.id}: {t.title} — {t.summary} (queries: {'; '.join(t.research_queries)})"
+                                for t in group)
+            sr = llm.research(system=RESEARCH_SYSTEM, prompt=f"Subject: {outline.subject}\nTopics:\n{listing}",
+                              max_searches=max_searches)
+            usage.add(sr.usage)
+            provider, notes, found = sr.provider, sr.notes, sr.sources
+        else:
+            for t in group:
+                for q in (t.research_queries or [t.title])[:2]:
+                    found += [{**hit, "topic": t.id} for hit in discover(f"{q} {outline.subject}".strip())]
+        # scrape the discovered pages (cached, polite, SSRF-safe)
+        texts: dict[str, str] = {}
+        if fetch_page is not None:
+            for hit in found[: pages_per_topic * len(group)]:
+                if hit["url"] in scraped or hit["url"] in texts:
+                    continue
+                got = fetch_page(hit["url"], hit.get("topic", group[0].id))
+                if got:
+                    meta, text = got
+                    scraped[hit["url"]], texts[hit["url"]] = meta, text
+                    usage.pages_scraped += 1
+        known = {h["url"]: h.get("title", h["url"]) for h in found}
+        if llm is not None:
+            excerpts = "\n\n".join(f"### {scraped[u].title} <{u}>\n{t[:EXCERPT_CHARS]}" for u, t in texts.items())
+            src_list = "\n".join(f"- {t} <{u}>" for u, t in known.items())
+            r = llm.structured(system=STRUCTURE_RESEARCH_SYSTEM, schema=ResearchPack, prompt=(
+                f"Topic ids: {[t.id for t in group]}\n\nResearch notes:\n{notes}\n\nScraped page text:\n{excerpts}"
+                f"\n\nSources found:\n{src_list}"))
+            usage.add(r.usage)
+            for tr in r.value.topics:  # only keep URLs that search actually returned
+                tr.sources = [s for s in tr.sources if s.url in known] or [Source(title=t, url=u) for u, t in list(known.items())[:3]]
+                packs.append(tr)
+        else:
+            for t in group:
+                mine = [h for h in found if h.get("topic") == t.id and h["url"] in texts]
+                body = "\n\n".join(texts[h["url"]][:1500] for h in mine[:2])
+                packs.append(TopicResearch(topic_id=t.id, deep_notes=body,
+                                           sources=[Source(title=scraped[h["url"]].title, url=h["url"]) for h in mine]))
+    return ResearchPack(topics=packs, scraped=list(scraped.values()), provider=provider)
 
 
 # ------------------------------------------------------------------------------------ compose

@@ -16,7 +16,9 @@ from ..auth import Principal, check_csrf, csrf_token, current_admin, hash_api_ke
 from ..config import get_settings
 from ..db import get_db
 from ..lectures import create_lecture, requeue
-from ..models import AuditLog, Course, Institution, Lecture, Lesson, ProcessingRun, ResearchSource, UsageEvent, User
+from ..models import (
+    AuditLog, Course, Institution, Lecture, Lesson, ProcessingRun, ResearchSource, UsageEvent, User, WebDocument,
+)
 from ..pipeline.orchestrator import STAGES, artifact_json
 from ..providers.llm import anthropic_available
 from ..services import audit, hash_password, verify_password
@@ -271,8 +273,62 @@ def lecture_detail(lid: str, request: Request, p: Principal = Depends(current_ad
     lec = _lecture_or_404(db, lid, p)
     lessons = db.query(Lesson).filter_by(lecture_id=lec.id).order_by(Lesson.version.desc()).all()
     run = lec.runs[-1] if lec.runs else None
+    analytics = artifact_json(run, "analyze") if run else None
     return page(request, "lecture_detail.html", p, lec=lec, run=run, lessons=lessons, stages=STAGES,
-                live=bool(run and run.status in ("queued", "running")))
+                live=bool(run and run.status in ("queued", "running")), analytics=analytics)
+
+
+@router.get("/import", response_class=HTMLResponse)
+def import_form(request: Request, p: Principal = Depends(current_admin), db: Session = Depends(get_db)):
+    p.require("super_admin", "institution_admin", "teacher")
+    insts = db.query(Institution).all() if p.is_super else [db.get(Institution, p.institution_id)]
+    return page(request, "import.html", p, insts=[i for i in insts if i], report=request.session.pop("import_report", None))
+
+
+@router.post("/import")
+async def import_upload(request: Request, institution_id: str = Form(...), course_code: str = Form(""),
+                        mode: str = Form("authentic"), files: list[UploadFile] = File(...),
+                        p: Principal = Depends(current_admin), db: Session = Depends(get_db)):
+    """Upload a whole batch (many transcripts + optional _batch.json) in one go."""
+    await check_csrf(request)
+    p.require("super_admin", "institution_admin", "teacher")
+    inst = db.get(Institution, institution_id)
+    if not inst or not p.can_access(inst.id):
+        raise HTTPException(403)
+    import tempfile
+
+    from ..importer import PREFERENCE, import_batch
+
+    s = get_settings()
+    with tempfile.TemporaryDirectory(dir=s.storage_dir) as tmp:
+        folder = Path(tmp) / "batch"
+        folder.mkdir()
+        total = 0
+        for up in files[:500]:
+            name = Path(up.filename or "").name
+            if not name or (name != "_batch.json" and Path(name).suffix.lower() not in PREFERENCE):
+                continue
+            data = await up.read()
+            total += len(data)
+            if total > s.max_upload_mb * 1024 * 1024:
+                raise HTTPException(413, "Batch exceeds upload limit")
+            (folder / name).write_bytes(data)
+        rep = import_batch(db, folder, institution=inst, course_code=course_code or None,
+                           mode=mode if mode in ("authentic", "topic") else "authentic", actor=p.user)
+        db.commit()
+    request.session["import_report"] = {"course": rep.course_code, "queued": len(rep.queued), "skipped": rep.skipped}
+    return back("/admin/import")
+
+
+@router.get("/knowledge", response_class=HTMLResponse)
+def knowledge(request: Request, q: str = "", p: Principal = Depends(current_admin), db: Session = Depends(get_db)):
+    query = db.query(WebDocument)
+    if q:
+        like = f"%{q}%"
+        query = query.filter((WebDocument.title.ilike(like)) | (WebDocument.url.ilike(like)))
+    rows = query.order_by(WebDocument.fetched_at.desc()).limit(300).all()
+    counts = dict(db.query(WebDocument.status, func.count()).group_by(WebDocument.status).all())
+    return page(request, "knowledge.html", p, rows=rows, q=q, counts=counts)
 
 
 @router.post("/lectures/{lid}/reprocess")

@@ -32,6 +32,16 @@ class Settings(BaseSettings):
     # Research provider: "claude_web" (Claude web_search server tool), "wikipedia", "none", or "auto".
     research_provider: str = "auto"
     research_max_searches: int = 6
+    # Web scraper tool: fetch + extract the pages found during research and keep them in the knowledge library.
+    scraper_enabled: bool = True
+    scraper_pages_per_topic: int = 3
+    # Discovery when no LLM key is present: "wikipedia" or "none".
+    offline_discovery: str = "wikipedia"
+
+    # Optional cheaper model for the high-volume refine/translate/categorize stages (defaults to llm_model).
+    llm_model_bulk: str = ""
+    # Render the HTML preview stage. The JSON package is always produced (frontends embed it later).
+    render_preview: bool = True
 
     # ASR for audio/video input: "faster_whisper" (local, optional install) or "none".
     asr_provider: str = "faster_whisper"

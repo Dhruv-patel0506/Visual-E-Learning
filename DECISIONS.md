@@ -18,5 +18,14 @@
 ## D4 — Research sources are only kept if web search actually returned them
 Prevents made-up citations. `intelligence.research` filters URLs against the search results.
 
+## D6 — Students are anonymised at the refine stage
+Real transcripts contain students' names, jobs and personal talk. Speaker names are kept only in the raw ingest artifact (institution-owned source). Every later artifact, the LLM prompts and the frontend package use role labels. The teacher is identified from `_batch.json` faculty ids.
+
+## D7 — Own scraper instead of relying only on search snippets
+Lessons and the future RAG librarian need full, citable source text. Discovery (Claude web search or Wikipedia) is separate from fetching. The scraper does SSRF checks on every redirect hop, respects robots.txt, rate-limits per host and caches in `web_documents`. Notes are grounded in the scraped text, and URLs that search didn't return are dropped.
+
+## D8 — LessonPackage JSON is the product output; HTML is a preview
+The frontend design is not final. The package is a versioned, frontend-agnostic contract (`docs/OUTPUT_PACKAGE.md`), so frontend work can proceed in parallel and re-theming never requires re-processing.
+
 ## D5 — Vendored front-end libraries (Plotly 2.35.2, math.js 13.2.0, KaTeX 0.16.11)
 Lessons work offline and on static hosts, and no third-party CDN is involved at view time. Math expressions are evaluated with math.js `compile`, after a symbol allow-list check on both the server and the client.

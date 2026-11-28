@@ -1,0 +1,16 @@
+{% extends "base.html" %}{% block title %}Import batch{% endblock %}
+{% block content %}
+<h1>Import a batch</h1><p class="sub">Upload a whole course's transcripts at once — e.g. a Teams meeting-series export. Files with the same name (2026-10-06.vtt + 2026-10-06.txt) become one lecture; .vtt is preferred. Include <code>_batch.json</code> to name the course and identify the teacher.</p>
+{% if report %}<div class="card" style="border-color:var(--accent-3)"><b>Course {{ report.course }}: {{ report.queued }} lectures queued</b>
+{% if report.skipped %}<ul>{% for s in report.skipped %}<li class="muted">{{ s.file }} — {{ s.reason }}</li>{% endfor %}</ul>{% endif %}
+<p><a href="/admin/lectures">Watch the pipeline →</a></p></div>{% endif %}
+<form class="card" method="post" action="/admin/import" enctype="multipart/form-data"><input type="hidden" name="csrf" value="{{ csrf }}">
+<div class="grid g2">
+<div><label>Institution</label><select name="institution_id">{% for i in insts %}<option value="{{ i.id }}">{{ i.name }}</option>{% endfor %}</select></div>
+<div><label>Course code <span class="muted">(optional — defaults to batch_id in _batch.json)</span></label><input type="text" name="course_code"></div>
+<div><label>Lesson mode</label><select name="mode"><option value="authentic">Authentic — keep the teacher's flow</option><option value="topic">Topic-driven</option></select></div>
+<div><label>Files</label><input type="file" name="files" multiple required accept=".vtt,.srt,.txt,.json,.md,.mp3,.wav,.m4a,.mp4,.mkv,.mov,.webm"></div>
+</div>
+<p><button class="btn">📦 Import &amp; queue</button></p></form>
+<div class="card"><b>Hands-free alternative</b><p class="muted">Copy the folder (with its <code>_batch.json</code>) into <code>storage/inbox/&lt;institution-slug&gt;/</code>; the worker imports it automatically.</p></div>
+{% endblock %}

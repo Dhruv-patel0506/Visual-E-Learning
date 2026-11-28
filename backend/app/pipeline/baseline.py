@@ -11,10 +11,10 @@ import re
 from collections import Counter
 
 from .contracts import (
-    CalloutBlock, Card, CardsBlock, CleanSegment, CleanTranscript, Concept, Edit, EnglishSegment,
-    EnglishTranscript, Flashcard, FlashcardsBlock, MindmapBlock, MindmapBranch, Module, OrderingBlock,
-    QuizBlock, QuizQuestion, RawTranscript, ResearchPack, SortItem, Step, StepsBlock, TextBlock, Topic,
-    TopicOutline, TopicResearch,
+    CalloutBlock, Card, CardsBlock, CategorizedTranscript, CleanSegment, CleanTranscript, Concept, Edit,
+    EnglishSegment, EnglishTranscript, Flashcard, FlashcardsBlock, MindmapBlock, MindmapBranch, Module,
+    OrderingBlock, QuizBlock, QuizQuestion, RawTranscript, ResearchPack, SegmentLabel, SortItem, SpeakerInfo, Step,
+    StepsBlock, Taxonomy, TextBlock, Topic, TopicOutline, TopicResearch,
 )
 
 PROVIDER = "offline-baseline"
@@ -22,17 +22,25 @@ PROVIDER = "offline-baseline"
 _FILLERS = re.compile(r"\b(?:um+|uh+|erm+|hmm+|ah+|uhh+|umm+)\b[,.]?\s*", re.I)
 _REPEAT = re.compile(r"\b(\w+)(\s+\1\b)+", re.I)
 _NOISE = re.compile(r"\[(?:inaudible|music|noise|laughter|crosstalk|silence)[^\]]*\]", re.I)
-_ADMIN = re.compile(r"\b(?:attendance|roll\s*(?:no|number|call)|present\s+(?:sir|ma'?am|miss)|"
-                    r"can you hear me|is my (?:screen|audio) visible|mute (?:yourself|your mic))\b", re.I)
+_ADMIN = re.compile(r"(?:\b(?:attendance|roll\s*(?:no|number|call)|present\s+(?:sir|ma'?am|miss)|"
+                    r"can you hear me|is my (?:screen|audio) visible|mute (?:yourself|your mic))\b|"
+                    r"वौइस्|वॉइस|आवाज़? नहीं|सुनाई|माइक|म्यूट|अटेंडेंस|हैलो|हेलो)", re.I)
+_ASSIGN = re.compile(r"\b(?:homework|assignment|task|submit|deadline|test)\b|होमवर्क|असाइनमेंट|टास्क|सबमिट", re.I)
+_EXAMPLE = re.compile(r"\b(?:for example|for instance|suppose|imagine|e\.g\.)\b|एग्जाम्पल|उदाहरण|जैसे की|मान लो", re.I)
 _DEF = re.compile(r"\b(?:is|are)\s+(?:a|an|the|called|known as)\b|\brefers? to\b|\bmeans\b|\bdefined as\b", re.I)
 _SENT = re.compile(r"(?<=[.!?।॥])\s+")
-_WORD = re.compile(r"[A-Za-z][A-Za-z\-]{2,}")
+_LETTERS = r"A-Za-zऀ-ॣ०-ॿ઀-૿"  # excludes danda punctuation ।॥
+_WORD = re.compile(rf"[{_LETTERS}][{_LETTERS}\-]{{2,}}")
 _STOP = set("""the and for that this with are was were you your have has had not but can will what when
 which their there they them from into about then than also just like very more most some such only
 other these those our out over its it's let's we us is be been being do does did so if or as at by an
 of on in to a i me my he she his her would could should may might going go get got okay ok right yes
 now here how why all any each one two three first second next see look say said thing things way
-because well really actually basically""".split())
+because well really actually basically
+है हैं का की के को में से पे पर और तो ना नहीं हाँ हां ये वो यह वह क्या कुछ भी एक था थी थे हो रहा रही रहे कर करना
+करते करेंगे करो अभी मतलब ओके सर बोला बोल बोलो तुम आप हम मैं मुझे उसको उसका उसकी इसमें इसको उस इस जो जैसे वाला वाली वाले
+बहुत अपन लिए ठीक अच्छा येस हेलो हैलो फिर क्योंकि लेकिन बट एंड सो अगर तक साथ बार दो गया गई गए दिया देना होता होती होगा
+सकते सकता चाहिए वहाँ यहाँ यहां कैसे कब कौन किसी सबसे सब हमें उन्होंने उनका उनको जाता जाती रहता""".split())
 
 
 def detect_languages(text: str) -> list[str]:
@@ -46,9 +54,12 @@ def detect_languages(text: str) -> list[str]:
     return langs or ["und"]
 
 
-def clean(raw: RawTranscript) -> CleanTranscript:
+def clean(raw: RawTranscript, roles: dict[str, tuple[str, str]] | None = None,
+          speakers: list[SpeakerInfo] | None = None) -> CleanTranscript:
+    roles = roles or {}
     segs, edits = [], []
     for s in raw.segments:
+        label, role = roles.get(s.speaker or "", (None, "unknown"))
         text = s.text
         for kind, rx, repl in (("noise", _NOISE, ""), ("filler", _FILLERS, ""), ("repetition", _REPEAT, r"\1")):
             for m in rx.finditer(text):
@@ -59,9 +70,9 @@ def clean(raw: RawTranscript) -> CleanTranscript:
         admin = bool(_ADMIN.search(text)) and len(text) < 220
         segs.append(CleanSegment(index=s.index, original_text=s.text, cleaned_text=text, keep=bool(text) and not admin,
                                  filter_reason="classroom admin / non-teaching" if admin else ("" if text else "empty"),
-                                 start_ms=s.start_ms, end_ms=s.end_ms))
+                                 start_ms=s.start_ms, end_ms=s.end_ms, speaker_label=label, speaker_role=role))
     return CleanTranscript(segments=segs, edits=edits, detected_languages=detect_languages(raw.full_text),
-                           provider=PROVIDER)
+                           speakers=speakers or [], provider=PROVIDER)
 
 
 def translate(ct: CleanTranscript) -> EnglishTranscript:
@@ -72,8 +83,38 @@ def translate(ct: CleanTranscript) -> EnglishTranscript:
         langs = detect_languages(s.cleaned_text)
         src = next((l for l in langs if l != "en"), "en")
         out.append(EnglishSegment(index=s.index, source_text=s.cleaned_text, english_text=s.cleaned_text,
-                                  source_language=src, start_ms=s.start_ms, end_ms=s.end_ms))
+                                  source_language=src, start_ms=s.start_ms, end_ms=s.end_ms,
+                                  speaker_label=s.speaker_label, speaker_role=s.speaker_role))
     return EnglishTranscript(segments=out, provider=f"{PROVIDER} (no translation performed)")
+
+
+def categorize(et: EnglishTranscript, *, subject: str = "") -> CategorizedTranscript:
+    """Heuristic segment categories + keyword taxonomy (baseline only)."""
+    labels: list[SegmentLabel] = []
+    prev_question = False
+    for s in et.segments:
+        t = s.english_text
+        is_q = t.rstrip().endswith("?") or "?" in t[-40:]
+        if _ASSIGN.search(t):
+            cat = "assignment"
+        elif s.speaker_role == "student" and is_q:
+            cat = "question"
+        elif s.speaker_role == "teacher" and prev_question:
+            cat = "answer"
+        elif _EXAMPLE.search(t):
+            cat = "example"
+        elif len(t) < 45 or (s.speaker_role == "student" and len(t) < 120):
+            cat = "chit_chat"
+        else:
+            cat = "teaching"
+        prev_question = cat == "question"
+        labels.append(SegmentLabel(index=s.index, category=cat))  # type: ignore[arg-type]
+    teach = [s.english_text for s, lab in zip(et.segments, labels) if lab.category in ("teaching", "example", "answer")]
+    keys = _keyphrases(teach or [s.english_text for s in et.segments], 10)
+    return CategorizedTranscript(labels=labels, taxonomy=Taxonomy(
+        subject=subject or "General", topics=[k.title() for k in keys[:5]], keywords=keys,
+        content_types=sorted({lab.category for lab in labels} & {"teaching", "example", "question", "assignment"}),
+    ), provider=PROVIDER)
 
 
 def _tokens(text: str) -> list[str]:
@@ -165,6 +206,9 @@ def compose_module(topic: Topic, research_: TopicResearch | None, all_concepts: 
     blocks = []
     if topic.summary:
         blocks.append(TextBlock(type="text", title="What this part is about", markdown=topic.summary))
+    if research_ and research_.deep_notes:
+        blocks.append(TextBlock(type="text", title="Going deeper (from web sources)",
+                                markdown=research_.deep_notes[:1200]))
     if topic.concepts:
         blocks.append(CardsBlock(type="cards", title="Key ideas", cards=[
             Card(icon="💡", title=c.name, text=c.definition or "Mentioned in the lecture.") for c in topic.concepts]))

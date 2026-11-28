@@ -1,14 +1,21 @@
 # Visual E-Learning
 
-Turns classroom lectures into **interactive, visual lessons**. You give it a transcript, an audio file, a video file, or just topic names. The engine:
+A **production line** that turns classroom recordings into structured, researched, interactive learning content. You feed it transcripts, audio or video, or just topic names. Feed one lecture, or a whole course at once. Each lecture goes through these stages:
 
-1. **Ingests** the input. Audio and video are transcribed locally with Whisper.
-2. **Cleans** the transcript. It removes fillers, repetition, noise tags and non-teaching talk (attendance, audio checks), and records every edit so it can be reversed.
-3. **Translates** to English. Gujarati, Hindi and Hinglish are supported, and the original text is kept alongside.
-4. **Understands** the lecture: the topics, the teacher's flow and examples, concepts and definitions.
-5. **Researches** each topic on the web through Claude's web search, keeping only source URLs the search actually returned.
-6. **Composes** a declarative `LessonSpec` covering 18 kinds of interactive blocks. A validator then removes anything unsafe or broken.
-7. **Renders** HTML that looks and works like the reference tutorial in `docs/output-contract/reference_tutorial.html`.
+| # | Stage | What happens |
+|---|---|---|
+| 1 | **ingest** | Parses Teams/Zoom `.vtt` with speaker tags, `.srt`, "Name: text" `.txt` exports, JSON, and audio/video via Whisper. Short cues are merged into speaker turns. |
+| 2 | **clean** (refine) | Recognises the teacher from the batch's faculty list, makes students anonymous, removes fillers, noise and non-teaching talk, and repairs mis-heard technical terms. Every edit is recorded so it can be reversed. |
+| 3 | **translate** | Gujarati, Hindi or Hinglish (including English terms written in Devanagari) to English. The original text is kept alongside. |
+| 4 | **categorize** | Labels every turn (teaching, example, demonstration, question, answer, assignment, recap, admin, chit-chat) and builds the library catalogue entry (subject, topics, keywords, difficulty, Bloom levels, prerequisites). |
+| 5 | **understand** | Finds the topics in the teacher's order, the teacher's flow and examples, and concepts with definitions. It reads teaching segments only. |
+| 6 | **analyze** | Deterministic analytics: talk share, student questions, content mix, teaching density, language mix, topic timeline, quality flags. |
+| 7 | **research** | Discovers sources (Claude web search, or Wikipedia without a key), then the **web scraper** fetches and extracts each page politely and safely, and stores it in the knowledge library. Notes are grounded in the scraped text. |
+| 8 | **compose** | Builds the interactive lesson: a declarative `LessonSpec` using 18 visual block types, checked by a safety validator. |
+| 9 | **package** | Writes the **LessonPackage** JSON. This is what frontends embed (see [`docs/OUTPUT_PACKAGE.md`](docs/OUTPUT_PACKAGE.md)). |
+| 10 | **render** | Optional HTML preview in the reference design. Turn it off with `VEL_RENDER_PREVIEW=false`. |
+
+Whole course at once: `python -m app.cli import-batch /path/to/Dataset --institution weltec` (reads `_batch.json`, pairs `.vtt`/`.txt`, dates each lecture, skips stubs and duplicates). You can also drop the folder into `storage/inbox/<institution>/`, or use **Admin → Import batch**.
 
 Everything is managed from the **admin panel**: institutions, courses, users, lecture submission, live pipeline progress, per-stage output viewer, lesson library with approve/publish, and the audit log.
 

@@ -20,6 +20,7 @@ from .db import get_db, init_db, session_scope
 from .lectures import create_lecture
 from .models import Course, Lecture, Lesson, ProcessingRun, User
 from .pipeline.contracts import LessonSpec
+from .pipeline.orchestrator import package_path
 from .renderer.render import STATIC, render_lesson
 from .services import ensure_bootstrap_admin
 
@@ -81,7 +82,10 @@ def _lesson_for_viewer(db: Session, lesson_id: str, request: Request) -> Lesson:
 @app.get("/lessons/{lesson_id}", response_class=HTMLResponse)
 def view_lesson(lesson_id: str, request: Request, db: Session = Depends(get_db)):
     les = _lesson_for_viewer(db, lesson_id, request)
-    return HTMLResponse(Path(les.html_path).read_text("utf-8"))
+    if les.html_path and Path(les.html_path).exists():
+        return HTMLResponse(Path(les.html_path).read_text("utf-8"))
+    spec = LessonSpec.model_validate_json(Path(les.spec_path).read_text("utf-8"))  # preview stage disabled
+    return HTMLResponse(render_lesson(spec, lesson_id=les.id))
 
 
 @app.get("/lessons/{lesson_id}/download")
@@ -139,6 +143,50 @@ def api_lecture_status(lecture_id: str, p: Principal = Depends(api_principal), d
                         "stages": [{"stage": s.stage, "status": s.status, "provider": s.provider} for s in run.stages]},
         "lessons": [{"id": l.id, "version": l.version, "status": l.status, "url": f"/lessons/{l.id}"} for l in lessons],
     }
+
+
+@api.get("/lessons/{lesson_id}/package")
+def api_lesson_package(lesson_id: str, p: Principal = Depends(api_principal), db: Session = Depends(get_db)):
+    """Frontend embedding contract: the full LessonPackage JSON (schema: pipeline/contracts.py::LessonPackage)."""
+    les = db.get(Lesson, lesson_id)
+    if not les or not p.can_access(les.institution_id):
+        raise HTTPException(404)
+    run = db.get(ProcessingRun, les.run_id)
+    path = package_path(run)
+    if not path.exists():
+        raise HTTPException(409, "Package not produced yet for this lesson version")
+    return FileResponse(path, media_type="application/json")
+
+
+@api.get("/catalog")
+def api_catalog(course_code: str | None = None, subject: str | None = None, q: str | None = None,
+                status: str | None = None, p: Principal = Depends(api_principal), db: Session = Depends(get_db)):
+    """Library catalogue: lectures with taxonomy and latest lesson, for listing/search in frontends."""
+    if not p.institution_id and not p.is_super:
+        raise HTTPException(403)
+    query = db.query(Lecture)
+    if not p.is_super:
+        query = query.filter(Lecture.institution_id == p.institution_id)
+    if course_code:
+        query = query.join(Course).filter(Course.code == course_code)
+    items = []
+    for lec in query.order_by(Lecture.recorded_on, Lecture.created_at).limit(1000).all():
+        tax = lec.taxonomy or {}
+        hay = " ".join([lec.title, *(tax.get("topics") or []), *(tax.get("keywords") or []), tax.get("subject", "")]).lower()
+        if subject and subject.lower() not in (tax.get("subject") or "").lower():
+            continue
+        if q and q.lower() not in hay:
+            continue
+        latest = db.query(Lesson).filter_by(lecture_id=lec.id).order_by(Lesson.version.desc()).first()
+        if status and (not latest or latest.status != status):
+            continue
+        items.append({
+            "lecture_id": lec.id, "title": lec.title, "course_code": lec.course.code, "recorded_on": lec.recorded_on,
+            "status": lec.status, "taxonomy": tax,
+            "lesson": latest and {"id": latest.id, "version": latest.version, "status": latest.status,
+                                  "package_url": f"/api/v1/lessons/{latest.id}/package", "preview_url": f"/lessons/{latest.id}"},
+        })
+    return {"count": len(items), "items": items}
 
 
 app.include_router(api)

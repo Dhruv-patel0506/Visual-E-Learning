@@ -1,32 +1,30 @@
 # Project status — 2026-11-28
 
-**Phase:** backend engine and admin panel, first vertical slice. The status labels follow the skill's definitions.
+**Phase:** production line (backend engine). Frontend designs come later and will embed the LessonPackage JSON.
 
-## Implemented and tested (13 automated tests pass: `make test`)
-- Data contracts for every stage, including `LessonSpec` with 18 block types (`pipeline/contracts.py`).
-- Ingest: plain text, SRT/VTT, JSON transcripts, topic lists. Audio/video go through FFmpeg and then faster-whisper.
-- Offline baseline for clean, translate (pass-through only), understand, research (none) and compose. It is labelled `offline-baseline`.
-- Deterministic lesson validator. It blocks unsafe math expressions, removes broken quiz/flow/lab blocks, and repairs slider ranges.
-- Renderer with the same design system as the reference tutorial. It runs in normal mode (served) and standalone mode (one file, offline). Verified in Chromium: no JS errors; quiz, lab, flashcards, ordering, dark mode and a 390 px mobile layout all work.
-- Orchestrator: per-stage artifacts, status and usage in the DB; resume from the failed stage; versioned lessons.
-- Durable worker: atomic claim, stale-lock recovery, inbox folder watcher with hash dedupe.
-- Admin panel: login, CSRF, roles (super admin / institution admin / teacher), institutions (suspend, API keys), courses, users, lecture submission, live pipeline view, artifact viewer, lesson library with publish/unpublish, audit log, settings.
-- API: `POST /api/v1/lectures`, `GET /api/v1/lectures/{id}` with institution API keys.
-- Tenant isolation is tested for admin pages, lesson viewer and API.
+## Implemented and tested (27 automated tests pass: `make test`)
+- 10-stage production line: ingest → clean → translate → categorize → understand → analyze → research (discover + scrape) → compose → package → render (optional). It is resumable, versioned and records usage per stage.
+- Real-data ingestion: Teams `.vtt` with speaker voice tags, "Name: text" `.txt` (fixes truncated characters), SRT, JSON. Cues are merged into speaker turns.
+- Batch import (`_batch.json` + paired files) from the CLI, the admin upload, or the inbox folder. Stubs and duplicates are skipped.
+- Speaker roles: the teacher is matched from the faculty list (fallback: most talkative speaker). Students are anonymised; tests confirm no student names appear in the package.
+- Deterministic analytics and quality flags.
+- Web scraper tool: blocks internal addresses (re-checked on redirects), respects robots.txt, per-host rate limit, size and type limits, main-text extraction, cache in the knowledge library.
+- LessonPackage JSON contract, plus `GET /api/v1/catalog` and `GET /api/v1/lessons/{id}/package`.
+- Admin: Import batch, Knowledge library, catalogue and analytics on each lecture, preview / package / HTML downloads.
+
+## Verified on the real dataset (offline baseline, no API key)
+- `Dataset/` (Yagnesh Sir batch): 27 recordings → 26 lectures processed, 1 stub skipped (199 chars). All 10 stages succeeded in about 5 seconds.
+- Example analytics for 2026-10-06: 61.5 minutes; teacher talk 88.6%; 17 student questions; Hindi in Devanagari 100%.
+- The subject is clearly digital marketing (SEO, guest posting, websites).
+- Baseline topic titles are noisy and nothing is translated. This is expected: real quality needs the Claude stages.
 
 ## Implemented but not yet run against the live API
-- Claude adapter (`providers/llm.py`): streaming, adaptive thinking, structured outputs with a validated-JSON fallback, server-side refusal fallback, web search with `pause_turn` continuation. The request shapes were checked against the installed SDK offline. No real call has been made because **no ANTHROPIC_API_KEY is available in this environment**.
-- faster-whisper ASR adapter. It is an optional install and has not been run here.
+- Claude stages for refine, translate, categorize, understand, research and compose. The request shapes are accepted by the SDK, but no real call has been made because **no ANTHROPIC_API_KEY** is set.
+- Wikipedia discovery and live scraping: the code exists, but this sandbox's network blocks those hosts. It will work on the VPS.
+- faster-whisper ASR (optional install).
 
-## Not started
-- Student-facing library, payments and RAG librarian; YouTube research (premium); TTS narration; MP4 export; PostgreSQL RLS; MFA.
-
-## Blockers / needed from owner
-1. `ANTHROPIC_API_KEY`, to run the real intelligence and evaluate quality on the sample course.
-2. Access to `Dhruv-patel0506/Dataset-`. It is private or unreachable from this session: link GitHub to Claude.
-3. Access to push to `Dhruv-patel0506/Visual-E-Learning`: link GitHub at claude.ai/connect-github.
-
-## Next three tasks
-1. Run the sample course through Claude, review the lessons, and tune the compose prompt and block mix.
-2. Add the `hotspot`, `match` and `fill_blank` blocks and the narrated mode (see docs/VISUAL_FORMATS.md).
-3. Add a student portal and library with published lessons, then RAG over the institution's lessons.
+## Next
+1. Add the API key, run 2-3 lectures through Claude, review the outputs and tune the prompts, then run the whole batch. Consider the Batches API for about 50% cost on backfills.
+2. YouTube discovery provider (premium flag) and the teacher's favourite channels.
+3. RAG librarian over the knowledge library plus packages (embeddings, hybrid search), and student access and billing.
+4. PostgreSQL with row-level security and Alembic migrations before production data. SQLite schema changes currently need a fresh DB.

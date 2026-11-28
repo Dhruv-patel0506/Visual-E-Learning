@@ -63,7 +63,9 @@ pre{background:#1b1d23;color:#e6e6e6;border-radius:12px;padding:14px;overflow:au
   <h4>Content</h4>
   <a class="nav {{ 'on' if path.startswith('/admin/lectures/new') }}" href="/admin/lectures/new">➕ New lecture</a>
   <a class="nav {{ 'on' if path == '/admin/lectures' or (path.startswith('/admin/lectures/') and not path.endswith('/new')) }}" href="/admin/lectures">🎙️ Lectures &amp; pipeline</a>
+  <a class="nav {{ 'on' if path.startswith('/admin/import') }}" href="/admin/import">📦 Import batch</a>
   <a class="nav {{ 'on' if path.startswith('/admin/lessons') }}" href="/admin/lessons">📚 Lesson library</a>
+  <a class="nav {{ 'on' if path.startswith('/admin/knowledge') }}" href="/admin/knowledge">🌐 Knowledge library</a>
   <a class="nav {{ 'on' if path.startswith('/admin/courses') }}" href="/admin/courses">🗂️ Courses</a>
   {% if me.role in ('super_admin','institution_admin') %}
   <h4>Administration</h4>

@@ -86,6 +86,27 @@ def batch(a) -> None:
     print(f"processed {n} runs")
 
 
+def import_batch_cmd(a) -> None:
+    from .importer import import_batch
+
+    with session_scope() as db:
+        ensure_bootstrap_admin(db)
+        inst = db.query(Institution).filter_by(slug=a.institution).one_or_none()
+        if not inst:
+            inst = Institution(name=a.institution.title(), slug=a.institution)
+            db.add(inst)
+            db.flush()
+        rep = import_batch(db, Path(a.dir), institution=inst, course_code=a.course, mode=a.mode, language_hint=a.language)
+    print(f"course {rep.course_code}: {len(rep.queued)} queued, {len(rep.skipped)} skipped")
+    for s in rep.skipped:
+        print("  skipped", s["file"], "-", s["reason"])
+    if a.process:
+        n = 0
+        while run_once():
+            n += 1
+        print(f"processed {n} runs")
+
+
 def render(a) -> None:
     spec = LessonSpec.model_validate_json(Path(a.spec).read_text("utf-8"))
     Path(a.out).write_text(render_lesson(spec, inline=a.inline), "utf-8")
@@ -113,12 +134,19 @@ def main() -> None:
         p.add_argument("--mode", choices=["authentic", "topic"], default="authentic")
         p.add_argument("--language", default="auto")
         p.add_argument("--title-override", default="")
+    ib = sub.add_parser("import-batch", help="Import a folder of lectures (+ optional _batch.json)")
+    ib.add_argument("dir")
+    ib.add_argument("--institution", required=True)
+    ib.add_argument("--course", default=None, help="Course code (default: batch_id from _batch.json)")
+    ib.add_argument("--mode", choices=["authentic", "topic"], default="authentic")
+    ib.add_argument("--language", default="auto")
+    ib.add_argument("--process", action="store_true", help="Process the queue now instead of leaving it to workers")
     r = sub.add_parser("render")
     r.add_argument("spec")
     r.add_argument("out")
     r.add_argument("--inline", action="store_true")
     a = ap.parse_args()
-    {"seed": seed, "process": process, "batch": batch, "render": render}[a.cmd](a)
+    {"seed": seed, "process": process, "batch": batch, "render": render, "import-batch": import_batch_cmd}[a.cmd](a)
 
 
 if __name__ == "__main__":

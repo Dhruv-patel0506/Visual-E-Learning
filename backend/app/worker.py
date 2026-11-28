@@ -64,8 +64,26 @@ def scan_inbox() -> int:
     """storage/inbox/<institution-slug>/<course-code>/<file> -> Lecture + queued run (dedup by sha256)."""
     s = get_settings()
     queued = 0
+    # Whole-batch folders: storage/inbox/<institution-slug>/<folder containing _batch.json>/
+    for manifest in sorted(s.inbox_dir.glob("*/*/_batch.json")):
+        folder = manifest.parent
+        if any(time.time() - p.stat().st_mtime < 10 for p in folder.iterdir()):
+            continue  # still being copied
+        with session_scope() as db:
+            inst = db.query(Institution).filter_by(slug=folder.parent.name).one_or_none()
+            if not inst:
+                log.warning("Batch folder %s: unknown institution slug", folder)
+                continue
+            from .importer import import_batch
+
+            rep = import_batch(db, folder, institution=inst)
+            queued += len(rep.queued)
+            log.info("Imported batch %s: %d queued, %d skipped", folder.name, len(rep.queued), len(rep.skipped))
+        done_dir = folder.parent / ".processed"
+        done_dir.mkdir(exist_ok=True)
+        shutil.move(str(folder), done_dir / f"{folder.name}-{int(time.time())}")
     for f in sorted(s.inbox_dir.glob("*/*/*")):
-        if not f.is_file() or f.name.startswith("."):
+        if not f.is_file() or f.name.startswith((".", "_")) or (f.parent / "_batch.json").exists():
             continue
         if time.time() - f.stat().st_mtime < 5:  # still being written
             continue

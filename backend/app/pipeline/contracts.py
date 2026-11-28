@@ -54,6 +54,19 @@ class Edit(Strict):
     reason: str = ""
 
 
+SpeakerRole = Literal["teacher", "student", "guest", "unknown"]
+
+
+class SpeakerInfo(Strict):
+    """Anonymised speaker. Real names never leave the raw transcript artifact."""
+
+    label: str  # "Teacher", "Student 1", ...
+    role: SpeakerRole
+    turns: int = 0
+    chars: int = 0
+    talk_ms: int | None = None
+
+
 class CleanSegment(Strict):
     index: int
     original_text: str
@@ -62,6 +75,8 @@ class CleanSegment(Strict):
     filter_reason: str = ""
     start_ms: int | None = None
     end_ms: int | None = None
+    speaker_label: str | None = None
+    speaker_role: SpeakerRole = "unknown"
 
 
 class CleanTranscript(Strict):
@@ -69,6 +84,7 @@ class CleanTranscript(Strict):
     segments: list[CleanSegment]
     edits: list[Edit] = []
     detected_languages: list[str] = []
+    speakers: list[SpeakerInfo] = []
     provider: str = ""
 
 
@@ -79,6 +95,8 @@ class EnglishSegment(Strict):
     source_language: str = "en"
     start_ms: int | None = None
     end_ms: int | None = None
+    speaker_label: str | None = None
+    speaker_role: SpeakerRole = "unknown"
 
 
 class EnglishTranscript(Strict):
@@ -89,6 +107,42 @@ class EnglishTranscript(Strict):
     @property
     def text(self) -> str:
         return "\n".join(s.english_text for s in self.segments)
+
+
+# --------------------------------------------------------------------------- categorisation
+SegmentCategory = Literal[
+    "teaching", "example", "demonstration", "question", "answer", "assignment", "recap", "admin", "chit_chat",
+]
+SEGMENT_CATEGORIES = list(SegmentCategory.__args__)  # type: ignore[attr-defined]
+TEACHING_CATEGORIES = {"teaching", "example", "demonstration", "question", "answer", "assignment", "recap"}
+
+
+class SegmentLabel(Strict):
+    index: int
+    category: SegmentCategory
+    topic_hint: str = ""
+
+
+class Taxonomy(Strict):
+    """Library catalogue entry for a lecture (drives search, filtering and the future RAG library)."""
+
+    subject: str
+    domain: str = ""
+    subdomain: str = ""
+    topics: list[str] = []
+    keywords: list[str] = []
+    difficulty: Literal["beginner", "intermediate", "advanced"] = "beginner"
+    bloom_levels: list[Literal["remember", "understand", "apply", "analyze", "evaluate", "create"]] = []
+    prerequisites: list[str] = []
+    audience: str = ""
+    content_types: list[str] = Field(default_factory=list, description="e.g. concept, tool demo, case study, Q&A")
+
+
+class CategorizedTranscript(Strict):
+    schema_version: str = SCHEMA_VERSION
+    labels: list[SegmentLabel]
+    taxonomy: Taxonomy
+    provider: str = ""
 
 
 # --------------------------------------------------------------------------- understanding
@@ -125,6 +179,39 @@ class Source(Strict):
     url: str
 
 
+# --------------------------------------------------------------------------- analytics (deterministic)
+class TopicSpan(Strict):
+    topic_id: str
+    title: str
+    start_ms: int | None = None
+    end_ms: int | None = None
+    share_pct: float = 0.0
+
+
+class LectureAnalytics(Strict):
+    schema_version: str = SCHEMA_VERSION
+    duration_min: float | None = None
+    turns: int = 0
+    speakers: list[SpeakerInfo] = []
+    teacher_talk_pct: float = 0.0
+    student_talk_pct: float = 0.0
+    student_questions: int = 0
+    category_pct: dict[str, float] = {}
+    teaching_density_pct: float = 0.0
+    filtered_pct: float = 0.0
+    language_mix: dict[str, float] = {}
+    topic_timeline: list[TopicSpan] = []
+    quality_flags: list[str] = []
+
+
+class ScrapedPage(Strict):
+    url: str
+    title: str = ""
+    sha256: str = ""
+    chars: int = 0
+    excerpt: str = ""
+
+
 class TopicResearch(Strict):
     topic_id: str
     deep_notes: str = Field(description="Accurate, deeper explanation beyond the lecture")
@@ -137,6 +224,7 @@ class TopicResearch(Strict):
 class ResearchPack(Strict):
     schema_version: str = SCHEMA_VERSION
     topics: list[TopicResearch]
+    scraped: list[ScrapedPage] = []
     provider: str = ""
 
 
@@ -406,4 +494,42 @@ class LessonSpec(Strict):
     overview: str = ""
     modules: list[Module]
     sources: list[Source] = []
+    provenance: dict[str, str] = {}
+
+
+# --------------------------------------------------------------------------- output package (frontend contract)
+class PackageTurn(Strict):
+    index: int
+    start_ms: int | None = None
+    end_ms: int | None = None
+    speaker: str | None = None
+    role: SpeakerRole = "unknown"
+    category: str = ""
+    text: str
+
+
+class LectureInfo(Strict):
+    lecture_id: str
+    title: str
+    course_code: str
+    course_title: str
+    recorded_on: str | None = None
+    input_kind: str
+    mode: str
+
+
+class LessonPackage(Strict):
+    """Everything a frontend needs to embed one lecture, independent of any HTML design.
+
+    Versioned: frontends should check `schema_version` and ignore unknown fields."""
+
+    schema_version: str = SCHEMA_VERSION
+    package_id: str
+    lecture: LectureInfo
+    taxonomy: Taxonomy
+    analytics: LectureAnalytics
+    outline: TopicOutline
+    research: ResearchPack
+    lesson: LessonSpec
+    transcript: list[PackageTurn]
     provenance: dict[str, str] = {}

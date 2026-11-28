@@ -1,12 +1,19 @@
-"""Runs a ProcessingRun stage by stage. Each stage persists its artifact to disk and its status to the DB,
-so a retried run resumes from the first stage that did not succeed."""
+"""Production line: runs a ProcessingRun stage by stage.
+
+  ingest -> clean (refine) -> translate -> categorize -> understand -> analyze -> research (search + scrape)
+         -> compose -> package -> render (optional HTML preview)
+
+Every stage persists its artifact to disk and its status/usage to the DB, so a retried run resumes from the
+first stage that did not succeed. The `package` stage writes the frontend-agnostic LessonPackage JSON that
+frontends embed; `render` is only a preview using the built-in design.
+"""
 from __future__ import annotations
 
 import hashlib
 import json
 import logging
 import traceback
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
 
@@ -14,26 +21,36 @@ from pydantic import BaseModel
 
 from ..config import get_settings
 from ..db import session_scope
-from ..models import Lecture, Lesson, ProcessingRun, ResearchSource, StageRun, UsageEvent
+from ..models import Course, Lecture, Lesson, ProcessingRun, ResearchSource, StageRun, UsageEvent, WebDocument
 from ..providers.llm import Usage, anthropic_available, get_llm
+from ..providers.scraper import ScrapeError, Scraper, wikipedia_search
 from ..renderer.render import render_lesson
+from .analyze import analyze
 from .contracts import (
-    CleanTranscript, EnglishSegment, EnglishTranscript, LessonSpec, RawTranscript, ResearchPack, TopicOutline,
+    CategorizedTranscript, CleanTranscript, EnglishSegment, EnglishTranscript, LectureAnalytics, LectureInfo,
+    LessonPackage, LessonSpec, PackageTurn, RawTranscript, ResearchPack, ScrapedPage, TEACHING_CATEGORIES,
+    TopicOutline,
 )
+from .speakers import assign_roles
 from .stages import intelligence as intel
 from .stages.ingest import ingest
 from .validate import validate_lesson
 
 log = logging.getLogger(__name__)
-STAGES = ["ingest", "clean", "translate", "understand", "research", "compose", "render"]
-ARTIFACT = {
+STAGES = ["ingest", "clean", "translate", "categorize", "understand", "analyze", "research", "compose", "package",
+          "render"]
+ARTIFACT: dict[str, tuple[str, type[BaseModel]]] = {
     "ingest": ("01_raw_transcript.json", RawTranscript),
     "clean": ("02_clean_transcript.json", CleanTranscript),
     "translate": ("03_english_transcript.json", EnglishTranscript),
-    "understand": ("04_topic_outline.json", TopicOutline),
-    "research": ("05_research_pack.json", ResearchPack),
-    "compose": ("06_lesson_spec.json", LessonSpec),
+    "categorize": ("04_categories.json", CategorizedTranscript),
+    "understand": ("05_topic_outline.json", TopicOutline),
+    "analyze": ("06_analytics.json", LectureAnalytics),
+    "research": ("07_research_pack.json", ResearchPack),
+    "compose": ("08_lesson_spec.json", LessonSpec),
+    "package": ("09_lesson_package.json", LessonPackage),
 }
+SCRAPE_CACHE_DAYS = 30
 
 
 def _now() -> datetime:
@@ -51,9 +68,9 @@ def create_run(db, lecture: Lecture) -> ProcessingRun:
     run = ProcessingRun(
         institution_id=lecture.institution_id, lecture_id=lecture.id, status="queued",
         config_snapshot={
-            "llm_provider": s.llm_provider, "llm_model": s.llm_model, "llm_effort": s.llm_effort,
-            "research_provider": s.research_provider, "asr_provider": s.asr_provider, "asr_model": s.asr_model,
-            "anthropic_key_present": anthropic_available(),
+            "llm_provider": s.llm_provider, "llm_model": s.llm_model, "llm_model_bulk": s.llm_model_bulk or s.llm_model,
+            "llm_effort": s.llm_effort, "research_provider": s.research_provider, "scraper": s.scraper_enabled,
+            "asr_provider": s.asr_provider, "asr_model": s.asr_model, "anthropic_key_present": anthropic_available(),
         },
     )
     db.add(run)
@@ -64,10 +81,18 @@ def create_run(db, lecture: Lecture) -> ProcessingRun:
     return run
 
 
+def teaching_view(et: EnglishTranscript, cats: CategorizedTranscript) -> EnglishTranscript:
+    """Only teaching-type segments feed topic understanding (chit-chat and admin are excluded)."""
+    cat = {lab.index: lab.category for lab in cats.labels}
+    keep = [s for s in et.segments if cat.get(s.index, "teaching") in TEACHING_CATEGORIES]
+    return EnglishTranscript(segments=keep or et.segments, provider=et.provider)
+
+
 class Orchestrator:
     def __init__(self, run_id: str):
         self.run_id = run_id
 
+    # -------------------------------------------------------------------------------- bookkeeping
     def _set_stage(self, stage: str, **fields) -> None:
         with session_scope() as db:
             sr = db.query(StageRun).filter_by(run_id=self.run_id, stage=stage).one()
@@ -79,7 +104,7 @@ class Orchestrator:
     def _record_usage(self, inst: str, stage: str, usage: Usage) -> None:
         with session_scope() as db:
             for meter, q in (("llm_input_tokens", usage.input_tokens), ("llm_output_tokens", usage.output_tokens),
-                             ("web_searches", usage.web_searches)):
+                             ("web_searches", usage.web_searches), ("pages_scraped", usage.pages_scraped)):
                 if not q:
                     continue
                 ev = db.query(UsageEvent).filter_by(run_id=self.run_id, stage=stage, meter=meter).one_or_none()
@@ -88,11 +113,52 @@ class Orchestrator:
                 else:
                     db.add(UsageEvent(institution_id=inst, run_id=self.run_id, stage=stage, meter=meter, quantity=q))
 
+    # -------------------------------------------------------------------------------- scraper cache
+    def _page_fetcher(self) -> Callable[[str, str], tuple[ScrapedPage, str] | None]:
+        scraper = Scraper()
+
+        def fetch(url: str, topic: str):
+            with session_scope() as db:
+                doc = db.query(WebDocument).filter_by(url=url).one_or_none()
+                fresh = doc and doc.fetched_at and doc.fetched_at.replace(tzinfo=doc.fetched_at.tzinfo or timezone.utc) \
+                    > _now() - timedelta(days=SCRAPE_CACHE_DAYS)
+                if doc and fresh:
+                    if topic and topic not in (doc.topics or []):
+                        doc.topics = [*(doc.topics or []), topic][-20:]
+                    if doc.status != "ok":
+                        return None
+                    return (ScrapedPage(url=url, title=doc.title, sha256=doc.sha256, chars=len(doc.text),
+                                        excerpt=doc.text[:300]), doc.text)
+            try:
+                page = scraper.fetch(url)
+                status, err = "ok", ""
+            except (ScrapeError, Exception) as e:  # noqa: BLE001 - a bad page never fails the run
+                page, status, err = None, "robots" if "robots" in str(e) else "error", str(e)[:500]
+            with session_scope() as db:
+                doc = db.query(WebDocument).filter_by(url=url).one_or_none() or WebDocument(url=url)
+                db.add(doc)
+                doc.status, doc.error, doc.fetched_at = status, err, _now()
+                doc.topics = [*(doc.topics or []), topic][-20:] if topic else (doc.topics or [])
+                if page:
+                    doc.final_url, doc.title, doc.text, doc.sha256 = page.final_url, page.title[:500], page.text, page.sha256
+            if not page:
+                log.info("Scrape skipped %s: %s", url, err)
+                return None
+            return (ScrapedPage(url=url, title=page.title, sha256=page.sha256, chars=len(page.text),
+                                excerpt=page.text[:300]), page.text)
+
+        return fetch
+
+    # -------------------------------------------------------------------------------- main loop
     def execute(self) -> None:
         with session_scope() as db:
             run = db.get(ProcessingRun, self.run_id)
             lecture = db.get(Lecture, run.lecture_id)
             course = lecture.course
+            have = {s.stage for s in run.stages}
+            for i, st in enumerate(STAGES):  # runs created by older versions: add missing stages
+                if st not in have:
+                    db.add(StageRun(run_id=run.id, stage=st, position=i))
             run.status, run.started_at, run.error = "running", run.started_at or _now(), None
             run.attempts += 1
             lecture.status = "processing"
@@ -100,13 +166,16 @@ class Orchestrator:
                 inst=run.institution_id, lecture_id=lecture.id, kind=lecture.input_kind, mode=lecture.mode,
                 text=lecture.source_text, path=Path(lecture.source_path) if lecture.source_path else None,
                 lang=lecture.language_hint, title=lecture.title, course_title=course.title, subject=course.subject,
-                level=course.level, work=run_dir(run),
+                level=course.level, course_code=course.code, recorded_on=lecture.recorded_on,
+                faculty=(lecture.meta or {}).get("faculty", []), work=run_dir(run),
             )
-            done = {s.stage for s in run.stages if s.status in ("succeeded", "skipped")}
+            db.flush()
+            done = {s.stage for s in db.get(ProcessingRun, self.run_id).stages if s.status in ("succeeded", "skipped")}
 
-        llm = get_llm()
         s = get_settings()
-        research_on = s.research_provider in ("auto", "claude_web") and llm is not None
+        llm, llm_bulk = get_llm(), get_llm(bulk=True)
+        research_on = s.research_provider in ("auto", "claude_web", "wikipedia")
+        discover = (lambda q: wikipedia_search(q)) if (llm is None and s.offline_discovery == "wikipedia") else None
         artifacts: dict[str, BaseModel] = {}
         work: Path = ctx["work"]
 
@@ -116,20 +185,30 @@ class Orchestrator:
                 artifacts[stage] = model.model_validate_json((work / fname).read_text("utf-8"))
             return artifacts[stage]
 
+        def do_clean(u: Usage):
+            raw = load("ingest")
+            roles, speakers = assign_roles(raw, ctx["faculty"])
+            return intel.clean(raw, llm_bulk, u, roles=roles, speakers=speakers)
+
         steps: dict[str, Callable[[Usage], BaseModel | None]] = {
             "ingest": lambda u: ingest(kind=ctx["kind"], text=ctx["text"], path=ctx["path"],
                                        language_hint=ctx["lang"], work_dir=work),
-            "clean": lambda u: intel.clean(load("ingest"), llm, u),
+            "clean": do_clean,
             "translate": lambda u: (self._topics_passthrough(load("clean")) if ctx["kind"] == "topics"
-                                    else intel.translate(load("clean"), llm, u)),
-            "understand": lambda u: intel.understand(load("translate"), llm, u, mode=ctx["mode"],
-                                                     course_title=ctx["title"] or ctx["course_title"],
-                                                     subject=ctx["subject"], level=ctx["level"]),
-            "research": lambda u: intel.research(load("understand"), llm, u, max_searches=s.research_max_searches,
-                                                 enabled=research_on),
+                                    else intel.translate(load("clean"), llm_bulk, u)),
+            "categorize": lambda u: intel.categorize(load("translate"), llm_bulk, u, subject=ctx["subject"]),
+            "understand": lambda u: intel.understand(teaching_view(load("translate"), load("categorize")), llm, u,
+                                                     mode=ctx["mode"], course_title=ctx["title"] or ctx["course_title"],
+                                                     subject=ctx["subject"] or load("categorize").taxonomy.subject,
+                                                     level=ctx["level"]),
+            "analyze": lambda u: analyze(load("clean"), load("translate"), load("categorize"), load("understand")),
+            "research": lambda u: intel.research(
+                load("understand"), llm, u, max_searches=s.research_max_searches, enabled=research_on,
+                fetch_page=self._page_fetcher() if s.scraper_enabled else None,
+                pages_per_topic=s.scraper_pages_per_topic, discover=discover),
             "compose": lambda u: intel.compose(load("understand"), load("research"), llm, u, mode=ctx["mode"],
                                                subject=ctx["subject"]),
-            "render": lambda u: None,
+            "package": lambda u: self._package(ctx, load),
         }
 
         current = None
@@ -139,27 +218,32 @@ class Orchestrator:
                 if stage in done:
                     continue
                 self._set_stage(stage, status="running", started_at=_now(), error=None)
-                usage = Usage()
                 if stage == "render":
+                    if not s.render_preview:
+                        self._set_stage(stage, status="skipped", finished_at=_now(), provider="disabled")
+                        continue
                     meta = self._render(ctx, load("compose"))
                     self._set_stage(stage, status="succeeded", finished_at=_now(), meta=meta,
                                     provider="renderer", artifact_path=meta["html_path"])
                     continue
+                usage = Usage()
                 out = steps[stage](usage)
-                fname = ARTIFACT[stage][0]
                 if stage == "compose":
                     out, rep = validate_lesson(out)
                     meta = {"warnings": rep.warnings[:50], "dropped_blocks": rep.dropped,
                             "modules": len(out.modules), "blocks": sum(len(m.blocks) for m in out.modules)}
                 else:
-                    meta = self._meta(stage, out)
+                    meta = self._meta(out)
+                fname = ARTIFACT[stage][0]
                 (work / fname).write_text(out.model_dump_json(indent=2), "utf-8")
                 artifacts[stage] = out
                 self._record_usage(ctx["inst"], stage, usage)
-                meta.update({"input_tokens": usage.input_tokens, "output_tokens": usage.output_tokens,
-                             "web_searches": usage.web_searches})
+                meta.update({k: v for k, v in (("input_tokens", usage.input_tokens), ("output_tokens", usage.output_tokens),
+                                               ("web_searches", usage.web_searches),
+                                               ("pages_scraped", usage.pages_scraped)) if v})
                 self._set_stage(stage, status="succeeded", finished_at=_now(), meta=meta,
-                                provider=getattr(out, "provider", None) or (llm.name if llm else "offline-baseline"),
+                                provider=getattr(out, "provider", None) or ("deterministic" if stage in ("analyze", "package")
+                                                                            else (llm.name if llm else "offline-baseline")),
                                 artifact_path=str(work / fname))
             with session_scope() as db:
                 run = db.get(ProcessingRun, self.run_id)
@@ -176,6 +260,7 @@ class Orchestrator:
                 db.get(Lecture, ctx["lecture_id"]).status = "failed"
             raise
 
+    # -------------------------------------------------------------------------------- stage helpers
     @staticmethod
     def _topics_passthrough(ct: CleanTranscript) -> EnglishTranscript:
         return EnglishTranscript(provider="passthrough", segments=[
@@ -183,46 +268,82 @@ class Orchestrator:
             if sg.keep])
 
     @staticmethod
-    def _meta(stage: str, out: BaseModel) -> dict:
+    def _meta(out: BaseModel) -> dict:
         if isinstance(out, RawTranscript):
-            return {"segments": len(out.segments), "chars": len(out.full_text), "source_kind": out.source_kind}
+            return {"segments": len(out.segments), "chars": len(out.full_text), "source_kind": out.source_kind,
+                    "speakers": len({x.speaker for x in out.segments if x.speaker})}
         if isinstance(out, CleanTranscript):
             return {"segments": len(out.segments), "filtered": sum(not x.keep for x in out.segments),
                     "edits": len(out.edits), "languages": out.detected_languages}
         if isinstance(out, EnglishTranscript):
             return {"segments": len(out.segments), "chars": len(out.text)}
+        if isinstance(out, CategorizedTranscript):
+            return {"subject": out.taxonomy.subject, "keywords": out.taxonomy.keywords[:6]}
         if isinstance(out, TopicOutline):
             return {"topics": [t.title for t in out.topics], "subject": out.subject}
+        if isinstance(out, LectureAnalytics):
+            return {"teaching_density_pct": out.teaching_density_pct, "duration_min": out.duration_min,
+                    "flags": out.quality_flags}
         if isinstance(out, ResearchPack):
-            return {"topics": len(out.topics), "sources": sum(len(t.sources) for t in out.topics)}
+            return {"topics": len(out.topics), "sources": sum(len(t.sources) for t in out.topics),
+                    "scraped": len(out.scraped)}
+        if isinstance(out, LessonPackage):
+            return {"package_id": out.package_id, "turns": len(out.transcript)}
         return {}
 
-    def _render(self, ctx: dict, spec: LessonSpec) -> dict:
-        work: Path = ctx["work"]
+    def _ensure_lesson(self, ctx: dict, spec: LessonSpec) -> str:
         with session_scope() as db:
-            run = db.get(ProcessingRun, self.run_id)
-            version = (db.query(Lesson).filter_by(lecture_id=ctx["lecture_id"]).count() or 0) + 1
             existing = db.query(Lesson).filter_by(run_id=self.run_id).one_or_none()
-            lesson = existing or Lesson(institution_id=ctx["inst"], lecture_id=ctx["lecture_id"], run_id=run.id,
-                                        version=version, title=spec.title, spec_path="", html_path="")
+            if existing:
+                return existing.id
+            version = (db.query(Lesson).filter_by(lecture_id=ctx["lecture_id"]).count() or 0) + 1
+            lesson = Lesson(institution_id=ctx["inst"], lecture_id=ctx["lecture_id"], run_id=self.run_id,
+                            version=version, title=spec.title, spec_path="", html_path="")
             db.add(lesson)
             db.flush()
-            lesson_id = lesson.id
-        html = render_lesson(spec, lesson_id=lesson_id, asset_base="/static")
-        html_path = work / "lesson.html"
-        html_path.write_text(html, "utf-8")
-        spec_path = work / ARTIFACT["compose"][0]
+            return lesson.id
+
+    def _package(self, ctx: dict, load) -> LessonPackage:
+        spec: LessonSpec = load("compose")
+        lesson_id = self._ensure_lesson(ctx, spec)
+        cats: CategorizedTranscript = load("categorize")
+        cat = {lab.index: lab.category for lab in cats.labels}
+        english: EnglishTranscript = load("translate")
+        pkg = LessonPackage(
+            package_id=lesson_id,
+            lecture=LectureInfo(lecture_id=ctx["lecture_id"], title=ctx["title"], course_code=ctx["course_code"],
+                                course_title=ctx["course_title"], recorded_on=ctx["recorded_on"], input_kind=ctx["kind"],
+                                mode=ctx["mode"]),
+            taxonomy=cats.taxonomy, analytics=load("analyze"), outline=load("understand"), research=load("research"),
+            lesson=spec,
+            transcript=[PackageTurn(index=x.index, start_ms=x.start_ms, end_ms=x.end_ms, speaker=x.speaker_label,
+                                    role=x.speaker_role, category=cat.get(x.index, ""), text=x.english_text)
+                        for x in english.segments],
+            provenance={**spec.provenance, "categorize": cats.provider, "translate": english.provider},
+        )
+        spec_path = ctx["work"] / ARTIFACT["compose"][0]
         with session_scope() as db:
             lesson = db.get(Lesson, lesson_id)
             lesson.title, lesson.summary = spec.title, spec.overview[:2000]
             lesson.topics = [m.title for m in spec.modules]
-            lesson.spec_path, lesson.html_path = str(spec_path), str(html_path)
+            lesson.spec_path = str(spec_path)
             lesson.generated_by = spec.provenance.get("composer", "")
             lesson.status = "in_review"
+            lecture = db.get(Lecture, ctx["lecture_id"])
+            lecture.taxonomy = cats.taxonomy.model_dump()
             db.query(ResearchSource).filter_by(run_id=self.run_id).delete()
             for src in spec.sources:
                 db.add(ResearchSource(institution_id=ctx["inst"], run_id=self.run_id, topic="", url=src.url,
                                       title=src.title, provider=spec.provenance.get("research", "")))
+        return pkg
+
+    def _render(self, ctx: dict, spec: LessonSpec) -> dict:
+        lesson_id = self._ensure_lesson(ctx, spec)
+        html = render_lesson(spec, lesson_id=lesson_id, asset_base="/static")
+        html_path = ctx["work"] / "lesson.html"
+        html_path.write_text(html, "utf-8")
+        with session_scope() as db:
+            db.get(Lesson, lesson_id).html_path = str(html_path)
         return {"lesson_id": lesson_id, "html_path": str(html_path),
                 "sha256": hashlib.sha256(html.encode()).hexdigest(), "bytes": len(html)}
 
@@ -233,3 +354,7 @@ def artifact_json(run: ProcessingRun, stage: str) -> dict | None:
         return None
     p = run_dir(run) / fname
     return json.loads(p.read_text("utf-8")) if p.exists() else None
+
+
+def package_path(run: ProcessingRun) -> Path:
+    return run_dir(run) / ARTIFACT["package"][0]

@@ -1,0 +1,13 @@
+{% extends "base.html" %}{% block title %}Knowledge library{% endblock %}
+{% block content %}
+<h1>Knowledge library</h1><p class="sub">Web pages found and scraped during research — cleaned text, cached and reused across lectures. This is the corpus the future RAG librarian will answer from.</p>
+<div class="row"><span class="badge b-succeeded">{{ counts.get('ok', 0) }} stored</span><span class="badge">{{ counts.get('robots', 0) }} blocked by robots.txt</span><span class="badge b-failed">{{ counts.get('error', 0) }} errors</span>
+<span class="spacer"></span><form method="get"><input type="text" name="q" value="{{ q }}" placeholder="Search title or URL" style="width:260px"></form></div>
+<div class="tbl" style="margin-top:12px"><table><thead><tr><th>Page</th><th>Topics</th><th>Size</th><th>Status</th><th>Fetched</th></tr></thead><tbody>
+{% for d in rows %}<tr><td><b>{{ d.title or d.url }}</b><div class="muted"><a href="{{ d.url }}" target="_blank" rel="noopener noreferrer">{{ d.url[:90] }}</a></div>
+{% if d.text %}<div class="muted">{{ d.text[:200] }}…</div>{% endif %}{% if d.error %}<div class="muted">{{ d.error }}</div>{% endif %}</td>
+<td class="muted">{{ (d.topics or [])|join(', ') }}</td><td>{{ '{:,}'.format(d.text|length) }} chars</td>
+<td><span class="badge b-{{ 'succeeded' if d.status == 'ok' else 'failed' }}">{{ d.status }}</span></td><td class="muted">{{ d.fetched_at|dt }}</td></tr>
+{% else %}<tr><td colspan="5" class="muted">Nothing scraped yet. Research runs when lectures are processed.</td></tr>{% endfor %}
+</tbody></table></div>
+{% endblock %}

@@ -29,11 +29,13 @@ class Usage:
     input_tokens: int = 0
     output_tokens: int = 0
     web_searches: int = 0
+    pages_scraped: int = 0
 
     def add(self, other: "Usage") -> None:
         self.input_tokens += other.input_tokens
         self.output_tokens += other.output_tokens
         self.web_searches += other.web_searches
+        self.pages_scraped += other.pages_scraped
 
 
 @dataclass
@@ -196,14 +198,16 @@ class ClaudeProvider:
         )
 
 
-def get_llm() -> LLMProvider | None:
-    """Returns the configured LLM provider, or None when the offline baseline must be used."""
-    choice = get_settings().llm_provider
+def get_llm(bulk: bool = False) -> LLMProvider | None:
+    """Returns the configured LLM provider, or None when the offline baseline must be used.
+    bulk=True selects VEL_LLM_MODEL_BULK (if set) for high-volume transcript stages."""
+    s = get_settings()
+    choice = s.llm_provider
     if choice == "offline":
         return None
     if choice in ("anthropic", "auto"):
         if anthropic_available():
-            return ClaudeProvider()
+            return ClaudeProvider(model=(s.llm_model_bulk or s.llm_model) if bulk else s.llm_model)
         if choice == "anthropic":
             raise LLMError("VEL_LLM_PROVIDER=anthropic but ANTHROPIC_API_KEY is not set")
         return None

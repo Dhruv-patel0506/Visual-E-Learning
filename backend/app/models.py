@@ -77,6 +77,11 @@ class Lecture(TimestampMixin, Base):
     source_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     source_text: Mapped[str | None] = mapped_column(Text, nullable=True)
     language_hint: Mapped[str] = mapped_column(String(20), default="auto")
+    recorded_on: Mapped[str | None] = mapped_column(String(10), nullable=True, index=True)  # YYYY-MM-DD
+    # batch metadata (e.g. faculty identifiers used to recognise the teacher's voice in the transcript)
+    meta: Mapped[dict] = mapped_column(JSON, default=dict)
+    # library catalogue (filled by the categorize stage) — subject/domain/topics/keywords for search & RAG
+    taxonomy: Mapped[dict] = mapped_column(JSON, default=dict)
     status: Mapped[str] = mapped_column(String(30), default="queued")
     created_by: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     course: Mapped[Course] = relationship(back_populates="lectures")
@@ -153,6 +158,22 @@ class ResearchSource(TimestampMixin, Base):
     provider: Mapped[str] = mapped_column(String(60))
 
 
+class WebDocument(TimestampMixin, Base):
+    """A scraped public web page: cleaned main text, cached by URL. Corpus for the future RAG librarian."""
+
+    __tablename__ = "web_documents"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    url: Mapped[str] = mapped_column(String(1000), unique=True)
+    final_url: Mapped[str] = mapped_column(String(1000), default="")
+    title: Mapped[str] = mapped_column(String(500), default="")
+    text: Mapped[str] = mapped_column(Text, default="")
+    sha256: Mapped[str] = mapped_column(String(64), default="", index=True)
+    status: Mapped[str] = mapped_column(String(20), default="ok")  # ok | blocked | error | robots
+    error: Mapped[str] = mapped_column(String(500), default="")
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    topics: Mapped[list] = mapped_column(JSON, default=list)
+
+
 class UsageEvent(TimestampMixin, Base):
     """Raw metered usage (future Lecture Credits). Idempotent per (run, stage, meter)."""
 
@@ -162,7 +183,7 @@ class UsageEvent(TimestampMixin, Base):
     institution_id: Mapped[str] = mapped_column(ForeignKey("institutions.id"), index=True)
     run_id: Mapped[str] = mapped_column(ForeignKey("processing_runs.id"), index=True)
     stage: Mapped[str] = mapped_column(String(40))
-    meter: Mapped[str] = mapped_column(String(60))  # llm_input_tokens, llm_output_tokens, web_searches, asr_seconds
+    meter: Mapped[str] = mapped_column(String(60))  # llm_input_tokens, llm_output_tokens, web_searches, pages_scraped
     quantity: Mapped[float] = mapped_column(default=0.0)
 
 

@@ -19,8 +19,9 @@ from conftest import GALLERY
 def test_srt_parsing_keeps_timestamps():
     srt = "1\n00:00:01,500 --> 00:00:04,000\nHello <i>class</i>\n\n2\n00:00:04,100 --> 00:00:06,000\nToday: SHM\n"
     segs = parse_subtitles(srt)
-    assert [s.text for s in segs] == ["Hello class", "Today: SHM"]
-    assert segs[0].start_ms == 1500 and segs[0].end_ms == 4000
+    # consecutive cues without speaker changes are merged into one turn, keeping the outer timestamps
+    assert [s.text for s in segs] == ["Hello class Today: SHM"]
+    assert segs[0].start_ms == 1500 and segs[0].end_ms == 6000
 
 
 def test_plain_text_split_and_topics():
@@ -155,7 +156,7 @@ def test_orchestrator_offline_end_to_end_and_resume(course, fixtures):
     with session_scope() as db:
         run = db.get(ProcessingRun, run_id)
         assert run.status == "succeeded"
-        assert [s.status for s in run.stages] == ["succeeded"] * 7
+        assert all(s.status == "succeeded" for s in run.stages) and len(run.stages) == 10
         les = db.query(Lesson).filter_by(lecture_id=lec_id).one()
         assert les.status == "in_review" and les.generated_by == "offline-baseline"
         html = open(les.html_path).read()
