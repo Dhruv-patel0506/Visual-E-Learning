@@ -5,12 +5,15 @@ import hashlib
 import hmac
 import secrets
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 
 from fastapi import Depends, HTTPException, Request
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from .db import get_db
-from .models import Institution, User
+from .models import AuditLog, Institution, User
+from .services import audit, verify_password
 
 ROLES_ADMIN = {"super_admin", "institution_admin", "teacher"}
 
@@ -68,6 +71,29 @@ def user_allowed(db: Session, user: User | None) -> bool:
         return False
     inst = db.get(Institution, user.institution_id) if user.institution_id else None
     return inst is None or inst.status == "active"
+
+
+LOGIN_WINDOW, LOGIN_MAX_FAILURES = timedelta(minutes=15), 10
+
+
+def sign_in(request: Request, db: Session, email: str, password: str, *, roles: set[str]) -> tuple[User | None, str]:
+    """Shared by admin and student logins: throttling, suspension, role check, session rotation, audit."""
+    email = email.strip().lower()[:254]
+    failures = db.query(AuditLog).filter(AuditLog.action == "auth.login_failed", AuditLog.actor_email == email,
+                                         AuditLog.created_at > datetime.now(timezone.utc) - LOGIN_WINDOW).count()
+    if failures >= LOGIN_MAX_FAILURES:
+        return None, "Too many failed attempts. Try again in 15 minutes."
+    user = db.query(User).filter(func.lower(User.email) == email).one_or_none()
+    if not user_allowed(db, user) or not verify_password(password, user.password_hash) or user.role not in roles:
+        db.add(AuditLog(action="auth.login_failed", actor_email=email))
+        db.commit()
+        return None, "Invalid email or password"
+    request.session.clear()
+    request.session["uid"] = user.id
+    user.last_login_at = datetime.now(timezone.utc)
+    audit(db, "auth.login", actor=user, institution_id=user.institution_id)
+    db.commit()
+    return user, ""
 
 
 def current_admin(request: Request, db: Session = Depends(get_db)) -> Principal:

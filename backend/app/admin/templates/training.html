@@ -1,0 +1,22 @@
+{% extends "base.html" %}{% block title %}Training data{% endblock %}
+{% block content %}
+<h1>Training data</h1><p class="sub">Every processed lecture is a labelled example for our own future models: cleaning, translation, categorising, topic understanding and lesson writing. We only collect from institutions that opt in.</p>
+{% if flash_export %}<div class="flash">Dataset <code>{{ flash_export }}</code> exported to <code>storage/datasets/{{ flash_export }}/</code>.</div>{% endif %}
+<div class="tbl"><table><thead><tr><th>Institution</th><th>Processed lectures</th><th>Processed with AI (usable labels)</th><th>Consent</th></tr></thead><tbody>
+{% for s in stats if me.role == 'super_admin' or s.institution.id == me.institution_id %}<tr><td><b>{{ s.institution.name }}</b></td><td>{{ s.lectures }}</td><td>{{ s.ai_processed }}</td>
+<td><form class="inline" method="post" action="/admin/training/consent/{{ s.institution.id }}"><input type="hidden" name="csrf" value="{{ csrf }}">
+{% if s.consent %}<span class="badge b-succeeded">opted in</span> <button class="btn ghost sm" onclick="return confirm('Withdraw consent? Future exports will exclude this institution.')">Withdraw</button>
+{% else %}<input type="hidden" name="consent" value="1"><span class="badge">not shared</span> <button class="btn sm">Opt in</button>{% endif %}</form></td></tr>{% endfor %}
+</tbody></table></div>
+{% if me.role == 'super_admin' %}
+<h2>Export a dataset</h2>
+<form class="card" method="post" action="/admin/training/export"><input type="hidden" name="csrf" value="{{ csrf }}">
+<p class="muted">Writes versioned JSONL files (refine, translate, categorize, understand, compose) + a manifest with checksums. Splits are by lecture (80/10/10). Speaker names are never exported.</p>
+<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="include_baseline" value="1"> Include offline-baseline outputs (rule-based; only for pipeline testing, not for training)</label>
+<p><button class="btn">📦 Export now</button></p></form>
+<h2>Previous exports</h2>
+<div class="tbl"><table><thead><tr><th>Version</th><th>Lectures</th><th>Examples</th><th>Baseline included</th></tr></thead><tbody>
+{% for e in exports %}<tr><td><code>{{ e.version }}</code></td><td>{{ e.lectures }}</td><td class="muted">{% for k, v in e.counts.items() %}{{ k }} {{ v }} · {% endfor %}</td><td>{{ 'yes' if e.include_baseline else 'no' }}</td></tr>
+{% else %}<tr><td colspan="4" class="muted">No exports yet.</td></tr>{% endfor %}</tbody></table></div>
+{% endif %}
+{% endblock %}

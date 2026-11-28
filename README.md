@@ -59,6 +59,13 @@ A failed run can be retried from the stage that failed. Reprocessing creates a n
 * `/lessons/<id>`: the interactive lesson. Drafts are visible only to that institution's staff; published lessons are visible to everyone.
 * `/lessons/<id>/download`: one self-contained `.html` file with all libraries and fonts inlined. It works offline and can be uploaded to any static host.
 
+## Student portal, payments and training data
+
+* **Students** sign in at `/learn` (the site's home page). They see the published lessons of the courses they are enrolled in, and their progress is saved. Inside every lesson, **💬 Ask** opens the AI librarian. Staff enrol students under **Admin → Courses → Enrol students**; that page can also create accounts with one-time passwords.
+* **Payments**: the librarian is a small paid plan (`/learn/plans`). Prices are set in **Admin → Billing**. Razorpay is the provider (`VEL_PAYMENT_PROVIDER=razorpay` plus keys; webhook URL `https://<your-domain>/api/v1/payments/razorpay/webhook`, event `payment.captured`). Plans activate only after the server has checked the payment signature. Renewals add time to the end of the current plan. `VEL_PAYMENT_PROVIDER=dev` simulates payments for demos and is refused in production.
+* **Training data**: institutions opt in under **Admin → Training data**. `python -m app.cli export-dataset` writes a versioned dataset (refine, translate, categorize, understand, compose JSONL + manifest with checksums), split 80/10/10 by lecture. Offline-baseline outputs are excluded unless you pass `--include-baseline`. Speaker names are never exported.
+* **Librarian index**: rebuilt automatically as lectures are processed. `python -m app.cli reindex` rebuilds it from everything produced so far.
+
 ## Visual formats
 
 See [`docs/VISUAL_FORMATS.md`](docs/VISUAL_FORMATS.md) and open `docs/output-contract/visual_formats_gallery.standalone.html` in a browser. That page shows every block type on one real topic.

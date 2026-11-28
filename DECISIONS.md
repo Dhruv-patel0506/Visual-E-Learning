@@ -27,5 +27,11 @@ Lessons and the future RAG librarian need full, citable source text. Discovery (
 ## D8 — LessonPackage JSON is the product output; HTML is a preview
 The frontend design is not final. The package is a versioned, frontend-agnostic contract (`docs/OUTPUT_PACKAGE.md`), so frontend work can proceed in parallel and re-theming never requires re-processing.
 
+## D9 — Students pay for the librarian, not for their own lessons
+Lessons of the courses a student is enrolled in stay free (the institution provides them). The AI librarian is the paid plan, because it has a running cost (LLM tokens and the scraped library). Razorpay was chosen because the business and students are in India (UPI, cards, netbanking). It sits behind a small provider interface, and plans are activated only from server-verified signatures (checkout or webhook).
+
+## D10 — Training data only with institution opt-in
+Exports include only institutions that opted in (audited), and are versioned with checksums and split by lecture. Rule-based baseline outputs are excluded by default, because training on them would teach the model the rules' mistakes.
+
 ## D5 — Vendored front-end libraries (Plotly 2.35.2, math.js 13.2.0, KaTeX 0.16.11)
 Lessons work offline and on static hosts, and no third-party CDN is involved at view time. Math expressions are evaluated with math.js `compile`, after a symbol allow-list check on both the server and the client.

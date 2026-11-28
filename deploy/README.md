@@ -21,3 +21,9 @@ apt install -y certbot python3-certbot-nginx && certbot --nginx -d learn.yourdom
 
 Point your domain's A record (in hPanel → DNS) at the VPS IP before running certbot.
 Scale the throughput by running more workers: `systemctl enable --now vel-worker@2` after copying the unit as a template, or simply start extra `python -m app.worker` processes. Each run is claimed atomically.
+
+## Payments go-live checklist
+1. In the Razorpay dashboard, switch to **Live mode** and create API keys. Put them in `.env` as `VEL_PAYMENT_PROVIDER=razorpay`, `VEL_RAZORPAY_KEY_ID` and `VEL_RAZORPAY_KEY_SECRET`.
+2. Add a webhook pointing at `https://learn.yourdomain.com/api/v1/payments/razorpay/webhook` for the event `payment.captured`, then put its secret in `VEL_RAZORPAY_WEBHOOK_SECRET`.
+3. Set real prices in **Admin → Billing**. The defaults (₹49/month, ₹399/year) are placeholders.
+4. Make one real low-value payment and check that it shows as **paid** in Admin → Billing.

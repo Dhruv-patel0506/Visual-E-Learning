@@ -48,6 +48,12 @@ class Settings(BaseSettings):
     asr_model: str = "small"
 
     display_timezone: str = "Asia/Kolkata"  # admin panel times
+
+    # Payments: "razorpay" (India), "dev" (simulated, refused in production) or "" (off)
+    payment_provider: str = ""
+    razorpay_key_id: str = ""
+    razorpay_key_secret: str = ""
+    razorpay_webhook_secret: str = ""
     worker_poll_seconds: float = 2.0
     max_upload_mb: int = 1024
 

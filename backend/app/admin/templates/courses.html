@@ -6,6 +6,12 @@
 <td>{{ counts.get(c.id, 0) }}</td><td class="muted">{{ c.favourite_channels|join(', ') or '—' }}</td>{% if me.role=='super_admin' %}<td>{{ c.institution.name }}</td>{% endif %}</tr>
 {% else %}<tr><td colspan="6" class="muted">No courses yet — create one below.</td></tr>{% endfor %}
 </tbody></table></div>
+{% if rows %}<h2>Enrol students</h2>
+<form class="card" method="post" id="enrolForm" action="/admin/courses/{{ rows[0].id }}/enroll"><input type="hidden" name="csrf" value="{{ csrf }}">
+<div class="grid g2"><div><label>Course</label><select onchange="document.getElementById('enrolForm').action='/admin/courses/'+this.value+'/enroll'">{% for c in rows %}<option value="{{ c.id }}">{{ c.title }} ({{ c.code }})</option>{% endfor %}</select></div></div>
+<label>Student e-mails (one per line, or separated by commas)</label><textarea name="emails" required style="min-height:90px"></textarea>
+<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="create_missing" value="1"> Create accounts for new e-mails (one-time passwords shown once)</label>
+<p><button class="btn">Enrol</button> <span class="muted">Students see this course's published lessons at <code>/learn</code>.</span></p></form>{% endif %}
 <h2>Add course</h2>
 {% if not insts %}<p class="muted">Create an institution first.</p>{% else %}
 <form class="card" method="post" action="/admin/courses"><input type="hidden" name="csrf" value="{{ csrf }}">

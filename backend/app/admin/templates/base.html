@@ -72,6 +72,8 @@ pre{background:#1b1d23;color:#e6e6e6;border-radius:12px;padding:14px;overflow:au
   <h4>Administration</h4>
   {% if me.role == 'super_admin' %}<a class="nav {{ 'on' if path.startswith('/admin/institutions') }}" href="/admin/institutions">🏫 Institutions</a>{% endif %}
   <a class="nav {{ 'on' if path.startswith('/admin/users') }}" href="/admin/users">👥 Users</a>
+  <a class="nav {{ 'on' if path.startswith('/admin/billing') }}" href="/admin/billing">💳 Billing</a>
+  <a class="nav {{ 'on' if path.startswith('/admin/training') }}" href="/admin/training">🧠 Training data</a>
   <a class="nav {{ 'on' if path.startswith('/admin/audit') }}" href="/admin/audit">🧾 Audit log</a>
   {% endif %}
   <a class="nav {{ 'on' if path.startswith('/admin/settings') }}" href="/admin/settings">⚙️ Settings</a>

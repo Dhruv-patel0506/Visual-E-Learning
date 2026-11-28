@@ -1,0 +1,35 @@
+{% extends "base.html" %}{% block title %}Checkout{% endblock %}
+{% block content %}
+<div class="card" style="max-width:460px;margin:4vh auto 0">
+<h1>Checkout</h1><p class="sub">{{ plan.name }}</p><div class="price">{{ plan.price_paise|inr }}</div>
+<form id="verify" method="post" action="/learn/checkout/verify">
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="order_id" value="{{ order.order_id }}">
+  <input type="hidden" name="payment_id" id="payment_id" value="{{ order.payment_id or '' }}">
+  <input type="hidden" name="signature" id="signature" value="{{ order.signature or '' }}">
+</form>
+{% if order.provider == 'razorpay' %}
+<p><button class="btn" id="pay" style="width:100%">Pay securely</button></p>
+<script src="https://checkout.razorpay.com/v1/checkout.js"></script>
+<script>
+(function () {
+  var prefill = {{ prefill | tojson }};
+  var rzp = new Razorpay({
+    key: {{ order.key | tojson }}, order_id: {{ order.order_id | tojson }}, amount: {{ order.amount | tojson }},
+    currency: {{ order.currency | tojson }}, name: "Visual E-Learning", description: {{ plan.name | tojson }},
+    prefill: prefill,
+    handler: function (r) {
+      document.getElementById("payment_id").value = r.razorpay_payment_id;
+      document.getElementById("signature").value = r.razorpay_signature;
+      document.getElementById("verify").submit();
+    }
+  });
+  document.getElementById("pay").onclick = function () { rzp.open(); };
+})();
+</script>
+{% else %}
+<div class="err" style="margin:12px 0"><b>Test mode.</b> No real money moves. This simulator is disabled in production.</div>
+<p><button class="btn" style="width:100%" form="verify">Simulate successful payment</button></p>
+{% endif %}
+<p><a href="/learn/plans">← Back to plans</a></p>
+</div>
+{% endblock %}

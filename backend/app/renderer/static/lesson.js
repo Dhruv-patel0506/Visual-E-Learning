@@ -392,6 +392,37 @@
       if (i === lines.length - 1) u.onend = () => narrate(false); synth.speak(u); });
   }
 
+  /* ------------------------------------------------------------------ student portal: home link + librarian panel */
+  function portalUI(p) {
+    const bar = $(".topbar");
+    if (p.home_url) bar.insertBefore(el("a", { class: "tb-btn", href: p.home_url, title: "My library", style: "display:grid;place-items:center;text-decoration:none", text: "🏠" }), bar.firstChild.nextSibling);
+    if (!p.ask_url) return;
+    const log = el("div", { class: "ask-log", "aria-live": "polite" });
+    const input = el("input", { type: "text", class: "ask-input", placeholder: "Ask the librarian about this lesson…", maxlength: "1000" });
+    const panel = el("aside", { class: "ask-panel", "aria-label": "Ask the librarian" },
+      el("div", { class: "ask-head" }, el("b", { text: "💬 Librarian" }), el("button", { class: "tb-btn", text: "✕", "aria-label": "Close", onclick: () => panel.classList.remove("open") })),
+      log, el("form", { class: "ask-form", onsubmit: (e) => { e.preventDefault(); send(); } }, input, el("button", { class: "btn", text: "Ask" })));
+    document.body.append(panel);
+    bar.insertBefore(el("button", { class: "tb-btn", text: "💬 Ask", title: "Ask the librarian", onclick: () => { panel.classList.toggle("open"); input.focus(); } }), $("#themeBtn"));
+    async function send() {
+      const q = input.value.trim(); if (q.length < 3) return;
+      input.value = ""; log.append(el("div", { class: "ask-q", text: q }));
+      const a = el("div", { class: "ask-a", text: "Thinking…" }); log.append(a); log.scrollTop = log.scrollHeight;
+      try {
+        const r = await fetch(p.ask_url, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ question: q }) });
+        const d = await r.json();
+        a.replaceChildren();
+        if (r.status === 402) { a.append("The librarian is part of the library plan. ", el("a", { href: p.plans_url, text: "See plans →" })); return; }
+        if (!r.ok) { a.textContent = (d.error && d.error.message) || "Something went wrong."; return; }
+        if (d.answer) a.append(el("div", { text: d.answer }));
+        else a.append(el("div", { text: d.mode === "no_results" ? "Nothing in the library covers this yet." : "Best matching passages:" }));
+        if (d.sources && d.sources.length) a.append(el("ol", { class: "ask-src" }, d.sources.map((s) => el("li", {},
+          el("a", { href: s.url, target: "_blank", rel: "noopener noreferrer", text: s.title }), d.answer ? null : el("div", { text: s.excerpt })))));
+      } catch (e) { a.textContent = "Could not reach the librarian."; }
+      log.scrollTop = log.scrollHeight;
+    }
+  }
+
   /* ------------------------------------------------------------------ shell */
   const done = new Set(store.get("done", []));
   const sections = [], navItems = [];
@@ -455,7 +486,11 @@
     store.set("cur", cur); history.replaceState(null, "", "#" + sec.id);
   }
   function go(d) { show(cur + d); if (speaking) narrate(true); }
-  function markDone(id) { done.add(id); store.set("done", [...done]); refreshProgress(); }
+  function markDone(id) {
+    done.add(id); store.set("done", [...done]); refreshProgress();
+    if (SPEC.portal && SPEC.portal.progress_url) fetch(SPEC.portal.progress_url, { method: "POST", credentials: "same-origin",
+      headers: { "Content-Type": "application/json" }, body: JSON.stringify({ module_id: id }) }).catch(() => {});
+  }
   function refreshProgress() {
     SPEC.modules.forEach((m, k) => navItems[k].classList.toggle("done", done.has(m.id)));
     const n = SPEC.modules.filter((m) => done.has(m.id)).length;
@@ -486,6 +521,7 @@
   $("#themeBtn").onclick = () => setTheme(document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark");
   document.addEventListener("keydown", (e) => { if (/input|textarea|select/i.test(e.target.tagName)) return; if (e.key === "ArrowRight") go(1); else if (e.key === "ArrowLeft") go(-1); else if (e.key.toLowerCase() === "p") document.body.classList.toggle("present"); });
   refreshProgress();
+  if (SPEC.portal) portalUI(SPEC.portal);
   const fromHash = sections.findIndex((s) => "#" + s.id === location.hash);
   show(fromHash >= 0 ? fromHash : store.get("cur", 0));
 })();

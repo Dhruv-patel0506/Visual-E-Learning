@@ -1,0 +1,13 @@
+{% extends "base.html" %}{% block title %}Sign in{% endblock %}
+{% block content %}
+<div class="card" style="max-width:420px;margin:8vh auto 0">
+  <h1>Welcome back 👋</h1><p class="sub">Sign in to your lessons.</p>
+  {% if error %}<div class="err">{{ error }}</div>{% endif %}
+  <form method="post" action="/learn/login"><input type="hidden" name="csrf" value="{{ csrf }}">
+    <label for="email">Email</label><input id="email" type="email" name="email" required autofocus autocomplete="username">
+    <label for="password">Password</label><input id="password" type="password" name="password" required autocomplete="current-password">
+    <p><button class="btn" style="width:100%">Sign in</button></p>
+  </form>
+  <p class="muted">Your institution creates your account. Teachers and admins sign in at <a href="/admin/login">/admin</a>.</p>
+</div>
+{% endblock %}

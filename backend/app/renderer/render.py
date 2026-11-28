@@ -44,11 +44,14 @@ def _inline_assets() -> dict[str, str]:
 
 
 def render_lesson(spec: LessonSpec, *, lesson_id: str = "", asset_base: str = "/static", inline: bool = False,
-                  design: str = "studio") -> str:
+                  design: str = "studio", portal: dict | None = None) -> str:
     """inline=True produces one self-contained .html file (works offline / on any static host).
-    design: default look; viewers can switch with ?design=<name> or the picker in the top bar."""
+    design: default look; viewers can switch with ?design=<name> or the picker in the top bar.
+    portal: student-portal hooks {progress_url, ask_url, plans_url, home_url}; omitted for previews/exports."""
     data = spec.model_dump(mode="json")
     data["lesson_id"] = lesson_id
+    if portal:
+        data["portal"] = portal
     return _env.get_template("lesson.html.j2").render(
         spec=spec, spec_json=_safe_json(data), asset_base=asset_base.rstrip("/"), inline=inline,
         design=design if design in DESIGNS else "studio", designs=DESIGNS,

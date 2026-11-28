@@ -1,0 +1,10 @@
+{% extends "base.html" %}{% block title %}Enrolment{% endblock %}
+{% block content %}
+<p><a href="/admin/courses">← Courses</a></p>
+<h1>Enrolment: {{ course.title }}</h1>
+<div class="card"><b>{{ added }} student(s) enrolled.</b>{% if skipped %}<ul>{% for s in skipped %}<li class="muted">{{ s }}</li>{% endfor %}</ul>{% endif %}</div>
+{% if created %}<div class="card" style="border-color:var(--warn)"><b>New student accounts — copy these one-time passwords now; they will not be shown again.</b>
+<p class="muted">Students sign in at <code>/learn/login</code>.</p>
+<pre>{% for c in created %}{{ c.email }}	{{ c.password }}
+{% endfor %}</pre></div>{% endif %}
+{% endblock %}

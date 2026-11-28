@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-11-28 — v0.4.0
+- Student portal at `/learn`: sign-in, library of enrolled courses, server-saved progress, librarian side panel inside lessons. Published lessons are no longer public: enrolled students and staff only.
+- Payments: Razorpay adapter (orders, checkout signature, webhook), dev simulator, plans and billing admin, idempotent activation, renewals extend.
+- Enrolment by e-mail with optional bulk account creation.
+- Training data: institution consent, versioned lecture-split dataset export (CLI + admin), `reindex` command for the librarian.
+- Admin and student logins share one sign-in routine (throttling, suspension, audit).
+
 ## 2026-11-28 — v0.3.0
 - YouTube research with the teacher's favourite channels (premium flags, needs `VEL_YOUTUBE_API_KEY`).
 - RAG librarian over lessons and scraped pages: API, admin page, audited for future billing.

@@ -25,6 +25,8 @@ from .admin.routes import librarian_answer
 from .pipeline.contracts import LessonSpec
 from .pipeline.orchestrator import package_path
 from .renderer.render import STATIC, render_lesson
+from .payments import ensure_default_plans
+from .portal import StudentLogin, can_view_lesson, hooks as payment_hooks, router as portal_router
 from .services import ensure_bootstrap_admin
 
 log = logging.getLogger("vel")
@@ -35,6 +37,7 @@ async def lifespan(_: FastAPI):
     init_db()
     with session_scope() as db:
         ensure_bootstrap_admin(db)
+        ensure_default_plans(db)
     if os.environ.get("VEL_EMBEDDED_WORKER", "").lower() in ("1", "true", "yes"):
         from .worker import main as worker_main
 
@@ -48,11 +51,20 @@ app.add_middleware(SessionMiddleware, secret_key=settings.session_secret, same_s
                    https_only=settings.env == "production", max_age=60 * 60 * 12)
 app.mount("/static", StaticFiles(directory=str(STATIC)), name="static")
 app.include_router(admin_router)
+app.include_router(portal_router)
+app.include_router(payment_hooks)
 
 
 @app.exception_handler(LoginRequired)
 async def _login_required(request: Request, _: LoginRequired):
-    return RedirectResponse(f"/admin/login", status_code=303)
+    return RedirectResponse("/admin/login", status_code=303)
+
+
+@app.exception_handler(StudentLogin)
+async def _student_login_required(request: Request, _: StudentLogin):
+    if request.url.path.startswith("/learn/") and request.method != "GET":
+        return JSONResponse({"error": {"status": 401, "message": "Please sign in again"}}, status_code=401)
+    return RedirectResponse("/learn/login", status_code=303)
 
 
 @app.middleware("http")
@@ -66,19 +78,16 @@ async def security_headers(request: Request, call_next):
 
 @app.get("/", include_in_schema=False)
 def root():
-    return RedirectResponse("/admin")
+    return RedirectResponse("/learn")
 
 
 # ------------------------------------------------------------------------------ lesson viewer
 def _lesson_for_viewer(db: Session, lesson_id: str, request: Request) -> Lesson:
     les = db.get(Lesson, lesson_id)
-    if not les:
+    uid = request.session.get("uid")
+    user = db.get(User, uid) if uid else None
+    if not les or not can_view_lesson(db, user, les):
         raise HTTPException(404)
-    if les.status != "published":  # drafts only for staff of that institution
-        uid = request.session.get("uid")
-        user = db.get(User, uid) if uid else None
-        if not user or user.role == "student" or (user.role != "super_admin" and user.institution_id != les.institution_id):
-            raise HTTPException(404)
     if not les.spec_path or not Path(les.spec_path).exists():
         raise HTTPException(404, "This lesson's files are missing on the server; reprocess the lecture")
     return les

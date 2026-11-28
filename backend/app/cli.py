@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import io
+import json
 import logging
 import sys
 from pathlib import Path
@@ -18,7 +19,7 @@ from fastapi import UploadFile
 
 from .db import init_db, session_scope
 from .lectures import create_lecture
-from .models import Course, Institution, Lesson
+from .models import Course, Institution, Lecture, Lesson
 from .pipeline.contracts import LessonSpec
 from .pipeline.stages.ingest import kind_for_path
 from .renderer.render import render_lesson
@@ -94,6 +95,36 @@ def import_batch_cmd(a) -> None:
         print(f"processed {n} runs")
 
 
+def export_dataset_cmd(a) -> None:
+    from .dataset import export_dataset
+
+    with session_scope() as db:
+        m = export_dataset(db, include_baseline=a.include_baseline)
+    print(json.dumps({k: m[k] for k in ("version", "lectures", "counts", "splits")}, indent=2))
+
+
+def reindex(a) -> None:
+    """Rebuild the librarian's passages from every produced lesson package and every scraped page."""
+    from .librarian import index_package, index_web_document
+    from .models import ProcessingRun, WebDocument
+    from .pipeline.contracts import LessonPackage
+    from .pipeline.orchestrator import package_path
+
+    lessons = pages = 0
+    with session_scope() as db:
+        for les in db.query(Lesson).all():
+            path = package_path(db.get(ProcessingRun, les.run_id))
+            if path.exists():
+                pkg = LessonPackage.model_validate_json(path.read_text("utf-8"))
+                index_package(db, pkg, institution_id=les.institution_id,
+                              course_id=db.get(Lecture, les.lecture_id).course_id)
+                lessons += 1
+        for doc in db.query(WebDocument).filter_by(status="ok"):
+            index_web_document(db, doc.id, doc.title, doc.url, doc.text)
+            pages += 1
+    print(f"indexed {lessons} lessons and {pages} web pages")
+
+
 def render(a) -> None:
     spec = LessonSpec.model_validate_json(Path(a.spec).read_text("utf-8"))
     Path(a.out).write_text(render_lesson(spec, inline=a.inline), "utf-8")
@@ -128,12 +159,16 @@ def main() -> None:
     ib.add_argument("--mode", choices=["authentic", "topic"], default="authentic")
     ib.add_argument("--language", default="auto")
     ib.add_argument("--process", action="store_true", help="Process the queue now instead of leaving it to workers")
+    ed = sub.add_parser("export-dataset", help="Versioned training dataset from consenting institutions")
+    ed.add_argument("--include-baseline", action="store_true")
+    sub.add_parser("reindex", help="Rebuild the librarian index from all lessons and scraped pages")
     r = sub.add_parser("render")
     r.add_argument("spec")
     r.add_argument("out")
     r.add_argument("--inline", action="store_true")
     a = ap.parse_args()
-    {"seed": seed, "process": process, "render": render, "import-batch": import_batch_cmd}[a.cmd](a)
+    {"seed": seed, "process": process, "render": render, "import-batch": import_batch_cmd,
+     "export-dataset": export_dataset_cmd, "reindex": reindex}[a.cmd](a)
 
 
 if __name__ == "__main__":

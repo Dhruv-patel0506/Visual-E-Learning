@@ -174,6 +174,68 @@ class WebDocument(TimestampMixin, Base):
     topics: Mapped[list] = mapped_column(JSON, default=list)
 
 
+class Enrollment(TimestampMixin, Base):
+    """Student ↔ course. Enrolled students see the course's published lessons."""
+
+    __tablename__ = "enrollments"
+    __table_args__ = (UniqueConstraint("user_id", "course_id"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    institution_id: Mapped[str] = mapped_column(ForeignKey("institutions.id"), index=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    course_id: Mapped[str] = mapped_column(ForeignKey("courses.id"), index=True)
+
+
+class LessonProgress(TimestampMixin, Base):
+    __tablename__ = "lesson_progress"
+    __table_args__ = (UniqueConstraint("user_id", "lesson_id", "module_id"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    institution_id: Mapped[str] = mapped_column(ForeignKey("institutions.id"), index=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    lesson_id: Mapped[str] = mapped_column(ForeignKey("lessons.id"), index=True)
+    module_id: Mapped[str] = mapped_column(String(60))
+
+
+class Plan(TimestampMixin, Base):
+    """What a student can buy. Prices are data (paise), never hard-coded in the UI."""
+
+    __tablename__ = "plans"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    code: Mapped[str] = mapped_column(String(40), unique=True)
+    name: Mapped[str] = mapped_column(String(120))
+    price_paise: Mapped[int] = mapped_column(Integer)
+    currency: Mapped[str] = mapped_column(String(3), default="INR")
+    period_days: Mapped[int] = mapped_column(Integer, default=30)
+    features: Mapped[list] = mapped_column(JSON, default=list)  # e.g. ["librarian"]
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class Payment(TimestampMixin, Base):
+    """One checkout attempt. Status changes only after server-side signature verification."""
+
+    __tablename__ = "payments"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    institution_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    plan_id: Mapped[str] = mapped_column(ForeignKey("plans.id"))
+    amount_paise: Mapped[int] = mapped_column(Integer)
+    currency: Mapped[str] = mapped_column(String(3), default="INR")
+    provider: Mapped[str] = mapped_column(String(20))
+    provider_order_id: Mapped[str] = mapped_column(String(100), unique=True)
+    provider_payment_id: Mapped[str | None] = mapped_column(String(100), nullable=True, unique=True)
+    status: Mapped[str] = mapped_column(String(20), default="created")  # created | paid | failed
+
+
+class Subscription(TimestampMixin, Base):
+    __tablename__ = "subscriptions"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    institution_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    plan_id: Mapped[str] = mapped_column(ForeignKey("plans.id"))
+    payment_id: Mapped[str] = mapped_column(ForeignKey("payments.id"), unique=True)  # one subscription per payment
+    starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    ends_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+
+
 class KnowledgeChunk(Base):
     """Searchable passage for the RAG librarian. institution_id NULL = public web page (shared by all tenants)."""
 

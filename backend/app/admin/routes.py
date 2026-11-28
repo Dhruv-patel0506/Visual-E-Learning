@@ -3,9 +3,10 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import datetime, timedelta, timezone
-from zoneinfo import ZoneInfo
+import secrets
+from datetime import datetime, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -13,22 +14,20 @@ from fastapi.templating import Jinja2Templates
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from ..auth import Principal, check_csrf, csrf_token, current_admin, hash_api_key, new_api_key, user_allowed
+from ..auth import ROLES_ADMIN, Principal, check_csrf, csrf_token, current_admin, hash_api_key, new_api_key, sign_in
 from ..config import get_settings
 from ..db import get_db
 from ..lectures import create_lecture, requeue, stream_to_disk
+from .. import dataset, librarian
 from ..models import (
-    AuditLog, Course, Institution, KnowledgeChunk, Lecture, Lesson, ProcessingRun, ResearchSource, UsageEvent, User,
-    WebDocument,
+    AuditLog, Course, Enrollment, Institution, KnowledgeChunk, Lecture, Lesson, Payment, Plan, ProcessingRun,
+    ResearchSource, UsageEvent, User, WebDocument,
 )
-from .. import librarian
-from ..providers.llm import get_llm
 from ..pipeline.orchestrator import STAGES, artifact_json
-from ..providers.llm import anthropic_available
-from ..services import audit, hash_password, verify_password
+from ..providers.llm import anthropic_available, get_llm
+from ..services import audit, hash_password
 
 router = APIRouter(prefix="/admin")
-LOGIN_WINDOW, LOGIN_MAX_FAILURES = timedelta(minutes=15), 10
 templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 _TZ = ZoneInfo(get_settings().display_timezone)
 # stored times are UTC (SQLite returns them without tzinfo); show them in the institution's local time
@@ -60,23 +59,8 @@ def login_form(request: Request):
 @router.post("/login")
 async def login(request: Request, email: str = Form(...), password: str = Form(...), db: Session = Depends(get_db)):
     await check_csrf(request)
-    email = email.strip().lower()[:254]
-    recent_failures = db.query(AuditLog).filter(
-        AuditLog.action == "auth.login_failed", AuditLog.actor_email == email,
-        AuditLog.created_at > datetime.now(timezone.utc) - LOGIN_WINDOW).count()
-    if recent_failures >= LOGIN_MAX_FAILURES:
-        return page(request, "login.html", None, error="Too many failed attempts. Try again in 15 minutes.")
-    user = db.query(User).filter(func.lower(User.email) == email).one_or_none()
-    if not user_allowed(db, user) or not verify_password(password, user.password_hash) or user.role == "student":
-        db.add(AuditLog(action="auth.login_failed", actor_email=email))
-        db.commit()
-        return page(request, "login.html", None, error="Invalid email or password")
-    request.session.clear()
-    request.session["uid"] = user.id
-    user.last_login_at = datetime.now(timezone.utc)
-    audit(db, "auth.login", actor=user, institution_id=user.institution_id)
-    db.commit()
-    return back("/admin")
+    user, error = sign_in(request, db, email, password, roles=ROLES_ADMIN)
+    return back("/admin") if user else page(request, "login.html", None, error=error)
 
 
 @router.post("/logout")
@@ -199,6 +183,105 @@ async def create_course(request: Request, institution_id: str = Form(...), code:
 
 
 # ------------------------------------------------------------------------------ users
+@router.post("/courses/{course_id}/enroll", response_class=HTMLResponse)
+async def enroll(course_id: str, request: Request, emails: str = Form(...), create_missing: str = Form(""),
+                 p: Principal = Depends(current_admin), db: Session = Depends(get_db)):
+    """Enrol students by e-mail (one per line). Optionally create missing student accounts with one-time passwords."""
+    await check_csrf(request)
+    p.require("super_admin", "institution_admin", "teacher")
+    course = db.get(Course, course_id)
+    if not course or not p.can_access(course.institution_id):
+        raise HTTPException(404)
+    added, created, skipped = 0, [], []
+    for raw in re.split(r"[\s,;]+", emails)[:1000]:
+        email = raw.strip().lower()
+        if not email:
+            continue
+        if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+            skipped.append(f"{email[:60]} (not an e-mail)")
+            continue
+        user = db.query(User).filter(func.lower(User.email) == email).one_or_none()
+        if user is None and create_missing:
+            pw = secrets.token_urlsafe(9)
+            user = User(email=email, role="student", institution_id=course.institution_id, password_hash=hash_password(pw))
+            db.add(user)
+            db.flush()
+            created.append({"email": email, "password": pw})
+        if user is None or user.role != "student" or user.institution_id != course.institution_id:
+            skipped.append(f"{email} (no student account in this institution)")
+            continue
+        if not db.query(Enrollment).filter_by(user_id=user.id, course_id=course.id).first():
+            db.add(Enrollment(institution_id=course.institution_id, user_id=user.id, course_id=course.id))
+            added += 1
+    audit(db, "course.enrolled", actor=p.user, institution_id=course.institution_id, target_type="course",
+          target_id=course.id, details={"added": added, "created": len(created), "skipped": len(skipped)})
+    db.commit()
+    return page(request, "enrolled.html", p, course=course, added=added, created=created, skipped=skipped)
+
+
+@router.get("/billing", response_class=HTMLResponse)
+def billing(request: Request, p: Principal = Depends(current_admin), db: Session = Depends(get_db)):
+    p.require("super_admin", "institution_admin")
+    pays = scoped(db.query(Payment), Payment, p).order_by(Payment.created_at.desc()).limit(200).all()
+    users = {u.id: u for u in db.query(User).filter(User.id.in_([x.user_id for x in pays]))} if pays else {}
+    plans = db.query(Plan).order_by(Plan.price_paise).all()
+    paid = [x for x in pays if x.status == "paid"]
+    return page(request, "billing.html", p, pays=pays, users=users, plans=plans, plan_by_id={x.id: x for x in plans},
+                revenue=sum(x.amount_paise for x in paid), paid_count=len(paid), provider=get_settings().payment_provider)
+
+
+@router.post("/billing/plans")
+async def save_plan(request: Request, code: str = Form(...), name: str = Form(...), price_rupees: float = Form(...),
+                    period_days: int = Form(...), active: str = Form(""), p: Principal = Depends(current_admin),
+                    db: Session = Depends(get_db)):
+    await check_csrf(request)
+    p.require("super_admin")
+    code = re.sub(r"[^A-Z0-9-]", "-", code.upper())[:40]
+    if not code or price_rupees < 1 or not 1 <= period_days <= 3660:
+        return back("/admin/billing", "Plan needs a code, a price of at least ₹1 and 1-3660 days", request)
+    plan = db.query(Plan).filter_by(code=code).one_or_none() or Plan(code=code, features=["librarian"])
+    plan.name, plan.price_paise, plan.period_days, plan.active = name[:120], round(price_rupees * 100), period_days, bool(active)
+    db.add(plan)
+    audit(db, "plan.saved", actor=p.user, details={"code": code, "price_paise": plan.price_paise, "active": plan.active})
+    db.commit()
+    return back("/admin/billing", f"Plan {code} saved", request)
+
+
+@router.get("/training", response_class=HTMLResponse)
+def training(request: Request, p: Principal = Depends(current_admin), db: Session = Depends(get_db)):
+    p.require("super_admin", "institution_admin")
+    insts = db.query(Institution).all() if p.is_super else [db.get(Institution, p.institution_id)]
+    stats = dataset.collection_stats(db)
+    return page(request, "training.html", p, insts=insts, stats=stats, exports=dataset.list_exports() if p.is_super else [],
+                flash_export=request.session.pop("export", None))
+
+
+@router.post("/training/consent/{iid}")
+async def training_consent(iid: str, request: Request, consent: str = Form(""), p: Principal = Depends(current_admin),
+                           db: Session = Depends(get_db)):
+    await check_csrf(request)
+    p.require("super_admin", "institution_admin")
+    inst = db.get(Institution, iid)
+    if not inst or not p.can_access(inst.id):
+        raise HTTPException(404)
+    inst.settings = {**(inst.settings or {}), "training_consent": bool(consent)}
+    audit(db, "training.consent_" + ("given" if consent else "withdrawn"), actor=p.user, institution_id=inst.id)
+    db.commit()
+    return back("/admin/training", f"Training consent {'given' if consent else 'withdrawn'} for {inst.name}", request)
+
+
+@router.post("/training/export")
+async def training_export(request: Request, include_baseline: str = Form(""), p: Principal = Depends(current_admin),
+                          db: Session = Depends(get_db)):
+    await check_csrf(request)
+    p.require("super_admin")
+    manifest = dataset.export_dataset(db, include_baseline=bool(include_baseline))
+    audit(db, "training.dataset_exported", actor=p.user, details={"version": manifest["version"], "counts": manifest["counts"]})
+    db.commit()
+    request.session["export"] = manifest["version"]
+    return back("/admin/training")
+
+
 @router.get("/users", response_class=HTMLResponse)
 def users(request: Request, p: Principal = Depends(current_admin), db: Session = Depends(get_db)):
     p.require("super_admin", "institution_admin")
