@@ -1,0 +1,85 @@
+"""Session auth for the admin panel, API-key auth for pipeline ingestion, and tenant scoping."""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import secrets
+from dataclasses import dataclass
+
+from fastapi import Depends, HTTPException, Request
+from sqlalchemy.orm import Session
+
+from .db import get_db
+from .models import Institution, User
+
+ROLES_ADMIN = {"super_admin", "institution_admin", "teacher"}
+
+
+class LoginRequired(Exception):
+    pass
+
+
+@dataclass
+class Principal:
+    user: User | None
+    institution_id: str | None  # None => platform-wide (super_admin)
+    via: str
+
+    @property
+    def is_super(self) -> bool:
+        return bool(self.user and self.user.role == "super_admin")
+
+    def can_access(self, institution_id: str) -> bool:
+        return self.is_super or self.institution_id == institution_id
+
+    def require(self, *roles: str) -> None:
+        if self.via == "api_key" and "api" in roles:
+            return
+        if not self.user or self.user.role not in roles:
+            raise HTTPException(403, "You do not have permission for this action")
+
+
+def hash_api_key(key: str) -> str:
+    return hashlib.sha256(key.encode()).hexdigest()
+
+
+def new_api_key() -> str:
+    return "vel_" + secrets.token_urlsafe(32)
+
+
+def csrf_token(request: Request) -> str:
+    tok = request.session.get("csrf")
+    if not tok:
+        tok = secrets.token_urlsafe(24)
+        request.session["csrf"] = tok
+    return tok
+
+
+async def check_csrf(request: Request) -> None:
+    form = await request.form()
+    sent = str(form.get("csrf", ""))
+    if not sent or not hmac.compare_digest(sent, request.session.get("csrf", "")):
+        raise HTTPException(400, "Invalid or expired form token; reload the page and try again")
+
+
+def current_admin(request: Request, db: Session = Depends(get_db)) -> Principal:
+    uid = request.session.get("uid")
+    user = db.get(User, uid) if uid else None
+    if not user or not user.is_active or user.role not in ROLES_ADMIN:
+        raise LoginRequired()
+    return Principal(user=user, institution_id=user.institution_id, via="session")
+
+
+def api_principal(request: Request, db: Session = Depends(get_db)) -> Principal:
+    key = request.headers.get("x-api-key")
+    if key:
+        digest = hash_api_key(key)
+        for inst in db.query(Institution).filter_by(status="active").all():
+            if hmac.compare_digest((inst.settings or {}).get("api_key_sha256", ""), digest):
+                return Principal(user=None, institution_id=inst.id, via="api_key")
+        raise HTTPException(401, "Invalid API key")
+    uid = request.session.get("uid")
+    user = db.get(User, uid) if uid else None
+    if not user or not user.is_active:
+        raise HTTPException(401, "Authentication required (session or X-API-Key)")
+    return Principal(user=user, institution_id=user.institution_id, via="session")

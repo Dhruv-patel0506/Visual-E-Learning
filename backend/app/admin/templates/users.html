@@ -1,0 +1,18 @@
+{% extends "base.html" %}{% block title %}Users{% endblock %}
+{% block content %}
+<h1>Users</h1><p class="sub">Platform owner, institution admins, teachers and students.</p>
+<div class="tbl"><table><thead><tr><th>Email</th><th>Name</th><th>Role</th><th>Institution</th><th>Last login</th><th>Status</th></tr></thead><tbody>
+{% for u in rows %}<tr><td>{{ u.email }}</td><td>{{ u.name }}</td><td><span class="badge">{{ u.role.replace('_',' ') }}</span></td>
+<td>{% for i in insts if i.id == u.institution_id %}{{ i.name }}{% else %}<span class="muted">platform</span>{% endfor %}</td>
+<td class="muted">{{ u.last_login_at|dt }}</td>
+<td>{% if u.id != me.id %}<form class="inline" method="post" action="/admin/users/{{ u.id }}/toggle"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sm {{ 'ghost' if u.is_active else '' }}">{{ 'Deactivate' if u.is_active else 'Activate' }}</button></form>{% else %}<span class="muted">you</span>{% endif %}</td></tr>
+{% endfor %}</tbody></table></div>
+<h2>Add user</h2>
+<form class="card" method="post" action="/admin/users"><input type="hidden" name="csrf" value="{{ csrf }}">
+<div class="grid g2">
+<div><label>Email</label><input type="email" name="email" required></div><div><label>Name</label><input type="text" name="name"></div>
+<div><label>Role</label><select name="role"><option value="teacher">Teacher</option><option value="institution_admin">Institution admin</option><option value="student">Student</option>{% if me.role=='super_admin' %}<option value="super_admin">Platform super admin</option>{% endif %}</select></div>
+<div><label>Institution</label><select name="institution_id">{% if me.role=='super_admin' %}<option value="">— platform (super admin only) —</option>{% endif %}{% for i in insts %}<option value="{{ i.id }}">{{ i.name }}</option>{% endfor %}</select></div>
+<div><label>Initial password (min 10 chars)</label><input type="password" name="password" required minlength="10" autocomplete="new-password"></div>
+</div><p><button class="btn">Create user</button></p></form>
+{% endblock %}

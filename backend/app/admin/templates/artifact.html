@@ -1,0 +1,19 @@
+{% extends "base.html" %}{% block title %}{{ stage }} output{% endblock %}
+{% block content %}
+<p><a href="/admin/lectures/{{ run.lecture_id }}">← Back to lecture</a></p>
+<h1 style="text-transform:capitalize">{{ stage }} output</h1><p class="sub">Exactly what this stage produced (stored JSON artifact).</p>
+{% if stage == 'clean' %}
+<div class="tbl"><table><thead><tr><th>#</th><th>Original</th><th>Cleaned</th><th>Kept</th></tr></thead><tbody>
+{% for s in data.segments %}<tr style="{{ '' if s.keep else 'opacity:.55' }}"><td>{{ s.index }}</td><td class="muted">{{ s.original_text }}</td><td>{{ s.cleaned_text }}</td><td>{{ '✓' if s.keep else '✗ ' + s.filter_reason }}</td></tr>{% endfor %}
+</tbody></table></div>
+{% elif stage == 'translate' %}
+<div class="tbl"><table><thead><tr><th>#</th><th>Source</th><th>English</th><th>Lang</th></tr></thead><tbody>
+{% for s in data.segments %}<tr><td>{{ s.index }}</td><td class="muted">{{ s.source_text }}</td><td>{{ s.english_text }}</td><td>{{ s.source_language }}</td></tr>{% endfor %}
+</tbody></table></div>
+{% elif stage == 'understand' %}
+{% for t in data.topics %}<div class="card"><b>{{ t.id }} · {{ t.title }}</b><p>{{ t.summary }}</p>
+{% if t.concepts %}<div class="muted">Concepts: {% for c in t.concepts %}<span class="badge">{{ c.name }}</span> {% endfor %}</div>{% endif %}
+{% if t.teacher_flow %}<ol class="muted">{% for f in t.teacher_flow %}<li>{{ f }}</li>{% endfor %}</ol>{% endif %}</div>{% endfor %}
+{% endif %}
+<h2>Raw JSON</h2><pre>{{ data|pretty }}</pre>
+{% endblock %}

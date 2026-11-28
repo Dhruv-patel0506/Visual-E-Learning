@@ -1,0 +1,125 @@
+"""Command-line entry points.
+
+  python -m app.cli seed --institution weltec --course PHY101 --title "Physics"     # create tenant + course
+  python -m app.cli process FILE --institution weltec --course PHY101 [--kind transcript|audio|video|topics] [--mode authentic|topic]
+  python -m app.cli batch DIR --institution weltec --course PHY101                  # queue + process every file
+  python -m app.cli render SPEC.json OUT.html [--inline]                            # re-render a stored lesson spec
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import io
+import logging
+import sys
+from pathlib import Path
+
+from fastapi import UploadFile
+
+from .db import init_db, session_scope
+from .lectures import create_lecture
+from .models import Course, Institution, Lesson
+from .pipeline.contracts import LessonSpec
+from .pipeline.stages.ingest import kind_for_path
+from .renderer.render import render_lesson
+from .services import ensure_bootstrap_admin
+from .worker import run_once
+
+
+def _course(db, inst_slug: str, code: str) -> Course:
+    inst = db.query(Institution).filter_by(slug=inst_slug).one_or_none()
+    course = inst and db.query(Course).filter_by(institution_id=inst.id, code=code).one_or_none()
+    if not course:
+        sys.exit(f"Course {inst_slug}/{code} not found — run `seed` first")
+    return course
+
+
+def seed(a) -> None:
+    with session_scope() as db:
+        ensure_bootstrap_admin(db)
+        inst = db.query(Institution).filter_by(slug=a.institution).one_or_none()
+        if not inst:
+            inst = Institution(name=a.institution_name or a.institution.title(), slug=a.institution)
+            db.add(inst)
+            db.flush()
+        if not db.query(Course).filter_by(institution_id=inst.id, code=a.course).first():
+            db.add(Course(institution_id=inst.id, code=a.course, title=a.title or a.course, subject=a.subject, level=a.level))
+    print(f"ok: {a.institution}/{a.course}")
+
+
+def queue_file(path: Path, a) -> str:
+    kind = a.kind or ("topics" if path.name.endswith(".topics.txt") else kind_for_path(path))
+    mode = "topic" if kind == "topics" else a.mode
+
+    async def go():
+        with session_scope() as db:
+            course = _course(db, a.institution, a.course)
+            up = UploadFile(io.BytesIO(path.read_bytes()), filename=path.name)
+            lec, run = await create_lecture(db, course=course, title=a.title_override or "", input_kind=kind, mode=mode,
+                                            language_hint=a.language, text=None, upload=up, actor=None)
+            return lec.id
+
+    return asyncio.run(go())
+
+
+def process(a) -> None:
+    lid = queue_file(Path(a.file), a)
+    while run_once():
+        pass
+    with session_scope() as db:
+        les = db.query(Lesson).filter_by(lecture_id=lid).order_by(Lesson.version.desc()).first()
+        if not les:
+            sys.exit("Processing failed — see the lecture in the admin panel for the stage error")
+        print(f"lecture {lid}\nlesson  {les.id}\nhtml    {les.html_path}\nview    /lessons/{les.id}")
+
+
+def batch(a) -> None:
+    files = [p for p in sorted(Path(a.dir).iterdir()) if p.is_file() and not p.name.startswith(".")]
+    for f in files:
+        try:
+            print("queued", f.name, queue_file(f, a))
+        except Exception as e:  # noqa: BLE001
+            print("skip", f.name, e)
+    n = 0
+    while run_once():
+        n += 1
+    print(f"processed {n} runs")
+
+
+def render(a) -> None:
+    spec = LessonSpec.model_validate_json(Path(a.spec).read_text("utf-8"))
+    Path(a.out).write_text(render_lesson(spec, inline=a.inline), "utf-8")
+    print("wrote", a.out)
+
+
+def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s %(message)s")
+    init_db()
+    ap = argparse.ArgumentParser(prog="vel")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("seed")
+    s.add_argument("--institution", required=True)
+    s.add_argument("--institution-name", default="")
+    s.add_argument("--course", required=True)
+    s.add_argument("--title", default="")
+    s.add_argument("--subject", default="")
+    s.add_argument("--level", default="")
+    for name in ("process", "batch"):
+        p = sub.add_parser(name)
+        p.add_argument("file" if name == "process" else "dir")
+        p.add_argument("--institution", required=True)
+        p.add_argument("--course", required=True)
+        p.add_argument("--kind", choices=["transcript", "audio", "video", "topics"])
+        p.add_argument("--mode", choices=["authentic", "topic"], default="authentic")
+        p.add_argument("--language", default="auto")
+        p.add_argument("--title-override", default="")
+    r = sub.add_parser("render")
+    r.add_argument("spec")
+    r.add_argument("out")
+    r.add_argument("--inline", action="store_true")
+    a = ap.parse_args()
+    {"seed": seed, "process": process, "batch": batch, "render": render}[a.cmd](a)
+
+
+if __name__ == "__main__":
+    main()

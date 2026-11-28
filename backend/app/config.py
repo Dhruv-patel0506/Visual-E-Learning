@@ -1,0 +1,53 @@
+"""Central configuration. All values come from environment variables (see .env.example)."""
+from __future__ import annotations
+
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+BACKEND_DIR = Path(__file__).resolve().parent.parent
+REPO_DIR = BACKEND_DIR.parent
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="VEL_", env_file=".env", extra="ignore")
+
+    env: str = "development"
+    database_url: str = f"sqlite:///{REPO_DIR / 'storage' / 'vel.db'}"
+    storage_dir: Path = REPO_DIR / "storage"
+    inbox_dir: Path = REPO_DIR / "storage" / "inbox"
+
+    # Admin panel bootstrap account (created on first start if no admin exists).
+    admin_email: str = "admin@example.com"
+    admin_password: str = "change-me-now"
+    session_secret: str = "dev-only-session-secret-change-me"
+
+    # LLM provider: "anthropic" (needs ANTHROPIC_API_KEY) or "offline" (deterministic baseline).
+    # "auto" uses anthropic when a key is present, otherwise offline — and records which one ran.
+    llm_provider: str = "auto"
+    llm_model: str = "claude-opus-5-5"
+    llm_effort: str = "high"
+
+    # Research provider: "claude_web" (Claude web_search server tool), "wikipedia", "none", or "auto".
+    research_provider: str = "auto"
+    research_max_searches: int = 6
+
+    # ASR for audio/video input: "faster_whisper" (local, optional install) or "none".
+    asr_provider: str = "faster_whisper"
+    asr_model: str = "small"
+
+    worker_poll_seconds: float = 2.0
+    max_upload_mb: int = 1024
+
+    # Premium (pay-as-you-go) features: built and enabled for demos, not advertised as paid yet.
+    feature_youtube_research: bool = False
+    feature_favourite_youtuber: bool = False
+
+
+@lru_cache
+def get_settings() -> Settings:
+    s = Settings()
+    s.storage_dir.mkdir(parents=True, exist_ok=True)
+    s.inbox_dir.mkdir(parents=True, exist_ok=True)
+    return s

@@ -1,0 +1,14 @@
+{% extends "base.html" %}{% block title %}Sign in{% endblock %}
+{% block content %}
+<div class="card">
+  <div class="row" style="margin-bottom:10px"><div class="logo" style="width:40px;height:40px;border-radius:10px;background:linear-gradient(135deg,#2a78d6,#6250d6);display:grid;place-items:center;color:#fff">✨</div>
+  <div><h1 style="font-size:1.3rem">Visual E-Learning</h1><div class="muted">Admin panel sign in</div></div></div>
+  {% if error %}<div class="err">{{ error }}</div>{% endif %}
+  <form method="post" action="/admin/login">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label for="email">Email</label><input id="email" type="email" name="email" required autofocus autocomplete="username">
+    <label for="password">Password</label><input id="password" type="password" name="password" required autocomplete="current-password">
+    <p><button class="btn" style="width:100%">Sign in</button></p>
+  </form>
+</div>
+{% endblock %}

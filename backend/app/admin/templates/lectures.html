@@ -1,0 +1,10 @@
+{% extends "base.html" %}{% block title %}Lectures{% endblock %}
+{% block content %}
+<div class="row"><div><h1>Lectures &amp; pipeline</h1><p class="sub">Every submitted transcript, recording or topic list and where it is in the pipeline.</p></div>
+<div class="spacer"></div><a class="btn" href="/admin/lectures/new">➕ New lecture</a></div>
+<div class="tbl"><table><thead><tr><th>Title</th><th>Course</th><th>Input</th><th>Mode</th><th>Status</th><th>Stage</th><th>Created</th></tr></thead><tbody>
+{% for l in rows %}{% set r = l.runs[-1] if l.runs else None %}<tr><td><a href="/admin/lectures/{{ l.id }}"><b>{{ l.title }}</b></a></td><td>{{ l.course.title }}</td>
+<td><span class="badge">{{ l.input_kind }}</span></td><td>{{ l.mode }}</td><td><span class="badge b-{{ l.status }}">{{ l.status.replace('_',' ') }}</span></td>
+<td class="muted">{{ r.current_stage if r and r.current_stage else '—' }}</td><td class="muted">{{ l.created_at|dt }}</td></tr>
+{% else %}<tr><td colspan="7" class="muted">Nothing yet.</td></tr>{% endfor %}</tbody></table></div>
+{% endblock %}

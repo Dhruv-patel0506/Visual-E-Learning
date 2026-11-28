@@ -1,0 +1,2 @@
+# Optional: local speech-to-text for audio/video input (CPU works, GPU recommended)
+faster-whisper

@@ -1,0 +1,128 @@
+{
+  "schema_version": "1.0",
+  "title": "Visual Formats Gallery — Oscillations",
+  "subtitle": "Every interactive block the engine can generate, shown on one real topic",
+  "subject": "Physics",
+  "level": "Class 11",
+  "mode": "authentic",
+  "language": "en",
+  "overview": "A hand-written demonstration lesson that exercises all 18 block types of the LessonSpec contract. Real lessons are generated automatically from transcripts or topic names.",
+  "modules": [
+    {
+      "id": "m0", "icon": "🧭", "title": "Course map", "subtitle": "Mind map + timeline + tabs",
+      "objectives": ["See the whole chapter at a glance", "Know what each module covers"],
+      "blocks": [
+        {"type": "callout", "tone": "teach", "title": "Hook", "text": "Why does a wall clock keep perfect time, and why does a guitar string sound the same note however hard you pluck it? Both answers are **simple harmonic motion**."},
+        {"type": "mindmap", "title": "Everything in this chapter", "center": "Oscillations", "branches": [
+          {"label": "Periodic motion", "children": ["Period", "Frequency", "Swing"]},
+          {"label": "SHM", "children": ["Restoring force", "Amplitude", "Phase"]},
+          {"label": "Energy", "children": ["Kinetic", "Potential", "Conservation"]},
+          {"label": "Pendulum", "children": ["Length", "Gravity", "Small angles"]},
+          {"label": "Damping", "children": ["Friction", "Resonance"]}
+        ]},
+        {"type": "timeline", "title": "How we learned it", "events": [
+          {"label": "1602", "title": "Galileo times a swinging lamp", "text": "He noticed the period of a pendulum does not depend on how wide it swings (for small swings)."},
+          {"label": "1656", "title": "Huygens builds the pendulum clock", "text": "Clocks become accurate to about a minute a day."},
+          {"label": "1678", "title": "Hooke's law", "text": "Force in a spring is proportional to its extension: F = −kx."}
+        ]},
+        {"type": "tabs", "title": "Three ways to describe the same motion", "tabs": [
+          {"label": "In words", "text": "The object is always pulled back towards the middle, harder the further away it is."},
+          {"label": "In maths", "text": "Acceleration is proportional to displacement and opposite to it: **a = −ω²x**."},
+          {"label": "In daily life", "text": "- A child on a swing\n- A car bouncing on its springs\n- A plucked guitar string"}
+        ]}
+      ]
+    },
+    {
+      "id": "m1", "icon": "🌊", "title": "Simple harmonic motion", "subtitle": "Steps, formula, live lab and 3D surface",
+      "objectives": ["State the condition for SHM", "Use x(t) = A sin(ωt + φ)", "Explain why the period does not depend on amplitude"],
+      "blocks": [
+        {"type": "text", "title": "The big idea", "markdown": "SHM is periodic motion where the **restoring force** is directly proportional to the **displacement** from the mean position and acts *towards* it."},
+        {"type": "cards", "title": "Key ideas", "cards": [
+          {"icon": "🎯", "title": "Mean position", "text": "The equilibrium point where the net force is zero."},
+          {"icon": "↔️", "title": "Amplitude A", "text": "The maximum displacement from the mean position."},
+          {"icon": "⏱️", "title": "Time period T", "text": "Time for one complete oscillation; T = 2π/ω."},
+          {"icon": "🔁", "title": "Angular frequency ω", "text": "ω = 2πf, in radians per second."}
+        ]},
+        {"type": "steps", "title": "From Hooke's law to the period, step by step", "steps": [
+          {"title": "Start with the force", "text": "A spring pulls back with a force proportional to the stretch.", "formula_latex": "F = -kx", "highlight": "proportional"},
+          {"title": "Apply Newton's second law", "text": "Force equals mass times acceleration.", "formula_latex": "ma = -kx"},
+          {"title": "Isolate the acceleration", "text": "The acceleration is proportional to displacement and opposite to it — the signature of SHM.", "formula_latex": "a = -\\frac{k}{m}x = -\\omega^2 x"},
+          {"title": "Read off ω", "text": "Compare the two forms to find the angular frequency.", "formula_latex": "\\omega = \\sqrt{k/m}"},
+          {"title": "Get the period", "text": "The amplitude never appears, so the period does not depend on it.", "formula_latex": "T = 2\\pi\\sqrt{\\frac{m}{k}}", "highlight": "does not depend"}
+        ]},
+        {"type": "formula", "title": "Displacement equation", "latex": "x(t) = A\\sin(\\omega t + \\varphi)", "explanation": "Position at any time *t*.", "variables": [
+          {"symbol": "A", "meaning": "Amplitude", "unit": "m"},
+          {"symbol": "\\omega", "meaning": "Angular frequency", "unit": "rad/s"},
+          {"symbol": "\\varphi", "meaning": "Initial phase", "unit": "rad"}
+        ]},
+        {"type": "lab", "title": "SHM Lab: change A, ω and φ", "instructions": "Move the sliders and watch the wave. x-axis is time (s).", "expression": "A*sin(w*x + p)", "x_min": 0, "x_max": 10, "x_label": "time t (s)", "y_label": "displacement x (m)", "sliders": [
+          {"name": "A", "label": "Amplitude", "min": 0.5, "max": 5, "step": 0.1, "value": 2},
+          {"name": "w", "label": "Angular frequency", "min": 0.5, "max": 6, "step": 0.1, "value": 2},
+          {"name": "p", "label": "Phase", "min": 0, "max": 6.28, "step": 0.01, "value": 0}
+        ], "insight": "Changing A makes the wave taller but the peaks stay the same distance apart: the period is unchanged."},
+        {"type": "plot3d", "title": "Displacement over time AND amplitude (3D)", "expression": "y*sin(2*x)", "x_range": [0, 6.28], "y_range": [0, 3], "caption": "x-axis: time, y-axis: amplitude, height: displacement. Every slice has the same period."},
+        {"type": "examples", "title": "Real-world SHM", "examples": [
+          {"icon": "🚗", "title": "Car suspension", "text": "Springs and shock absorbers make the car body oscillate gently after a speed breaker."},
+          {"icon": "🎸", "title": "Guitar string", "text": "The pitch is set by tension and length, not by how hard you pluck."},
+          {"icon": "🏗️", "title": "Tall buildings", "text": "Skyscrapers sway with a natural period; tuned mass dampers reduce it."}
+        ]},
+        {"type": "quiz", "title": "Quick check", "questions": [
+          {"question": "If you double the amplitude of a spring–mass system, its period…", "options": ["doubles", "halves", "stays the same", "becomes four times"], "answer_index": 2, "explanation": "T = 2π√(m/k) contains no amplitude."},
+          {"question": "In SHM the acceleration is…", "options": ["constant", "proportional to displacement and opposite to it", "proportional to velocity", "zero at the extremes"], "answer_index": 1, "explanation": "a = −ω²x is the defining condition."}
+        ]}
+      ]
+    },
+    {
+      "id": "m2", "icon": "⚡", "title": "Energy in SHM", "subtitle": "Flow cycle, chart, comparison, flashcards",
+      "objectives": ["Describe KE ↔ PE exchange", "Use E = ½kA²"],
+      "blocks": [
+        {"type": "flow", "title": "Energy keeps changing form", "layout": "cycle", "nodes": [
+          {"id": "a", "label": "Extreme left", "detail": "KE = 0, PE maximum"},
+          {"id": "b", "label": "Mean position", "detail": "KE maximum, PE = 0"},
+          {"id": "c", "label": "Extreme right", "detail": "KE = 0, PE maximum"},
+          {"id": "d", "label": "Mean position (back)", "detail": "KE maximum again"}
+        ], "edges": [
+          {"source": "a", "target": "b", "label": "PE → KE"}, {"source": "b", "target": "c", "label": "KE → PE"},
+          {"source": "c", "target": "d", "label": "PE → KE"}, {"source": "d", "target": "a", "label": "KE → PE"}
+        ]},
+        {"type": "chart", "title": "Kinetic vs potential energy across one swing", "kind": "area", "x_label": "position", "y_label": "energy (J)", "series": [
+          {"name": "Kinetic", "x": ["−A", "−A/2", "0", "A/2", "A"], "y": [0, 7.5, 10, 7.5, 0]},
+          {"name": "Potential", "x": ["−A", "−A/2", "0", "A/2", "A"], "y": [10, 2.5, 0, 2.5, 10]}
+        ], "caption": "For k = 20 N/m and A = 1 m the total is always ½kA² = 10 J."},
+        {"type": "compare", "title": "Mean position vs extreme position", "columns": ["Quantity", "Mean position", "Extreme position"], "rows": [
+          ["Displacement", "0", "±A"], ["Velocity", "Maximum (ωA)", "0"], ["Acceleration", "0", "Maximum (ω²A)"], ["Kinetic energy", "Maximum", "0"], ["Potential energy", "0", "Maximum"]
+        ]},
+        {"type": "flashcards", "title": "Flip to remember", "cards": [
+          {"front": "Total energy in SHM", "back": "E = ½kA² — constant, depends on amplitude squared."},
+          {"front": "Double the amplitude…", "back": "…and the energy becomes four times larger."},
+          {"front": "Where is speed maximum?", "back": "At the mean position."}
+        ]}
+      ]
+    },
+    {
+      "id": "m3", "icon": "🕰️", "title": "The simple pendulum", "subtitle": "Ordering activity, code demo, worked steps",
+      "objectives": ["Use T = 2π√(L/g)", "Explain why mass does not matter"],
+      "blocks": [
+        {"type": "formula", "title": "Period of a simple pendulum", "latex": "T = 2\\pi\\sqrt{\\frac{L}{g}}", "explanation": "Valid for small angles (below about 15°).", "variables": [
+          {"symbol": "L", "meaning": "Length of the string", "unit": "m"}, {"symbol": "g", "meaning": "Acceleration due to gravity", "unit": "m/s²"}
+        ]},
+        {"type": "lab", "title": "Pendulum Lab: period vs length", "instructions": "The curve shows T for every length from 0.1 m to 3 m. Change g to visit the Moon or Jupiter.", "expression": "2*pi*sqrt(x/g)", "x_min": 0.1, "x_max": 3, "x_label": "length L (m)", "y_label": "period T (s)", "sliders": [
+          {"name": "g", "label": "Gravity", "min": 1.6, "max": 25, "step": 0.1, "value": 9.8}
+        ], "insight": "A 1 m pendulum on Earth ticks about every 2 s; on the Moon (g = 1.6) it takes about 5 s."},
+        {"type": "ordering", "title": "Fix the slow clock", "instructions": "Put the reasoning in order.", "items": [
+          {"text": "The clock runs slow, so its period is too long", "order": 0},
+          {"text": "T = 2π√(L/g) — T grows with L", "order": 1},
+          {"text": "Shorten the pendulum to reduce L", "order": 2},
+          {"text": "Smaller T: the clock speeds up", "order": 3}
+        ]},
+        {"type": "code", "title": "Simulate it in Python", "language": "python", "code": "import math\n\ndef period(length_m, g=9.81):\n    \"\"\"Period of a simple pendulum (small angles).\"\"\"\n    return 2 * math.pi * math.sqrt(length_m / g)\n\nfor L in (0.25, 1.0, 4.0):\n    print(f\"L = {L} m -> T = {period(L):.2f} s\")", "explanation": "Quadrupling the length only **doubles** the period because of the square root."},
+        {"type": "callout", "tone": "warn", "title": "Common mistake", "text": "A heavier bob does **not** swing faster: mass cancels out of the equation."},
+        {"type": "quiz", "title": "Quick check", "questions": [
+          {"question": "To make a pendulum's period twice as long you must make the string…", "options": ["2× longer", "4× longer", "½ as long", "heavier"], "answer_index": 1, "explanation": "T ∝ √L, so doubling T needs 4× L."}
+        ]}
+      ]
+    }
+  ],
+  "sources": [{"title": "NCERT Physics Part II, Chapter 14: Oscillations", "url": "https://ncert.nic.in/textbook.php?keph2=7-8"}],
+  "provenance": {"composer": "hand-authored demo fixture", "outline": "n/a", "research": "n/a"}
+}

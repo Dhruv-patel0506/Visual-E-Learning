@@ -1,0 +1,22 @@
+{% extends "base.html" %}{% block title %}Institutions{% endblock %}
+{% block content %}
+<h1>Institutions</h1><p class="sub">Each institution is an isolated tenant with its own courses, users, lectures and API key.</p>
+{% if new_key %}<div class="card" style="border-color:var(--accent-3)"><b>New API key for {{ new_key.institution }}</b> — copy it now, it will not be shown again:
+<pre>{{ new_key.key }}</pre></div>{% endif %}
+<div class="tbl"><table><thead><tr><th>Name</th><th>Slug (inbox folder)</th><th>Plan</th><th>Status</th><th>API key</th><th></th></tr></thead><tbody>
+{% for i in rows %}<tr><td><b>{{ i.name }}</b><div class="muted">{{ i.courses|length }} courses</div></td><td><code>{{ i.slug }}</code></td><td>{{ i.plan }}</td>
+<td><span class="badge b-{{ i.status }}">{{ i.status }}</span></td>
+<td>{% if i.settings.get('api_key_hint') %}…{{ i.settings.api_key_hint }}{% else %}<span class="muted">none</span>{% endif %}
+<form class="inline" method="post" action="/admin/institutions/{{ i.id }}/api-key"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn ghost sm">{{ 'Rotate' if i.settings.get('api_key_hint') else 'Create' }}</button></form></td>
+<td><form class="inline" method="post" action="/admin/institutions/{{ i.id }}/status"><input type="hidden" name="csrf" value="{{ csrf }}">
+<input type="hidden" name="status" value="{{ 'suspended' if i.status == 'active' else 'active' }}">
+<button class="btn sm {{ 'bad' if i.status == 'active' else '' }}" onclick="return confirm('Change status of {{ i.name }}?')">{{ 'Suspend' if i.status == 'active' else 'Reactivate' }}</button></form></td></tr>
+{% else %}<tr><td colspan="6" class="muted">No institutions yet.</td></tr>{% endfor %}
+</tbody></table></div>
+<h2>Add institution</h2>
+<form class="card" method="post" action="/admin/institutions"><input type="hidden" name="csrf" value="{{ csrf }}">
+<div class="grid g2"><div><label>Name</label><input type="text" name="name" required placeholder="Weltec Institute"></div>
+<div><label>Slug</label><input type="text" name="slug" required placeholder="weltec" pattern="[a-z0-9-]+"></div>
+<div><label>Plan</label><select name="plan"><option>pilot</option><option>institution</option><option>enterprise</option></select></div></div>
+<p><button class="btn">Create institution</button></p></form>
+{% endblock %}

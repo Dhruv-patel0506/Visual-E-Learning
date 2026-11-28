@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{% block title %}Admin{% endblock %} · Visual E-Learning</title>
+{% if live %}<meta http-equiv="refresh" content="4">{% endif %}
+<style>
+:root{--bg:#f6f5f2;--surface:#fff;--surface-2:#f0efeb;--ink:#141414;--ink-2:#52514e;--ink-3:#8a8984;--line:#e2e0da;
+--accent:#2a78d6;--accent-3:#1baf7a;--accent-4:#6250d6;--warn:#eda100;--bad:#e34948;--shadow:0 6px 24px rgba(20,20,20,.07)}
+@media (prefers-color-scheme:dark){:root{--bg:#121212;--surface:#1c1c1b;--surface-2:#262624;--ink:#f0efec;--ink-2:#c3c2b7;--ink-3:#8e8d86;--line:#33332f;--accent:#3987e5;--accent-3:#199e70;--accent-4:#9085e9;--shadow:0 6px 24px rgba(0,0,0,.35)}}
+*{box-sizing:border-box}body{margin:0;font-family:"Segoe UI",system-ui,-apple-system,Roboto,Arial,sans-serif;background:var(--bg);color:var(--ink);line-height:1.5}
+a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
+.side{position:fixed;inset:0 auto 0 0;width:236px;background:var(--surface);border-right:1px solid var(--line);padding:16px 12px;overflow-y:auto}
+.brand{display:flex;gap:10px;align-items:center;font-weight:700;margin:2px 6px 18px}
+.logo{width:34px;height:34px;border-radius:9px;background:linear-gradient(135deg,var(--accent),var(--accent-4));display:grid;place-items:center;color:#fff}
+.side a.nav{display:flex;gap:10px;align-items:center;padding:9px 10px;border-radius:10px;color:var(--ink-2);font-size:.92rem}
+.side a.nav:hover{background:var(--surface-2);text-decoration:none;color:var(--ink)}
+.side a.nav.on{background:color-mix(in srgb,var(--accent) 12%,transparent);color:var(--accent);font-weight:600}
+.side h4{font-size:.7rem;letter-spacing:.08em;text-transform:uppercase;color:var(--ink-3);margin:16px 10px 6px}
+.me{margin-top:22px;padding:10px;border-top:1px solid var(--line);font-size:.82rem;color:var(--ink-2)}
+main{margin-left:236px;padding:28px 34px 60px;max-width:1320px}
+h1{font-size:1.6rem;margin:0 0 4px}.sub{color:var(--ink-2);margin:0 0 20px}
+h2{font-size:1.1rem;margin:26px 0 10px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:18px 20px;box-shadow:var(--shadow);margin:12px 0}
+.grid{display:grid;gap:14px}.g4{grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}.g2{grid-template-columns:repeat(auto-fit,minmax(340px,1fr))}
+.stat{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:14px 16px}
+.stat b{display:block;font-size:1.7rem;font-variant-numeric:tabular-nums}.stat span{color:var(--ink-2);font-size:.85rem}
+table{border-collapse:collapse;width:100%;font-size:.9rem}th,td{padding:9px 10px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}
+th{background:var(--surface-2);font-weight:600;font-size:.8rem;text-transform:uppercase;letter-spacing:.04em;color:var(--ink-2)}
+.tbl{overflow-x:auto;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
+.badge{display:inline-block;font-size:.74rem;padding:2px 9px;border-radius:99px;background:var(--surface-2);border:1px solid var(--line);color:var(--ink-2);white-space:nowrap}
+.b-succeeded,.b-published,.b-active,.b-ready_for_review{background:color-mix(in srgb,var(--accent-3) 15%,var(--surface));color:var(--accent-3);border-color:transparent}
+.b-running,.b-processing,.b-in_review{background:color-mix(in srgb,var(--accent) 14%,var(--surface));color:var(--accent);border-color:transparent}
+.b-failed,.b-suspended{background:color-mix(in srgb,var(--bad) 14%,var(--surface));color:var(--bad);border-color:transparent}
+.b-queued,.b-pending{background:color-mix(in srgb,var(--warn) 16%,var(--surface));color:#a06d00;border-color:transparent}
+form.inline{display:inline}
+label{display:block;font-size:.84rem;color:var(--ink-2);margin:10px 0 4px}
+input[type=text],input[type=email],input[type=password],select,textarea{width:100%;padding:9px 11px;border-radius:9px;border:1px solid var(--line);background:var(--surface-2);color:var(--ink);font:inherit}
+textarea{min-height:180px;font-family:Consolas,monospace;font-size:.85rem}
+.btn{display:inline-block;border:1px solid var(--accent);background:var(--accent);color:#fff;border-radius:9px;padding:8px 14px;cursor:pointer;font:inherit;font-size:.88rem}
+.btn.ghost{background:transparent;color:var(--accent)}.btn.sm{padding:4px 10px;font-size:.8rem}.btn.bad{background:var(--bad);border-color:var(--bad)}
+.btn:hover{filter:brightness(1.06);text-decoration:none}
+.flash{background:color-mix(in srgb,var(--accent-3) 14%,var(--surface));border:1px solid var(--accent-3);padding:10px 14px;border-radius:10px;margin-bottom:14px}
+.err{background:color-mix(in srgb,var(--bad) 12%,var(--surface));border:1px solid var(--bad);padding:10px 14px;border-radius:10px}
+.muted{color:var(--ink-3);font-size:.84rem}
+.row{display:flex;gap:12px;align-items:center;flex-wrap:wrap}.spacer{flex:1}
+pre{background:#1b1d23;color:#e6e6e6;border-radius:12px;padding:14px;overflow:auto;font-size:.8rem;max-height:70vh}
+.pipeline{display:flex;gap:6px;flex-wrap:wrap}
+.stage{flex:1;min-width:130px;border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:var(--surface)}
+.stage .t{font-weight:700;text-transform:capitalize}.stage.succeeded{border-color:var(--accent-3)}.stage.running{border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 20%,transparent)}.stage.failed{border-color:var(--bad)}
+.kv{font-size:.78rem;color:var(--ink-2);word-break:break-word}
+.seg{display:flex;gap:6px;flex-wrap:wrap}.seg label{margin:0;display:flex;gap:6px;align-items:center;border:1px solid var(--line);padding:8px 12px;border-radius:10px;cursor:pointer;background:var(--surface);color:var(--ink)}
+.seg input{accent-color:var(--accent)}
+@media (max-width:860px){.side{position:static;width:auto}main{margin:0;padding:18px 16px}}
+</style>
+</head>
+<body>
+{% if me %}
+<aside class="side">
+  <div class="brand"><div class="logo">✨</div>Visual E-Learning</div>
+  {% set path = request.url.path %}
+  <a class="nav {{ 'on' if path == '/admin' }}" href="/admin">📊 Dashboard</a>
+  <h4>Content</h4>
+  <a class="nav {{ 'on' if path.startswith('/admin/lectures/new') }}" href="/admin/lectures/new">➕ New lecture</a>
+  <a class="nav {{ 'on' if path == '/admin/lectures' or (path.startswith('/admin/lectures/') and not path.endswith('/new')) }}" href="/admin/lectures">🎙️ Lectures &amp; pipeline</a>
+  <a class="nav {{ 'on' if path.startswith('/admin/lessons') }}" href="/admin/lessons">📚 Lesson library</a>
+  <a class="nav {{ 'on' if path.startswith('/admin/courses') }}" href="/admin/courses">🗂️ Courses</a>
+  {% if me.role in ('super_admin','institution_admin') %}
+  <h4>Administration</h4>
+  {% if me.role == 'super_admin' %}<a class="nav {{ 'on' if path.startswith('/admin/institutions') }}" href="/admin/institutions">🏫 Institutions</a>{% endif %}
+  <a class="nav {{ 'on' if path.startswith('/admin/users') }}" href="/admin/users">👥 Users</a>
+  <a class="nav {{ 'on' if path.startswith('/admin/audit') }}" href="/admin/audit">🧾 Audit log</a>
+  {% endif %}
+  <a class="nav {{ 'on' if path.startswith('/admin/settings') }}" href="/admin/settings">⚙️ Settings</a>
+  <div class="me">{{ me.name or me.email }}<br><span class="badge">{{ me.role.replace('_',' ') }}</span>
+    <form method="post" action="/admin/logout" style="margin-top:8px"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn ghost sm">Sign out</button></form></div>
+</aside>
+{% endif %}
+<main {% if not me %}style="margin:0 auto;max-width:440px;padding-top:12vh"{% endif %}>
+{% set flash = request.session.pop('flash', None) %}{% if flash %}<div class="flash">{{ flash }}</div>{% endif %}
+{% block content %}{% endblock %}
+</main>
+</body>
+</html>
