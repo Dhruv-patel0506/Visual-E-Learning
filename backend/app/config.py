@@ -54,6 +54,8 @@ class Settings(BaseSettings):
     # Premium (pay-as-you-go) features: built and enabled for demos, not advertised as paid yet.
     feature_youtube_research: bool = False
     feature_favourite_youtuber: bool = False
+    youtube_api_key: str = ""  # YouTube Data API v3 key (Google Cloud console)
+    youtube_videos_per_topic: int = 2
 
 
 @lru_cache

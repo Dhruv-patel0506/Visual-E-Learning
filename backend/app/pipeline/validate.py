@@ -4,7 +4,12 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-from .contracts import FlowBlock, LabBlock, LessonSpec, OrderingBlock, Plot3DBlock, QuizBlock
+from .contracts import (
+    FillBlankBlock, FlowBlock, LabBlock, LessonSpec, MatchBlock, OrderingBlock, Plot3DBlock, QuizBlock, VideoBlock,
+)
+
+_VIDEO_ID = re.compile(r"^[A-Za-z0-9_-]{11}$")
+_BLANK = re.compile(r"\[\[[^\]]+\]\]")
 
 MATH_FUNCS = {
     "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh", "exp", "log", "log10", "log2", "sqrt",
@@ -27,7 +32,8 @@ def expression_ok(expr: str, allowed_vars: set[str]) -> bool:
     return all(tok in allowed_vars or tok in MATH_FUNCS for tok in _IDENT.findall(expr))
 
 
-def validate_lesson(spec: LessonSpec) -> tuple[LessonSpec, Report]:
+def validate_lesson(spec: LessonSpec, allowed_videos: set[str] | None = None) -> tuple[LessonSpec, Report]:
+    """allowed_videos: ids returned by research; None = hand-authored spec (format check only)."""
     rep = Report()
     if _UNSAFE.search(spec.model_dump_json()):
         rep.warnings.append("Unsafe markup detected in text fields; it will be escaped by the renderer")
@@ -72,6 +78,22 @@ def validate_lesson(spec: LessonSpec) -> tuple[LessonSpec, Report]:
                     continue
             elif isinstance(b, OrderingBlock):
                 if len(b.items) < 2:
+                    rep.dropped += 1
+                    continue
+            elif isinstance(b, VideoBlock):
+                if not _VIDEO_ID.match(b.video_id) or (allowed_videos is not None and b.video_id not in allowed_videos):
+                    rep.warnings.append(f"{where}: video {b.video_id!r} was not found by research, dropped")
+                    rep.dropped += 1
+                    continue
+                b.start_s = max(0, b.start_s)
+            elif isinstance(b, MatchBlock):
+                b.pairs = [p for p in b.pairs if p.left.strip() and p.right.strip()]
+                if len(b.pairs) < 2:
+                    rep.dropped += 1
+                    continue
+            elif isinstance(b, FillBlankBlock):
+                if not _BLANK.search(b.text):
+                    rep.warnings.append(f"{where}: no [[blanks]] in text, dropped")
                     rep.dropped += 1
                     continue
             kept.append(b)

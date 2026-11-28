@@ -24,6 +24,7 @@ from ..db import session_scope
 from ..models import Lecture, Lesson, ProcessingRun, ResearchSource, StageRun, UsageEvent, WebDocument
 from ..providers.llm import Usage, anthropic_available, get_llm
 from ..providers.scraper import ScrapeError, Scraper, wikipedia_search
+from ..providers.youtube import YouTube
 from ..renderer.render import render_lesson
 from .analyze import analyze
 from .contracts import (
@@ -169,6 +170,7 @@ class Orchestrator:
                 lang=lecture.language_hint, title=lecture.title, course_title=course.title, subject=course.subject,
                 level=course.level, course_code=course.code, recorded_on=lecture.recorded_on,
                 faculty=(lecture.meta or {}).get("faculty", []), work=run_dir(run),
+                favourites=list(course.favourite_channels or []),
             )
             db.flush()
             done = {s.stage for s in db.get(ProcessingRun, self.run_id).stages if s.status in ("succeeded", "skipped")}
@@ -193,13 +195,18 @@ class Orchestrator:
 
         def do_research(u: Usage):
             scraper = Scraper() if s.scraper_enabled else None
+            yt = YouTube(s.youtube_api_key) if s.feature_youtube_research and s.youtube_api_key else None
+            favs = ctx["favourites"] if s.feature_favourite_youtuber else []
             try:
                 return intel.research(load("understand"), llm, u, max_searches=s.research_max_searches,
                                       enabled=research_on, fetch_page=self._page_fetcher(scraper) if scraper else None,
-                                      pages_per_topic=s.scraper_pages_per_topic, discover=discover)
+                                      pages_per_topic=s.scraper_pages_per_topic, discover=discover,
+                                      find_videos=(lambda q: yt.for_topic(q, favs, s.youtube_videos_per_topic)) if yt else None)
             finally:
                 if scraper:
                     scraper.client.close()
+                if yt:
+                    yt.client.close()
 
         steps: dict[str, Callable[[Usage], BaseModel | None]] = {
             "ingest": lambda u: ingest(kind=ctx["kind"], text=ctx["text"], path=ctx["path"],
@@ -237,7 +244,8 @@ class Orchestrator:
                 usage = Usage()
                 out = steps[stage](usage)
                 if stage == "compose":
-                    out, rep = validate_lesson(out)
+                    found = {v.video_id for t in load("research").topics for v in t.videos}
+                    out, rep = validate_lesson(out, allowed_videos=found)
                     meta = {"warnings": rep.warnings[:50], "dropped_blocks": rep.dropped,
                             "modules": len(out.modules), "blocks": sum(len(m.blocks) for m in out.modules)}
                 else:

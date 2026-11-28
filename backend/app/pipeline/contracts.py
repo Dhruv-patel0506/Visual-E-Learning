@@ -212,8 +212,18 @@ class ScrapedPage(Strict):
     excerpt: str = ""
 
 
+class Video(Strict):
+    video_id: str
+    title: str
+    channel: str = ""
+    url: str = ""
+    description: str = ""
+    from_favourite: bool = False
+
+
 class TopicResearch(Strict):
     topic_id: str
+    videos: list[Video] = []
     deep_notes: str = Field(description="Accurate, deeper explanation beyond the lecture")
     real_world_examples: list[str] = []
     common_misconceptions: list[str] = []
@@ -459,18 +469,52 @@ class OrderingBlock(Strict):
     items: list[SortItem]
 
 
+class VideoBlock(Strict):
+    """Embedded YouTube video. video_id must come from the research stage (validated)."""
+
+    type: Literal["video"]
+    title: str
+    video_id: str
+    start_s: int = 0
+    caption: str = ""
+
+
+class MatchPair(Strict):
+    left: str
+    right: str
+
+
+class MatchBlock(Strict):
+    """Match each term to its definition / partner (shuffled on screen)."""
+
+    type: Literal["match"]
+    title: str
+    instructions: str = "Match each item on the left with the right one."
+    pairs: list[MatchPair]
+
+
+class FillBlankBlock(Strict):
+    """Sentence with blanks written as [[answer]] or [[answer|alt answer]]; numeric answers allow tolerance."""
+
+    type: Literal["fill_blank"]
+    title: str
+    text: str
+    tolerance: float = 0.0
+    explanation: str = ""
+
+
 Block = Annotated[
     Union[
         TextBlock, CardsBlock, CalloutBlock, StepsBlock, FlowBlock, TimelineBlock, CompareBlock,
         FormulaBlock, LabBlock, ChartBlock, Plot3DBlock, CodeBlock, FlashcardsBlock, QuizBlock,
-        ExamplesBlock, MindmapBlock, TabsBlock, OrderingBlock,
+        ExamplesBlock, MindmapBlock, TabsBlock, OrderingBlock, VideoBlock, MatchBlock, FillBlankBlock,
     ],
     Field(discriminator="type"),
 ]
 
 BLOCK_TYPES = [
     "text", "cards", "callout", "steps", "flow", "timeline", "compare", "formula", "lab", "chart",
-    "plot3d", "code", "flashcards", "quiz", "examples", "mindmap", "tabs", "ordering",
+    "plot3d", "code", "flashcards", "quiz", "examples", "mindmap", "tabs", "ordering", "video", "match", "fill_blank",
 ]
 
 

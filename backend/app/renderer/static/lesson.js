@@ -314,6 +314,84 @@
     return el("div", {}, head(b), el("div", { class: "card" }, el("p", { style: "margin-top:0", text: b.instructions }), list, check));
   };
 
+  C.video = (b) => {
+    if (!/^[A-Za-z0-9_-]{11}$/.test(b.video_id)) return el("div");
+    const src = `https://www.youtube-nocookie.com/embed/${b.video_id}?rel=0&start=${Math.max(0, b.start_s | 0)}`;
+    return el("div", {}, head(b), el("div", { class: "card" },
+      el("div", { class: "video-wrap" }, el("iframe", { src, title: b.title, loading: "lazy", allowfullscreen: "true",
+        allow: "accelerometer; encrypted-media; gyroscope; picture-in-picture", referrerpolicy: "strict-origin-when-cross-origin" })),
+      b.caption ? el("div", { class: "lab-note", text: b.caption }) : null));
+  };
+
+  C.match = (b) => {
+    let picked = null, solved = 0;
+    const rights = b.pairs.map((p, i) => ({ text: p.right, i })).sort(() => Math.random() - 0.5);
+    const lefts = b.pairs.map((p, i) => el("button", { class: "opt match-item", text: p.left, onclick: () => {
+      if (lefts[i].disabled) return; lefts.forEach((x) => x.classList.remove("picked")); lefts[i].classList.add("picked"); picked = i; } }));
+    const rightBtns = rights.map((r) => {
+      const btn = el("button", { class: "opt match-item", text: r.text, onclick: () => {
+        if (picked === null || btn.disabled) return;
+        if (picked === r.i) {
+          [btn, lefts[picked]].forEach((x) => { x.classList.remove("picked"); x.classList.add("right"); x.disabled = true; });
+          picked = null; solved++;
+          if (solved === b.pairs.length) { toast("All matched! 🎯"); confetti(); }
+        } else { btn.classList.add("wrong"); setTimeout(() => btn.classList.remove("wrong"), 500); }
+      } });
+      return btn;
+    });
+    return el("div", {}, head(b), el("div", { class: "card" }, el("p", { style: "margin-top:0", text: b.instructions }),
+      el("div", { class: "match-grid" }, el("div", {}, lefts), el("div", {}, rightBtns))));
+  };
+
+  C.fill_blank = (b) => {
+    const para = el("p", { class: "fill-text" }), inputs = [];
+    b.text.split(/(\[\[[^\]]+\]\])/).forEach((part) => {
+      const m = part.match(/^\[\[([^\]]+)\]\]$/);
+      if (!m) { para.append(part); return; }
+      const answers = m[1].split("|").map((a) => a.trim());
+      const inp = el("input", { type: "text", class: "blank", "aria-label": "blank", size: Math.max(4, answers[0].length + 1) });
+      inp._answers = answers; inputs.push(inp); para.append(inp);
+    });
+    const norm = (s) => s.trim().toLowerCase().replace(/\s+/g, " ");
+    const ok = (inp) => inp._answers.some((a) => {
+      const x = parseFloat(inp.value), y = parseFloat(a);
+      return Number.isFinite(x) && Number.isFinite(y) && /^[-+.\d\s]+$/.test(inp.value) ? Math.abs(x - y) <= (b.tolerance || 0) : norm(inp.value) === norm(a);
+    });
+    const why = el("div", { class: "why" }, b.explanation || "");
+    const check = el("button", { class: "btn", text: "Check", onclick: () => {
+      let good = 0; inputs.forEach((i) => { const g = ok(i); i.classList.toggle("ok", g); i.classList.toggle("no", !g); good += g; });
+      if (good === inputs.length) { toast("Correct! ✅"); if (b.explanation) why.classList.add("show"); } else toast(`${good} of ${inputs.length} correct`);
+    } });
+    const reveal = el("button", { class: "btn ghost", text: "Show answers", onclick: () => { inputs.forEach((i) => { i.value = i._answers[0]; i.classList.add("ok"); }); if (b.explanation) why.classList.add("show"); } });
+    return el("div", {}, head(b), el("div", { class: "card" }, para, el("div", { class: "step-ctrl" }, check, reveal), why));
+  };
+
+  /* ------------------------------------------------------------------ narration (browser speech, no server cost) */
+  function moduleScript(mod) {
+    const out = [mod.title, mod.subtitle, ...(mod.objectives || [])];
+    for (const b of mod.blocks) {
+      if (b.title) out.push(b.title);
+      if (b.type === "text") out.push(b.markdown.replace(/[*`#-]/g, ""));
+      if (b.type === "callout") out.push(b.text.replace(/[*`]/g, ""));
+      if (b.type === "steps") b.steps.forEach((s, i) => out.push(`Step ${i + 1}. ${s.title}. ${s.text}`));
+      if (b.type === "cards") b.cards.forEach((c) => out.push(`${c.title}. ${c.text}`));
+      if (b.type === "examples") b.examples.forEach((c) => out.push(`${c.title}. ${c.text}`));
+      if (b.type === "formula") out.push(b.explanation);
+    }
+    return out.filter(Boolean);
+  }
+  let speaking = false;
+  function narrate(on) {
+    const synth = window.speechSynthesis, btn = $("#narrateBtn");
+    if (!synth) { toast("Narration is not supported in this browser"); return; }
+    synth.cancel(); speaking = on; btn.textContent = on ? "⏹ Stop" : "🔊 Narrate";
+    if (!on || !SPEC.modules[cur]) return;
+    const lang = $("#narrateLang").value, voice = synth.getVoices().find((v) => v.lang.replace("_", "-").startsWith(lang));
+    const lines = moduleScript(SPEC.modules[cur]);
+    lines.forEach((t, i) => { const u = new SpeechSynthesisUtterance(t); u.lang = lang; if (voice) u.voice = voice; u.rate = 0.98;
+      if (i === lines.length - 1) u.onend = () => narrate(false); synth.speak(u); });
+  }
+
   /* ------------------------------------------------------------------ shell */
   const done = new Set(store.get("done", []));
   const sections = [], navItems = [];
@@ -376,7 +454,7 @@
     document.body.classList.remove("side-open"); window.scrollTo({ top: 0, behavior: first ? "auto" : "smooth" }); first = false;
     store.set("cur", cur); history.replaceState(null, "", "#" + sec.id);
   }
-  function go(d) { show(cur + d); }
+  function go(d) { show(cur + d); if (speaking) narrate(true); }
   function markDone(id) { done.add(id); store.set("done", [...done]); refreshProgress(); }
   function refreshProgress() {
     SPEC.modules.forEach((m, k) => navItems[k].classList.toggle("done", done.has(m.id)));
@@ -391,6 +469,9 @@
   $("#fontDown").onclick = () => { fs = Math.max(13, fs - 1); applyFs(); store.set("fs", fs); };
   $("#fontUp").onclick = () => { fs = Math.min(22, fs + 1); applyFs(); store.set("fs", fs); };
   $("#presentBtn").onclick = () => document.body.classList.toggle("present");
+  $("#narrateBtn").onclick = () => narrate(!speaking);
+  $("#narrateLang").value = store.get("lang", "en-IN");
+  $("#narrateLang").onchange = (e) => { store.set("lang", e.target.value); if (speaking) narrate(true); };
   const setTheme = (t) => { document.documentElement.setAttribute("data-theme", t); $("#themeBtn").textContent = t === "dark" ? "☀️" : "🌙"; store.set("theme", t);
     if (window.Plotly) $$(".js-plotly-plot").forEach((p) => Plotly.relayout(p, { "font.color": cssVar("--ink") })); };
   setTheme(store.get("theme", matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));

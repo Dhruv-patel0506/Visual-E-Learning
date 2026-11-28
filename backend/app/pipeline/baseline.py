@@ -12,7 +12,8 @@ from collections import Counter
 
 from .contracts import (
     CalloutBlock, Card, CardsBlock, CategorizedTranscript, CleanSegment, CleanTranscript, Concept, Edit,
-    EnglishSegment, EnglishTranscript, Flashcard, FlashcardsBlock, MindmapBlock, MindmapBranch, Module,
+    EnglishSegment, EnglishTranscript, Flashcard, FlashcardsBlock, MatchBlock, MatchPair, MindmapBlock, MindmapBranch,
+    Module, VideoBlock,
     OrderingBlock, QuizBlock, QuizQuestion, RawTranscript, ResearchPack, SegmentLabel, SortItem, SpeakerInfo, Step,
     StepsBlock, Taxonomy, TextBlock, Topic, TopicOutline, TopicResearch,
 )
@@ -218,7 +219,12 @@ def compose_module(topic: Topic, research_: TopicResearch | None, all_concepts: 
     if topic.teacher_examples:
         blocks.append(CalloutBlock(type="callout", tone="teach", title="Example from class",
                                    text=" ".join(topic.teacher_examples)))
+    for v in (research_.videos if research_ else [])[:1]:
+        blocks.append(VideoBlock(type="video", title=v.title, video_id=v.video_id, caption=f"From {v.channel}"))
     defs = [c for c in topic.concepts if c.definition]
+    if len(defs) >= 2:
+        blocks.append(MatchBlock(type="match", title="Match the idea to its meaning",
+                                 pairs=[MatchPair(left=c.name, right=c.definition[:160]) for c in defs[:5]]))
     if defs:
         blocks.append(FlashcardsBlock(type="flashcards", title="Flip to remember",
                                       cards=[Flashcard(front=c.name, back=c.definition) for c in defs]))

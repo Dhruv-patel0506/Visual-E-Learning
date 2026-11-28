@@ -1,12 +1,12 @@
 {
   "schema_version": "1.0",
   "title": "Visual Formats Gallery — Oscillations",
-  "subtitle": "Every interactive block the engine can generate, shown on one real topic",
+  "subtitle": "Every interactive block the engine can generate (21 types), shown on one real topic",
   "subject": "Physics",
   "level": "Class 11",
   "mode": "authentic",
   "language": "en",
-  "overview": "A hand-written demonstration lesson that exercises all 18 block types of the LessonSpec contract. Real lessons are generated automatically from transcripts or topic names.",
+  "overview": "A hand-written demonstration lesson that exercises all 21 block types of the LessonSpec contract. Real lessons are generated automatically from transcripts or topic names.",
   "modules": [
     {
       "id": "m0", "icon": "🧭", "title": "Course map", "subtitle": "Mind map + timeline + tabs",
@@ -117,6 +117,12 @@
         ]},
         {"type": "code", "title": "Simulate it in Python", "language": "python", "code": "import math\n\ndef period(length_m, g=9.81):\n    \"\"\"Period of a simple pendulum (small angles).\"\"\"\n    return 2 * math.pi * math.sqrt(length_m / g)\n\nfor L in (0.25, 1.0, 4.0):\n    print(f\"L = {L} m -> T = {period(L):.2f} s\")", "explanation": "Quadrupling the length only **doubles** the period because of the square root."},
         {"type": "callout", "tone": "warn", "title": "Common mistake", "text": "A heavier bob does **not** swing faster: mass cancels out of the equation."},
+        {"type": "fill_blank", "title": "Fill in the blanks", "text": "The period of a simple pendulum depends on its [[length|length of the string]] and on [[g|gravity]]. A 1 m pendulum on Earth has a period of about [[2]] seconds.", "tolerance": 0.1, "explanation": "T = 2π√(1/9.8) ≈ 2.0 s; the mass of the bob does not matter."},
+        {"type": "match", "title": "Match the symbol to its meaning", "pairs": [
+          {"left": "T", "right": "Time period (s)"}, {"left": "L", "right": "Length of the string (m)"},
+          {"left": "g", "right": "Acceleration due to gravity (m/s²)"}, {"left": "A", "right": "Amplitude: maximum displacement (m)"}
+        ]},
+        {"type": "video", "title": "Watch: a video found by research", "video_id": "M7lc1UVf-VE", "caption": "Demo placeholder (YouTube's own embed sample). Real lessons embed explanatory videos found by the YouTube research stage, favourite channels first."},
         {"type": "quiz", "title": "Quick check", "questions": [
           {"question": "To make a pendulum's period twice as long you must make the string…", "options": ["2× longer", "4× longer", "½ as long", "heavier"], "answer_index": 1, "explanation": "T ∝ √L, so doubling T needs 4× L."}
         ]}

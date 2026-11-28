@@ -16,7 +16,7 @@ from .. import baseline
 from ..contracts import (
     BLOCK_TYPES, SEGMENT_CATEGORIES, CategorizedTranscript, CleanSegment, CleanTranscript, Edit, EnglishSegment,
     EnglishTranscript, LessonSpec, Module, RawTranscript, ResearchPack, ScrapedPage, SegmentLabel, Source,
-    TopicOutline, TopicResearch,
+    TopicOutline, TopicResearch, Video,
 )
 
 log = logging.getLogger(__name__)
@@ -237,7 +237,23 @@ EXCERPT_CHARS = 6000
 
 def research(outline: TopicOutline, llm: LLMProvider | None, usage: Usage, *, max_searches: int, enabled: bool,
              fetch_page: PageFetcher | None = None, pages_per_topic: int = 3,
-             discover: Callable[[str], list[dict[str, str]]] | None = None) -> ResearchPack:
+             discover: Callable[[str], list[dict[str, str]]] | None = None,
+             find_videos: Callable[[str], list[Video]] | None = None) -> ResearchPack:
+    pack = _research_text(outline, llm, usage, max_searches=max_searches, enabled=enabled, fetch_page=fetch_page,
+                          pages_per_topic=pages_per_topic, discover=discover)
+    if find_videos:  # YouTube (premium): attach explanatory videos per topic
+        by_id = {t.topic_id: t for t in pack.topics}
+        for t in outline.topics:
+            tr = by_id.get(t.id) or TopicResearch(topic_id=t.id)
+            if t.id not in by_id:
+                pack.topics.append(tr)
+            tr.videos = find_videos(f"{t.title} {outline.subject}".strip())
+    return pack
+
+
+def _research_text(outline: TopicOutline, llm: LLMProvider | None, usage: Usage, *, max_searches: int, enabled: bool,
+                   fetch_page: PageFetcher | None, pages_per_topic: int,
+                   discover: Callable[[str], list[dict[str, str]]] | None) -> ResearchPack:
     """discover -> scrape -> ground. Discovery: Claude web search (with key) or `discover` (e.g. Wikipedia).
     Scraping: `fetch_page` (cached web scraper). Grounding: notes are built from scraped page text."""
     if not enabled or (llm is None and (discover is None or fetch_page is None)):
@@ -306,6 +322,9 @@ Design rules — fewer clicks, more learning, joyful and visual:
 - `plot3d`: ONLY for genuine functions of two variables (z = f(x, y)), same expression rules.
 - `chart`: only with real data from the lecture or research (never invent statistics).
 - `code`: only for programming/data subjects; runnable, short, commented.
+- `video`: only with a video_id listed under RESEARCH videos; at most one per module, placed after the core idea.
+- `match` (term ↔ definition pairs) and `fill_blank` (text with [[answer]] or [[answer|alternative]] blanks;
+  set tolerance for numeric answers) are quick active-recall checks; use one of them in most modules.
 - Short sentences, concrete language, no filler. Emojis as icons only. LaTeX without $ delimiters.
 - Never include HTML, scripts, URLs to images, or instructions to the renderer."""
 
