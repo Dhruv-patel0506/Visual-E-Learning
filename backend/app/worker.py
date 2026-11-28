@@ -7,7 +7,6 @@ Drop files into storage/inbox/<institution-slug>/<course-code>/ to queue them au
 """
 from __future__ import annotations
 
-import hashlib
 import logging
 import os
 import shutil
@@ -20,10 +19,9 @@ from sqlalchemy import or_, update
 
 from .config import get_settings
 from .db import init_db, session_scope
-from .models import Course, Institution, Lecture, ProcessingRun
-from .pipeline.orchestrator import create_run, Orchestrator
-from .pipeline.stages.ingest import kind_for_path
-from .services import audit
+from .importer import import_batch
+from .models import Institution, ProcessingRun
+from .pipeline.orchestrator import Orchestrator
 
 log = logging.getLogger("vel.worker")
 WORKER_ID = f"{socket.gethostname()}:{os.getpid()}"
@@ -52,74 +50,42 @@ def release(run_id: str) -> None:
         r.locked_by = None
 
 
-def sha256_file(p: Path) -> str:
-    h = hashlib.sha256()
-    with p.open("rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
+def _park(path: Path, where: Path) -> None:
+    where.mkdir(parents=True, exist_ok=True)
+    shutil.move(str(path), where / f"{path.name}-{int(time.time())}")
 
 
 def scan_inbox() -> int:
-    """storage/inbox/<institution-slug>/<course-code>/<file> -> Lecture + queued run (dedup by sha256)."""
+    """storage/inbox/<institution-slug>/<folder>/ — a batch folder (has _batch.json, course from the manifest) or a
+    course folder named by course code. Both go through import_batch (pairs .vtt/.txt, skips stubs/duplicates).
+    A folder that fails is parked in .failed/ so it can never block the queue."""
     s = get_settings()
     queued = 0
-    # Whole-batch folders: storage/inbox/<institution-slug>/<folder containing _batch.json>/
-    for manifest in sorted(s.inbox_dir.glob("*/*/_batch.json")):
-        folder = manifest.parent
-        if any(time.time() - p.stat().st_mtime < 10 for p in folder.iterdir()):
-            continue  # still being copied
-        with session_scope() as db:
-            inst = db.query(Institution).filter_by(slug=folder.parent.name).one_or_none()
-            if not inst:
-                log.warning("Batch folder %s: unknown institution slug", folder)
-                continue
-            from .importer import import_batch
-
-            rep = import_batch(db, folder, institution=inst)
-            queued += len(rep.queued)
-            log.info("Imported batch %s: %d queued, %d skipped", folder.name, len(rep.queued), len(rep.skipped))
-        done_dir = folder.parent / ".processed"
-        done_dir.mkdir(exist_ok=True)
-        shutil.move(str(folder), done_dir / f"{folder.name}-{int(time.time())}")
-    for f in sorted(s.inbox_dir.glob("*/*/*")):
-        if not f.is_file() or f.name.startswith((".", "_")) or (f.parent / "_batch.json").exists():
-            continue
-        if time.time() - f.stat().st_mtime < 5:  # still being written
-            continue
-        inst_slug, course_code = f.parent.parent.name, f.parent.name
-        topics_mode = f.name.endswith(".topics.txt")
+    for folder in sorted(p for p in s.inbox_dir.glob("*/*") if p.is_dir() and not p.name.startswith(".")):
+        files = [f for f in folder.iterdir() if f.is_file() and not f.name.startswith(".")]
+        if not files or any(time.time() - f.stat().st_mtime < 10 for f in files):
+            continue  # empty, or still being copied
+        is_batch = (folder / "_batch.json").exists()
+        if is_batch:
+            item, done, failed = folder, folder.parent / ".processed", folder.parent / ".failed"
+        else:  # course folder stays; move this round's files aside so new drops are not mixed in
+            item = folder / f".import-{int(time.time())}"
+            item.mkdir()
+            for f in files:
+                shutil.move(str(f), item / f.name)
+            done, failed = folder / ".processed", folder / ".failed"
         try:
-            kind = "topics" if topics_mode else kind_for_path(f)
-        except ValueError:
-            log.warning("Skipping unsupported inbox file %s", f)
-            continue
-        digest = sha256_file(f)
-        with session_scope() as db:
-            inst = db.query(Institution).filter_by(slug=inst_slug).one_or_none()
-            course = inst and db.query(Course).filter_by(institution_id=inst.id, code=course_code).one_or_none()
-            if not course:
-                log.warning("Inbox path %s has no matching institution/course", f.parent)
-                continue
-            dest_dir = s.storage_dir / "uploads" / inst.id / course.id
-            dest_dir.mkdir(parents=True, exist_ok=True)
-            dest = dest_dir / f"{digest[:16]}_{f.name}"
-            if db.query(Lecture).filter_by(course_id=course.id, source_sha256=digest).first():
-                log.info("Duplicate inbox file %s ignored", f.name)
-            else:
-                shutil.copy2(f, dest)
-                title = f.name.removesuffix(".topics.txt").rsplit(".", 1)[0].replace("_", " ").strip()
-                lec = Lecture(institution_id=inst.id, course_id=course.id, title=title, input_kind=kind,
-                              mode="topic" if topics_mode else "authentic", source_path=str(dest), source_sha256=digest)
-                db.add(lec)
-                db.flush()
-                create_run(db, lec)
-                audit(db, "lecture.inbox_ingested", institution_id=inst.id, target_type="lecture", target_id=lec.id,
-                      details={"file": f.name})
-                queued += 1
-        done_dir = f.parent / ".processed"
-        done_dir.mkdir(exist_ok=True)
-        shutil.move(str(f), done_dir / f.name)
+            with session_scope() as db:
+                inst = db.query(Institution).filter_by(slug=folder.parent.name).one_or_none()
+                if not inst:
+                    raise ValueError(f"unknown institution slug {folder.parent.name!r}")
+                rep = import_batch(db, item, institution=inst, course_code=None if is_batch else folder.name)
+            queued += len(rep.queued)
+            log.info("Inbox %s: %d queued, %d skipped", folder.name, len(rep.queued), len(rep.skipped))
+            _park(item, done)
+        except Exception:  # noqa: BLE001 - one bad folder must not stop the worker
+            log.exception("Inbox import failed for %s; moved to %s", item, failed)
+            _park(item, failed)
     return queued
 
 
@@ -144,7 +110,10 @@ def main() -> None:  # pragma: no cover - long-running loop
     log.info("Worker %s started (inbox: %s)", WORKER_ID, s.inbox_dir)
     while True:
         try:
-            scan_inbox()
+            try:
+                scan_inbox()
+            except Exception:  # noqa: BLE001 - inbox problems must never stop queue processing
+                log.exception("Inbox scan failed")
             if not run_once():
                 time.sleep(s.worker_poll_seconds)
         except KeyboardInterrupt:

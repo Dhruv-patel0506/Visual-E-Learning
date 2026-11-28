@@ -62,10 +62,18 @@ async def check_csrf(request: Request) -> None:
         raise HTTPException(400, "Invalid or expired form token; reload the page and try again")
 
 
+def user_allowed(db: Session, user: User | None) -> bool:
+    """Active user whose institution (if any) is not suspended."""
+    if not user or not user.is_active:
+        return False
+    inst = db.get(Institution, user.institution_id) if user.institution_id else None
+    return inst is None or inst.status == "active"
+
+
 def current_admin(request: Request, db: Session = Depends(get_db)) -> Principal:
     uid = request.session.get("uid")
     user = db.get(User, uid) if uid else None
-    if not user or not user.is_active or user.role not in ROLES_ADMIN:
+    if not user_allowed(db, user) or user.role not in ROLES_ADMIN:
         raise LoginRequired()
     return Principal(user=user, institution_id=user.institution_id, via="session")
 
@@ -80,6 +88,6 @@ def api_principal(request: Request, db: Session = Depends(get_db)) -> Principal:
         raise HTTPException(401, "Invalid API key")
     uid = request.session.get("uid")
     user = db.get(User, uid) if uid else None
-    if not user or not user.is_active:
+    if not user_allowed(db, user):
         raise HTTPException(401, "Authentication required (session or X-API-Key)")
     return Principal(user=user, institution_id=user.institution_id, via="session")

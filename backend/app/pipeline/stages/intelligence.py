@@ -335,15 +335,17 @@ def compose(outline: TopicOutline, pack: ResearchPack, llm: LLMProvider | None, 
             baseline.compose_module(t, rmap.get(t.id), concepts, i + 1) for i, t in enumerate(outline.topics)]
         gen = baseline.PROVIDER
     else:
-        def one(i: int) -> Module:
+        def one(i: int):
             r = llm.structured(system=COMPOSE_SYSTEM, schema=Module, max_tokens=48000,
                                prompt=_compose_prompt(outline, i, rmap.get(outline.topics[i].id), mode))
-            usage.add(r.usage)
             r.value.id = f"m{i + 1}"
-            return r.value
+            return r.value, r.usage
 
         with ThreadPoolExecutor(max_workers=4) as pool:
-            topic_modules = list(pool.map(one, range(len(outline.topics))))
+            results = list(pool.map(one, range(len(outline.topics))))
+        for _, u in results:  # summed in this thread: shared counters are not thread-safe
+            usage.add(u)
+        topic_modules = [m for m, _ in results]
         modules = [baseline.overview_module(outline), *topic_modules]
         gen = llm.name
     return LessonSpec(

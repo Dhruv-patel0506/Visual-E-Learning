@@ -12,10 +12,10 @@ from fastapi.templating import Jinja2Templates
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from ..auth import Principal, check_csrf, csrf_token, current_admin, hash_api_key, new_api_key
+from ..auth import Principal, check_csrf, csrf_token, current_admin, hash_api_key, new_api_key, user_allowed
 from ..config import get_settings
 from ..db import get_db
-from ..lectures import create_lecture, requeue
+from ..lectures import create_lecture, requeue, stream_to_disk
 from ..models import (
     AuditLog, Course, Institution, Lecture, Lesson, ProcessingRun, ResearchSource, UsageEvent, User, WebDocument,
 )
@@ -53,7 +53,7 @@ def login_form(request: Request):
 async def login(request: Request, email: str = Form(...), password: str = Form(...), db: Session = Depends(get_db)):
     await check_csrf(request)
     user = db.query(User).filter(func.lower(User.email) == email.strip().lower()).one_or_none()
-    if not user or not user.is_active or not verify_password(password, user.password_hash) or user.role == "student":
+    if not user_allowed(db, user) or not verify_password(password, user.password_hash) or user.role == "student":
         audit(db, "auth.login_failed", details={"email": email[:254]})
         db.commit()
         return page(request, "login.html", None, error="Invalid email or password")
@@ -303,16 +303,14 @@ async def import_upload(request: Request, institution_id: str = Form(...), cours
     with tempfile.TemporaryDirectory(dir=s.storage_dir) as tmp:
         folder = Path(tmp) / "batch"
         folder.mkdir()
-        total = 0
+        remaining = s.max_upload_mb * 1024 * 1024  # limit applies to the whole batch
         for up in files[:500]:
             name = Path(up.filename or "").name
             if not name or (name != "_batch.json" and Path(name).suffix.lower() not in PREFERENCE):
                 continue
-            data = await up.read()
-            total += len(data)
-            if total > s.max_upload_mb * 1024 * 1024:
-                raise HTTPException(413, "Batch exceeds upload limit")
-            (folder / name).write_bytes(data)
+            tmp, _, size = await stream_to_disk(up, folder, remaining)
+            remaining -= size
+            tmp.replace(folder / name)
         rep = import_batch(db, folder, institution=inst, course_code=course_code or None,
                            mode=mode if mode in ("authentic", "topic") else "authentic", actor=p.user)
         db.commit()

@@ -2,7 +2,7 @@
 
   python -m app.cli seed --institution weltec --course PHY101 --title "Physics"     # create tenant + course
   python -m app.cli process FILE --institution weltec --course PHY101 [--kind transcript|audio|video|topics] [--mode authentic|topic]
-  python -m app.cli batch DIR --institution weltec --course PHY101                  # queue + process every file
+  python -m app.cli import-batch DIR --institution weltec [--course CODE] [--process] # whole course folder (pairs .vtt/.txt)
   python -m app.cli render SPEC.json OUT.html [--inline]                            # re-render a stored lesson spec
 """
 from __future__ import annotations
@@ -73,19 +73,6 @@ def process(a) -> None:
         print(f"lecture {lid}\nlesson  {les.id}\nhtml    {les.html_path}\nview    /lessons/{les.id}")
 
 
-def batch(a) -> None:
-    files = [p for p in sorted(Path(a.dir).iterdir()) if p.is_file() and not p.name.startswith(".")]
-    for f in files:
-        try:
-            print("queued", f.name, queue_file(f, a))
-        except Exception as e:  # noqa: BLE001
-            print("skip", f.name, e)
-    n = 0
-    while run_once():
-        n += 1
-    print(f"processed {n} runs")
-
-
 def import_batch_cmd(a) -> None:
     from .importer import import_batch
 
@@ -125,9 +112,9 @@ def main() -> None:
     s.add_argument("--title", default="")
     s.add_argument("--subject", default="")
     s.add_argument("--level", default="")
-    for name in ("process", "batch"):
+    for name in ("process",):
         p = sub.add_parser(name)
-        p.add_argument("file" if name == "process" else "dir")
+        p.add_argument("file")
         p.add_argument("--institution", required=True)
         p.add_argument("--course", required=True)
         p.add_argument("--kind", choices=["transcript", "audio", "video", "topics"])
@@ -146,7 +133,7 @@ def main() -> None:
     r.add_argument("out")
     r.add_argument("--inline", action="store_true")
     a = ap.parse_args()
-    {"seed": seed, "process": process, "batch": batch, "render": render, "import-batch": import_batch_cmd}[a.cmd](a)
+    {"seed": seed, "process": process, "render": render, "import-batch": import_batch_cmd}[a.cmd](a)
 
 
 if __name__ == "__main__":

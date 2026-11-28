@@ -48,7 +48,7 @@ Without `ANTHROPIC_API_KEY` the engine runs a clearly labelled **offline baselin
   curl -H "X-API-Key: $KEY" -F course_code=PHY11 -F input_kind=transcript -F file=@lecture.srt http://host/api/v1/lectures
   curl -H "X-API-Key: $KEY" http://host/api/v1/lectures/<lecture_id>
   ```
-* **CLI**: `python -m app.cli batch ./transcripts --institution weltec --course PHY11`
+* **CLI**: `python -m app.cli import-batch ./transcripts --institution weltec --course PHY11`
 
 ### Outputs
 

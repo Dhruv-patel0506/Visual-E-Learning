@@ -99,7 +99,9 @@ class Orchestrator:
             for k, v in fields.items():
                 setattr(sr, k, v)
             if "status" in fields:
-                db.get(ProcessingRun, self.run_id).current_stage = stage
+                run = db.get(ProcessingRun, self.run_id)
+                run.current_stage = stage
+                run.locked_at = _now()  # heartbeat: a live run is never mistaken for a crashed one
 
     def _record_usage(self, inst: str, stage: str, usage: Usage) -> None:
         with session_scope() as db:

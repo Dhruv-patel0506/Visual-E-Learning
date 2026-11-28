@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import tempfile
 from pathlib import Path
 
 from fastapi import HTTPException, UploadFile
@@ -16,6 +17,23 @@ from .services import audit
 
 ALLOWED = {"transcript": TRANSCRIPT_EXT, "audio": AUDIO_EXT, "video": VIDEO_EXT, "topics": {".txt", ".md"}}
 _SAFE_NAME = re.compile(r"[^A-Za-z0-9._-]+")
+
+
+async def stream_to_disk(upload: UploadFile, dest_dir: Path, limit: int) -> tuple[Path, str, int]:
+    """Copy an upload to a uniquely named temp file in 1 MB pieces. Returns (path, sha256, bytes)."""
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    h, size = hashlib.sha256(), 0
+    with tempfile.NamedTemporaryFile(dir=dest_dir, prefix=".upload-", delete=False) as out:
+        tmp = Path(out.name)
+        while chunk := await upload.read(1 << 20):
+            size += len(chunk)
+            if size > limit:
+                out.close()
+                tmp.unlink(missing_ok=True)
+                raise HTTPException(413, f"Upload exceeds {limit // (1024 * 1024)} MB")
+            h.update(chunk)
+            out.write(chunk)
+    return tmp, h.hexdigest(), size
 
 
 async def create_lecture(db: Session, *, course: Course, title: str, input_kind: str, mode: str, language_hint: str,
@@ -40,18 +58,7 @@ async def create_lecture(db: Session, *, course: Course, title: str, input_kind:
         if ext not in ALLOWED[input_kind]:
             raise HTTPException(422, f"{ext or 'no extension'} is not allowed for {input_kind}; allowed: {sorted(ALLOWED[input_kind])}")
         dest_dir = s.storage_dir / "uploads" / course.institution_id / course.id
-        dest_dir.mkdir(parents=True, exist_ok=True)
-        h, size, limit = hashlib.sha256(), 0, s.max_upload_mb * 1024 * 1024
-        tmp = dest_dir / f".upload-{hashlib.md5(upload.filename.encode()).hexdigest()}"
-        with tmp.open("wb") as out:
-            while chunk := await upload.read(1 << 20):
-                size += len(chunk)
-                if size > limit:
-                    tmp.unlink(missing_ok=True)
-                    raise HTTPException(413, f"File exceeds {s.max_upload_mb} MB")
-                h.update(chunk)
-                out.write(chunk)
-        digest = h.hexdigest()
+        tmp, digest, _ = await stream_to_disk(upload, dest_dir, s.max_upload_mb * 1024 * 1024)
         final = dest_dir / f"{digest[:16]}_{_SAFE_NAME.sub('_', Path(upload.filename).name)[:120]}"
         tmp.replace(final)
         source_path = str(final)

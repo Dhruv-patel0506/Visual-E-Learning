@@ -75,7 +75,7 @@ def import_batch(db: Session, folder: Path, *, institution: Institution, course_
     dest_dir.mkdir(parents=True, exist_ok=True)
     for stem, files in sorted(groups.items()):
         best = sorted(files, key=lambda p: PREFERENCE.index(p.suffix.lower()))[0]
-        kind = kind_for_path(best)
+        kind = "topics" if best.name.endswith(".topics.txt") else kind_for_path(best)
         if kind == "transcript":
             chars = sum(len(s.text) for s in parse_transcript_text(best.read_text("utf-8", errors="replace"),
                                                                    best.suffix.lower()))
@@ -91,7 +91,8 @@ def import_batch(db: Session, folder: Path, *, institution: Institution, course_
         m = _DATE.search(stem)
         lec = Lecture(
             institution_id=institution.id, course_id=course.id, title=f"{course.title} — {stem}", input_kind=kind,
-            mode=mode, language_hint=language_hint, source_path=str(dest), source_sha256=digest,
+            mode="topic" if kind == "topics" else mode, language_hint=language_hint, source_path=str(dest),
+            source_sha256=digest,
             recorded_on=m.group(1) if m else None, created_by=actor.id if actor else None,
             meta={"batch_id": manifest.get("batch_id"), "faculty": manifest.get("faculty", []),
                   "source_files": [p.name for p in files], "chosen": best.name},

@@ -58,6 +58,11 @@ class Settings(BaseSettings):
 @lru_cache
 def get_settings() -> Settings:
     s = Settings()
+    if s.env == "production":
+        weak = [n for n in ("admin_password", "session_secret") if getattr(s, n) == Settings.model_fields[n].default]
+        if weak or len(s.session_secret) < 32:
+            raise RuntimeError(f"Refusing to start in production with default/weak settings: "
+                               f"{', '.join('VEL_' + n.upper() for n in weak) or 'VEL_SESSION_SECRET (min 32 chars)'}")
     s.storage_dir.mkdir(parents=True, exist_ok=True)
     s.inbox_dir.mkdir(parents=True, exist_ok=True)
     return s
