@@ -2,7 +2,7 @@
 
 **Phase:** production line (backend engine). Frontend designs come later and will embed the LessonPackage JSON.
 
-## Implemented and tested (27 automated tests pass: `make test`)
+## Implemented and tested (37 automated tests pass: `make test`)
 - 10-stage production line: ingest → clean → translate → categorize → understand → analyze → research (discover + scrape) → compose → package → render (optional). It is resumable, versioned and records usage per stage.
 - Real-data ingestion: Teams `.vtt` with speaker voice tags, "Name: text" `.txt` (fixes truncated characters), SRT, JSON. Cues are merged into speaker turns.
 - Batch import (`_batch.json` + paired files) from the CLI, the admin upload, or the inbox folder. Stubs and duplicates are skipped.
@@ -27,4 +27,4 @@
 1. Add the API key, run 2-3 lectures through Claude, review the outputs and tune the prompts, then run the whole batch. Consider the Batches API for about 50% cost on backfills.
 2. YouTube discovery provider (premium flag) and the teacher's favourite channels.
 3. RAG librarian over the knowledge library plus packages (embeddings, hybrid search), and student access and billing.
-4. PostgreSQL with row-level security and Alembic migrations before production data. SQLite schema changes currently need a fresh DB.
+4. PostgreSQL with row-level security. Schema upgrades are additive-only for now (`db.add_missing_columns`); adopt Alembic when a rename or drop is needed.

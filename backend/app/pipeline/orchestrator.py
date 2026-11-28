@@ -21,7 +21,7 @@ from pydantic import BaseModel
 
 from ..config import get_settings
 from ..db import session_scope
-from ..models import Course, Lecture, Lesson, ProcessingRun, ResearchSource, StageRun, UsageEvent, WebDocument
+from ..models import Lecture, Lesson, ProcessingRun, ResearchSource, StageRun, UsageEvent, WebDocument
 from ..providers.llm import Usage, anthropic_available, get_llm
 from ..providers.scraper import ScrapeError, Scraper, wikipedia_search
 from ..renderer.render import render_lesson
@@ -116,14 +116,13 @@ class Orchestrator:
                     db.add(UsageEvent(institution_id=inst, run_id=self.run_id, stage=stage, meter=meter, quantity=q))
 
     # -------------------------------------------------------------------------------- scraper cache
-    def _page_fetcher(self) -> Callable[[str, str], tuple[ScrapedPage, str] | None]:
-        scraper = Scraper()
-
+    def _page_fetcher(self, scraper: Scraper) -> Callable[[str, str], tuple[ScrapedPage, str] | None]:
         def fetch(url: str, topic: str):
             with session_scope() as db:
                 doc = db.query(WebDocument).filter_by(url=url).one_or_none()
+                keep_days = SCRAPE_CACHE_DAYS if doc and doc.status == "ok" else 1  # retry failed pages daily
                 fresh = doc and doc.fetched_at and doc.fetched_at.replace(tzinfo=doc.fetched_at.tzinfo or timezone.utc) \
-                    > _now() - timedelta(days=SCRAPE_CACHE_DAYS)
+                    > _now() - timedelta(days=keep_days)
                 if doc and fresh:
                     if topic and topic not in (doc.topics or []):
                         doc.topics = [*(doc.topics or []), topic][-20:]
@@ -192,6 +191,16 @@ class Orchestrator:
             roles, speakers = assign_roles(raw, ctx["faculty"])
             return intel.clean(raw, llm_bulk, u, roles=roles, speakers=speakers)
 
+        def do_research(u: Usage):
+            scraper = Scraper() if s.scraper_enabled else None
+            try:
+                return intel.research(load("understand"), llm, u, max_searches=s.research_max_searches,
+                                      enabled=research_on, fetch_page=self._page_fetcher(scraper) if scraper else None,
+                                      pages_per_topic=s.scraper_pages_per_topic, discover=discover)
+            finally:
+                if scraper:
+                    scraper.client.close()
+
         steps: dict[str, Callable[[Usage], BaseModel | None]] = {
             "ingest": lambda u: ingest(kind=ctx["kind"], text=ctx["text"], path=ctx["path"],
                                        language_hint=ctx["lang"], work_dir=work),
@@ -204,10 +213,7 @@ class Orchestrator:
                                                      subject=ctx["subject"] or load("categorize").taxonomy.subject,
                                                      level=ctx["level"]),
             "analyze": lambda u: analyze(load("clean"), load("translate"), load("categorize"), load("understand")),
-            "research": lambda u: intel.research(
-                load("understand"), llm, u, max_searches=s.research_max_searches, enabled=research_on,
-                fetch_page=self._page_fetcher() if s.scraper_enabled else None,
-                pages_per_topic=s.scraper_pages_per_topic, discover=discover),
+            "research": do_research,
             "compose": lambda u: intel.compose(load("understand"), load("research"), llm, u, mode=ctx["mode"],
                                                subject=ctx["subject"]),
             "package": lambda u: self._package(ctx, load),
@@ -334,9 +340,11 @@ class Orchestrator:
             lecture = db.get(Lecture, ctx["lecture_id"])
             lecture.taxonomy = cats.taxonomy.model_dump()
             db.query(ResearchSource).filter_by(run_id=self.run_id).delete()
-            for src in spec.sources:
-                db.add(ResearchSource(institution_id=ctx["inst"], run_id=self.run_id, topic="", url=src.url,
-                                      title=src.title, provider=spec.provenance.get("research", "")))
+            titles = {t.id: t.title for t in pkg.outline.topics}
+            for tr in pkg.research.topics:  # one row per (topic, source) so sources are findable by topic
+                for src in tr.sources:
+                    db.add(ResearchSource(institution_id=ctx["inst"], run_id=self.run_id, url=src.url, title=src.title,
+                                          topic=titles.get(tr.topic_id, tr.topic_id)[:300], provider=pkg.research.provider))
         return pkg
 
     def _render(self, ctx: dict, spec: LessonSpec) -> dict:

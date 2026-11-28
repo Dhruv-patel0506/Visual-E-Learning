@@ -10,7 +10,7 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 from starlette.middleware.sessions import SessionMiddleware
 
 from .admin.routes import router as admin_router
@@ -76,6 +76,8 @@ def _lesson_for_viewer(db: Session, lesson_id: str, request: Request) -> Lesson:
         user = db.get(User, uid) if uid else None
         if not user or user.role == "student" or (user.role != "super_admin" and user.institution_id != les.institution_id):
             raise HTTPException(404)
+    if not les.spec_path or not Path(les.spec_path).exists():
+        raise HTTPException(404, "This lesson's files are missing on the server; reprocess the lecture")
     return les
 
 
@@ -164,20 +166,24 @@ def api_catalog(course_code: str | None = None, subject: str | None = None, q: s
     """Library catalogue: lectures with taxonomy and latest lesson, for listing/search in frontends."""
     if not p.institution_id and not p.is_super:
         raise HTTPException(403)
-    query = db.query(Lecture)
+    query = db.query(Lecture).options(joinedload(Lecture.course))
     if not p.is_super:
         query = query.filter(Lecture.institution_id == p.institution_id)
     if course_code:
         query = query.join(Course).filter(Course.code == course_code)
+    lectures = query.order_by(Lecture.recorded_on, Lecture.created_at).limit(1000).all()
+    latest_of: dict[str, Lesson] = {}  # one query for all lessons instead of one per lecture
+    for les in db.query(Lesson).filter(Lesson.lecture_id.in_([lec.id for lec in lectures])).order_by(Lesson.version):
+        latest_of[les.lecture_id] = les
     items = []
-    for lec in query.order_by(Lecture.recorded_on, Lecture.created_at).limit(1000).all():
+    for lec in lectures:
         tax = lec.taxonomy or {}
         hay = " ".join([lec.title, *(tax.get("topics") or []), *(tax.get("keywords") or []), tax.get("subject", "")]).lower()
         if subject and subject.lower() not in (tax.get("subject") or "").lower():
             continue
         if q and q.lower() not in hay:
             continue
-        latest = db.query(Lesson).filter_by(lecture_id=lec.id).order_by(Lesson.version.desc()).first()
+        latest = latest_of.get(lec.id)
         if status and (not latest or latest.status != status):
             continue
         items.append({

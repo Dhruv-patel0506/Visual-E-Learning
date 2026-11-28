@@ -42,7 +42,7 @@ Without `ANTHROPIC_API_KEY` the engine runs a clearly labelled **offline baselin
 ### Getting lectures in (any volume)
 
 * **Admin panel**: *New lecture* → upload one file or paste text.
-* **Inbox folder**: drop files into `storage/inbox/<institution-slug>/<course-code>/`. The worker queues each new file exactly once (deduplicated by content hash). Name a file `*.topics.txt` for topic-only mode.
+* **Inbox folder**: drop a course folder into `storage/inbox/<institution-slug>/`. It can be a batch folder with `_batch.json`, or a folder named by course code. Paired `.vtt`/`.txt` files become one lecture, duplicates are ignored, and `*.topics.txt` runs in topic-only mode. A folder that fails to import moves to `.failed/` and never blocks the queue.
 * **API**: create a key under *Institutions* or *Settings*, then:
   ```bash
   curl -H "X-API-Key: $KEY" -F course_code=PHY11 -F input_kind=transcript -F file=@lecture.srt http://host/api/v1/lectures

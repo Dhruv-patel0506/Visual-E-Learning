@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-11-28 — v0.2.1 (audit fixes)
+- Reliability: a bad inbox folder is parked and never blocks the queue. Runs send a heartbeat so long jobs are not picked up twice. Failed scrapes are retried after 1 day. The scraper client is closed after every run. Missing lesson files return a 404.
+- Security: refuses to start in production with default secrets. Suspended institutions are locked out. Login is throttled (10 failures per 15 minutes). Uploads use unique temp files. The scraper checks the connected address (DNS-rebinding guard).
+- Data: existing databases are upgraded in place (additive columns). Research sources are stored per topic. Usage is summed safely across threads.
+- Lean: removed `cli batch` (use `import-batch`), the empty `app/api` package, and unused helpers. The inbox and admin upload reuse the batch importer.
+- Admin times are shown in `VEL_DISPLAY_TIMEZONE` (default Asia/Kolkata). The catalogue API uses 2 queries instead of about 2 per lecture.
+
 ## 2026-11-28 — v0.2.0 (production line)
 - New stages: categorize (segment categories and library taxonomy), analyze (deterministic analytics), package (LessonPackage JSON). Render is now an optional preview.
 - Web scraper tool and knowledge library: safe, polite fetching with main-text extraction and caching; Wikipedia discovery when there is no key.

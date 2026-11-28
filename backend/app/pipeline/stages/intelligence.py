@@ -7,7 +7,7 @@ from __future__ import annotations
 import json
 import logging
 from concurrent.futures import ThreadPoolExecutor
-from typing import Callable, Literal
+from typing import Callable
 
 from pydantic import BaseModel, ConfigDict
 
@@ -354,6 +354,3 @@ def compose(outline: TopicOutline, pack: ResearchPack, llm: LLMProvider | None, 
         modules=modules, sources=list(sources.values()),
         provenance={"composer": gen, "outline": outline.provider, "research": pack.provider},
     )
-
-
-Stage = Literal["clean", "translate", "understand", "research", "compose"]

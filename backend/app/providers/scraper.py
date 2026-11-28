@@ -17,12 +17,11 @@ import time
 from dataclasses import dataclass
 from html import unescape
 from html.parser import HTMLParser
+import urllib.request
 from urllib import robotparser
 from urllib.parse import quote, urljoin, urlparse
 
 import httpx
-
-from ..config import get_settings
 
 log = logging.getLogger(__name__)
 USER_AGENT = "VisualELearningBot/0.2 (+educational research; respects robots.txt)"
@@ -50,11 +49,21 @@ def _host_is_public(host: str) -> bool:
         infos = socket.getaddrinfo(host, None)
     except socket.gaierror as e:
         raise ScrapeError(f"DNS lookup failed for {host}") from e
-    for info in infos:
-        ip = ipaddress.ip_address(info[4][0])
-        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast or ip.is_unspecified:
-            return False
-    return True
+    return all(_ip_is_public(info[4][0]) for info in infos)
+
+
+def _ip_is_public(ip: str) -> bool:
+    a = ipaddress.ip_address(ip)
+    return not (a.is_private or a.is_loopback or a.is_link_local or a.is_reserved or a.is_multicast or a.is_unspecified)
+
+
+def check_connected_peer(r: httpx.Response) -> None:
+    """DNS-rebinding guard: the address we actually connected to must be public too.
+    shortcut: skipped when traffic goes through an HTTP proxy (the proxy resolves DNS); harden the proxy if used."""
+    stream = r.extensions.get("network_stream")
+    peer = stream.get_extra_info("server_addr") if stream else None
+    if peer and not urllib.request.getproxies() and not _ip_is_public(peer[0]):
+        raise ScrapeError(f"Refusing private/internal address {peer[0]}")
 
 
 def check_url(url: str) -> str:
@@ -178,6 +187,7 @@ class Scraper:
                 raise ScrapeError("Disallowed by robots.txt")
             self._throttle(urlparse(current).hostname or "")
             with self.client.stream("GET", current) as r:
+                check_connected_peer(r)
                 if r.status_code in (301, 302, 303, 307, 308) and r.headers.get("location"):
                     current = check_url(urljoin(current, r.headers["location"]))
                     continue
@@ -186,12 +196,12 @@ class Scraper:
                 ctype = r.headers.get("content-type", "")
                 if not ("html" in ctype or ctype.startswith("text/")):
                     raise ScrapeError(f"Unsupported content type {ctype or 'unknown'}")
-                body = b""
+                body = bytearray()
                 for chunk in r.iter_bytes():
                     body += chunk
                     if len(body) > MAX_BYTES:
                         break
-                html = body.decode(r.encoding or "utf-8", errors="replace")
+                html = bytes(body).decode(r.encoding or "utf-8", errors="replace")
             title, text = extract_main_text(html) if "html" in ctype else ("", html[:MAX_TEXT_CHARS])
             if len(text) < 200:
                 raise ScrapeError("Page has too little readable text")
@@ -213,7 +223,3 @@ def wikipedia_search(query: str, limit: int = 2, lang: str = "en") -> list[dict[
     except (httpx.HTTPError, ValueError, IndexError) as e:
         log.warning("Wikipedia search failed for %r: %s", query, e)
         return []
-
-
-def scrape_enabled() -> bool:
-    return get_settings().scraper_enabled

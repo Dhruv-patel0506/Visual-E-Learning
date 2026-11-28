@@ -3,7 +3,8 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
@@ -24,8 +25,12 @@ from ..providers.llm import anthropic_available
 from ..services import audit, hash_password, verify_password
 
 router = APIRouter(prefix="/admin")
+LOGIN_WINDOW, LOGIN_MAX_FAILURES = timedelta(minutes=15), 10
 templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
-templates.env.filters["dt"] = lambda d: d.strftime("%d %b %Y %H:%M") if d else "—"
+_TZ = ZoneInfo(get_settings().display_timezone)
+# stored times are UTC (SQLite returns them without tzinfo); show them in the institution's local time
+templates.env.filters["dt"] = lambda d: (d if d.tzinfo else d.replace(tzinfo=timezone.utc)).astimezone(_TZ).strftime(
+    "%d %b %Y %H:%M") if d else "—"
 templates.env.filters["pretty"] = lambda o: json.dumps(o, indent=2, ensure_ascii=False)
 
 
@@ -52,9 +57,15 @@ def login_form(request: Request):
 @router.post("/login")
 async def login(request: Request, email: str = Form(...), password: str = Form(...), db: Session = Depends(get_db)):
     await check_csrf(request)
-    user = db.query(User).filter(func.lower(User.email) == email.strip().lower()).one_or_none()
+    email = email.strip().lower()[:254]
+    recent_failures = db.query(AuditLog).filter(
+        AuditLog.action == "auth.login_failed", AuditLog.actor_email == email,
+        AuditLog.created_at > datetime.now(timezone.utc) - LOGIN_WINDOW).count()
+    if recent_failures >= LOGIN_MAX_FAILURES:
+        return page(request, "login.html", None, error="Too many failed attempts. Try again in 15 minutes.")
+    user = db.query(User).filter(func.lower(User.email) == email).one_or_none()
     if not user_allowed(db, user) or not verify_password(password, user.password_hash) or user.role == "student":
-        audit(db, "auth.login_failed", details={"email": email[:254]})
+        db.add(AuditLog(action="auth.login_failed", actor_email=email))
         db.commit()
         return page(request, "login.html", None, error="Invalid email or password")
     request.session.clear()

@@ -47,6 +47,7 @@ class Settings(BaseSettings):
     asr_provider: str = "faster_whisper"
     asr_model: str = "small"
 
+    display_timezone: str = "Asia/Kolkata"  # admin panel times
     worker_poll_seconds: float = 2.0
     max_upload_mb: int = 1024
 
