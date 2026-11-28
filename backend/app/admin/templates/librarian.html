@@ -1,0 +1,18 @@
+{% extends "base.html" %}{% block title %}Librarian{% endblock %}
+{% block content %}
+<h1>Ask the librarian</h1><p class="sub">Answers come only from your institution's processed lessons and the scraped web pages, with numbered sources. Students will reach the same librarian through <code>POST /api/v1/librarian/ask</code>.</p>
+<form class="card" method="post" action="/admin/librarian"><input type="hidden" name="csrf" value="{{ csrf }}">
+<label>Question</label><input type="text" name="question" required minlength="3" maxlength="1000" value="{{ result.question if result else '' }}" placeholder="e.g. What is the difference between on-page and off-page SEO?">
+<div class="grid g2"><div><label>Course <span class="muted">(optional)</span></label><select name="course_code"><option value="">All my courses</option>{% for c in courses %}<option value="{{ c.code }}">{{ c.title }}</option>{% endfor %}</select></div></div>
+<p><button class="btn">📚 Ask</button>{% if chunks is not none %} <span class="muted">{{ chunks }} passages indexed</span>{% endif %}</p></form>
+{% if result %}
+<div class="card">
+{% if result.mode == 'llm' %}<p>{{ result.answer }}</p><div class="muted">Confidence: {{ result.confidence }}{% if result.abstained %} · the library does not fully cover this{% endif %}</div>
+{% elif result.mode == 'extractive' %}<p class="muted">No AI key is configured, so here are the best matching passages instead of a written answer.</p>
+{% else %}<p class="muted">Nothing in the library matches this question yet.</p>{% endif %}
+</div>
+{% if result.sources %}<h2>Sources</h2>{% for s in result.sources %}<div class="card"><b>[{{ s.n }}] {{ s.title }}</b> <span class="badge">{{ s.type }}</span>
+<div class="muted">{% if s.url.startswith('http') %}<a href="{{ s.url }}" target="_blank" rel="noopener noreferrer">{{ s.url[:90] }}</a>{% else %}<a href="{{ s.url }}" target="_blank">open lesson</a>{% endif %}</div>
+<p style="white-space:pre-wrap">{{ s.excerpt }}…</p></div>{% endfor %}{% endif %}
+{% endif %}
+{% endblock %}

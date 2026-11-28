@@ -21,6 +21,7 @@ from pydantic import BaseModel
 
 from ..config import get_settings
 from ..db import session_scope
+from ..librarian import index_package, index_web_document
 from ..models import Lecture, Lesson, ProcessingRun, ResearchSource, StageRun, UsageEvent, WebDocument
 from ..providers.llm import Usage, anthropic_available, get_llm
 from ..providers.scraper import ScrapeError, Scraper, wikipedia_search
@@ -143,6 +144,8 @@ class Orchestrator:
                 doc.topics = [*(doc.topics or []), topic][-20:] if topic else (doc.topics or [])
                 if page:
                     doc.final_url, doc.title, doc.text, doc.sha256 = page.final_url, page.title[:500], page.text, page.sha256
+                    db.flush()
+                    index_web_document(db, doc.id, doc.title, url, page.text)
             if not page:
                 log.info("Scrape skipped %s: %s", url, err)
                 return None
@@ -347,6 +350,7 @@ class Orchestrator:
             lesson.status = "in_review"
             lecture = db.get(Lecture, ctx["lecture_id"])
             lecture.taxonomy = cats.taxonomy.model_dump()
+            index_package(db, pkg, institution_id=ctx["inst"], course_id=lecture.course_id)
             db.query(ResearchSource).filter_by(run_id=self.run_id).delete()
             titles = {t.id: t.title for t in pkg.outline.topics}
             for tr in pkg.research.topics:  # one row per (topic, source) so sources are findable by topic

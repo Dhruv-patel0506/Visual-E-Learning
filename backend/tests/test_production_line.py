@@ -132,6 +132,9 @@ def test_all_stages_succeed_and_package_is_anonymous(imported):
     assert a["teacher_talk_pct"] > a["student_talk_pct"] > 0 and a["student_questions"] >= 1
     assert "assignment" in a["category_pct"] and a["duration_min"] == 2.2
     assert pkg["lecture"]["recorded_on"] == "2026-10-06" and pkg["lesson"]["modules"]
+    from app.models import KnowledgeChunk
+    with session_scope() as db:  # lesson was indexed for the librarian
+        assert db.query(KnowledgeChunk).filter_by(source_id=pkg["package_id"], source_type="lesson").count() > 0
 
 
 def test_package_and_catalog_api(imported):

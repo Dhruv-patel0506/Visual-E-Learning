@@ -18,8 +18,11 @@ from ..config import get_settings
 from ..db import get_db
 from ..lectures import create_lecture, requeue, stream_to_disk
 from ..models import (
-    AuditLog, Course, Institution, Lecture, Lesson, ProcessingRun, ResearchSource, UsageEvent, User, WebDocument,
+    AuditLog, Course, Institution, KnowledgeChunk, Lecture, Lesson, ProcessingRun, ResearchSource, UsageEvent, User,
+    WebDocument,
 )
+from .. import librarian
+from ..providers.llm import get_llm
 from ..pipeline.orchestrator import STAGES, artifact_json
 from ..providers.llm import anthropic_available
 from ..services import audit, hash_password, verify_password
@@ -327,6 +330,40 @@ async def import_upload(request: Request, institution_id: str = Form(...), cours
         db.commit()
     request.session["import_report"] = {"course": rep.course_code, "queued": len(rep.queued), "skipped": rep.skipped}
     return back("/admin/import")
+
+
+def librarian_answer(db: Session, p: Principal, question: str, course_code: str | None) -> dict:
+    """Shared by the API and the admin page. Scope: caller's institution (+ public web passages)."""
+    course_id = None
+    if course_code:
+        course = db.query(Course).filter_by(institution_id=p.institution_id, code=course_code).one_or_none()
+        if not course:
+            raise HTTPException(404, f"Course {course_code!r} not found in your institution")
+        course_id = course.id
+    a = librarian.ask(db, question, institution_id=p.institution_id, course_id=course_id, llm=get_llm())
+    audit(db, "librarian.ask", actor=p.user, institution_id=p.institution_id,  # metering for future billing
+          details={"mode": a.mode, "sources": len(a.sources), "input_tokens": a.usage.input_tokens,
+                   "output_tokens": a.usage.output_tokens})
+    db.commit()
+    return {"question": a.question, "answer": a.answer, "mode": a.mode, "confidence": a.confidence,
+            "abstained": a.abstained, "sources": a.sources}
+
+
+@router.get("/librarian", response_class=HTMLResponse)
+def librarian_page(request: Request, p: Principal = Depends(current_admin), db: Session = Depends(get_db)):
+    courses = scoped(db.query(Course), Course, p).order_by(Course.title).all()
+    chunks = db.query(KnowledgeChunk).filter(
+        (KnowledgeChunk.institution_id == p.institution_id) | KnowledgeChunk.institution_id.is_(None)).count()
+    return page(request, "librarian.html", p, courses=courses, result=None, chunks=chunks)
+
+
+@router.post("/librarian", response_class=HTMLResponse)
+async def librarian_ask(request: Request, question: str = Form(...), course_code: str = Form(""),
+                        p: Principal = Depends(current_admin), db: Session = Depends(get_db)):
+    await check_csrf(request)
+    courses = scoped(db.query(Course), Course, p).order_by(Course.title).all()
+    result = librarian_answer(db, p, question.strip()[:1000], course_code or None)
+    return page(request, "librarian.html", p, courses=courses, result=result, chunks=None)
 
 
 @router.get("/knowledge", response_class=HTMLResponse)

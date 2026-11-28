@@ -66,6 +66,7 @@ pre{background:#1b1d23;color:#e6e6e6;border-radius:12px;padding:14px;overflow:au
   <a class="nav {{ 'on' if path.startswith('/admin/import') }}" href="/admin/import">📦 Import batch</a>
   <a class="nav {{ 'on' if path.startswith('/admin/lessons') }}" href="/admin/lessons">📚 Lesson library</a>
   <a class="nav {{ 'on' if path.startswith('/admin/knowledge') }}" href="/admin/knowledge">🌐 Knowledge library</a>
+  <a class="nav {{ 'on' if path.startswith('/admin/librarian') }}" href="/admin/librarian">💬 Ask the librarian</a>
   <a class="nav {{ 'on' if path.startswith('/admin/courses') }}" href="/admin/courses">🗂️ Courses</a>
   {% if me.role in ('super_admin','institution_admin') %}
   <h4>Administration</h4>

@@ -174,6 +174,20 @@ class WebDocument(TimestampMixin, Base):
     topics: Mapped[list] = mapped_column(JSON, default=list)
 
 
+class KnowledgeChunk(Base):
+    """Searchable passage for the RAG librarian. institution_id NULL = public web page (shared by all tenants)."""
+
+    __tablename__ = "knowledge_chunks"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    institution_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    course_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    source_type: Mapped[str] = mapped_column(String(20))  # lesson | web
+    source_id: Mapped[str] = mapped_column(String(36), index=True)
+    title: Mapped[str] = mapped_column(String(500), default="")
+    url: Mapped[str] = mapped_column(String(1000), default="")
+    text: Mapped[str] = mapped_column(Text)
+
+
 class UsageEvent(TimestampMixin, Base):
     """Raw metered usage (future Lecture Credits). Idempotent per (run, stage, meter)."""
 

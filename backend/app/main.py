@@ -19,6 +19,9 @@ from .config import get_settings
 from .db import get_db, init_db, session_scope
 from .lectures import create_lecture
 from .models import Course, Lecture, Lesson, ProcessingRun, User
+from pydantic import BaseModel, Field
+
+from .admin.routes import librarian_answer
 from .pipeline.contracts import LessonSpec
 from .pipeline.orchestrator import package_path
 from .renderer.render import STATIC, render_lesson
@@ -193,6 +196,17 @@ def api_catalog(course_code: str | None = None, subject: str | None = None, q: s
                                   "package_url": f"/api/v1/lessons/{latest.id}/package", "preview_url": f"/lessons/{latest.id}"},
         })
     return {"count": len(items), "items": items}
+
+
+class AskRequest(BaseModel):
+    question: str = Field(min_length=3, max_length=1000)
+    course_code: str | None = None
+
+
+@api.post("/librarian/ask")
+def api_librarian_ask(body: AskRequest, p: Principal = Depends(api_principal), db: Session = Depends(get_db)):
+    """RAG librarian: answers only from this institution's lessons + scraped public pages, with citations."""
+    return librarian_answer(db, p, body.question, body.course_code)
 
 
 app.include_router(api)
