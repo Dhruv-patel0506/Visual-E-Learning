@@ -2,6 +2,10 @@
 
 **Phase:** production line (backend engine). Frontend designs come later and will embed the LessonPackage JSON.
 
+## Live
+- Showcase site (Vercel): https://visual-e-learning.vercel.app. It has the 10 designs, a device viewer at `/viewer`, and the sample lesson at `/lesson`.
+- Design compatibility: `scripts/audit_designs.js` ran 210 checks with 0 issues (10 designs × light/dark × desktop/phone × every module, plus every interaction in every design).
+
 ## Implemented and tested (49 automated tests pass: `make test`)
 - 10-stage production line: ingest → clean → translate → categorize → understand → analyze → research (discover + scrape) → compose → package → render (optional). It is resumable, versioned and records usage per stage.
 - Real-data ingestion: Teams `.vtt` with speaker voice tags, "Name: text" `.txt` (fixes truncated characters), SRT, JSON. Cues are merged into speaker turns.

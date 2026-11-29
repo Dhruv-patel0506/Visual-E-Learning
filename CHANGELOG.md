@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-11-29 — v0.4.1
+- Showcase site deployed to Vercel (https://visual-e-learning.vercel.app): design gallery, device viewer, live lesson.
+- All 10 designs pass a full browser compatibility audit (functionality, readability, phone layout).
+
 ## 2026-11-28 — v0.4.0
 - Student portal at `/learn`: sign-in, library of enrolled courses, server-saved progress, librarian side panel inside lessons. Published lessons are no longer public: enrolled students and staff only.
 - Payments: Razorpay adapter (orders, checkout signature, webhook), dev simulator, plans and billing admin, idempotent activation, renewals extend.
