@@ -76,6 +76,31 @@ See [`docs/VISUAL_FORMATS.md`](docs/VISUAL_FORMATS.md) and open `docs/output-con
 cd backend && python -m pytest -q
 ```
 
+## Showcase site on Vercel
+
+`site/` is a static showcase built from the real renderer:
+- `index.html`: the 10 designs.
+- `viewer.html`: a device viewer with any design, phone/tablet/laptop/desktop, light or dark.
+- `lesson.html`: the live sample lesson.
+
+Rebuild it after changing the renderer, then commit:
+
+```bash
+backend/.venv/bin/python scripts/build_site.py
+```
+
+Check every design after a design change. This runs every design in light and dark, desktop and phone, through all interactions and a text-contrast check:
+
+```bash
+node scripts/audit_designs.js docs/output-contract/visual_formats_gallery.standalone.html /tmp/audit.jsonl
+```
+
+`vercel.json` serves `site/` with no build step. Deploy it either way:
+- **Vercel dashboard:** import this GitHub repository. Every push to `main` then redeploys.
+- **Vercel CLI:** `npx vercel@65.15.0 deploy site --prod`.
+
+The full platform (admin, pipeline, student portal, payments) needs a server with a database and a background worker, so it stays on the VPS (below). Vercel hosts only the showcase.
+
 ## Deploying on Hostinger
 
 Hostinger **shared/web hosting cannot run this backend**, because it needs Python and a long-running worker. Use a **Hostinger VPS** (Ubuntu): see [`deploy/README.md`](deploy/README.md). Exported standalone lesson `.html` files *can* be uploaded to shared hosting as static pages.

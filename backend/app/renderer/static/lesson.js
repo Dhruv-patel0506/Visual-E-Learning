@@ -297,7 +297,7 @@
     if (shuffled.every((it, k) => it.order === [...b.items].sort((p, q) => p.order - q.order)[k].order) && shuffled.length > 1) shuffled.reverse();
     let dragged = null;
     shuffled.forEach((it) => {
-      const li = el("li", { class: "order-item", draggable: "true" }, el("span", { class: "grip", text: "⋮⋮" }), el("span", { text: it.text }),
+      const li = el("li", { class: "order-item", draggable: "true" }, el("span", { class: "grip", "aria-hidden": "true", text: "⋮⋮" }), el("span", { text: it.text }),
         el("span", { class: "mv" }, el("button", { "aria-label": "Move up", text: "↑", onclick: () => li.previousElementSibling && list.insertBefore(li, li.previousElementSibling) }),
           el("button", { "aria-label": "Move down", text: "↓", onclick: () => li.nextElementSibling && list.insertBefore(li.nextElementSibling, li) })));
       li._order = it.order;
@@ -384,7 +384,7 @@
   function narrate(on) {
     const synth = window.speechSynthesis, btn = $("#narrateBtn");
     if (!synth) { toast("Narration is not supported in this browser"); return; }
-    synth.cancel(); speaking = on; btn.textContent = on ? "⏹ Stop" : "🔊 Narrate";
+    synth.cancel(); speaking = on; btn.replaceChildren(on ? "⏹ " : "🔊 ", el("span", { class: "lbl", text: on ? "Stop" : "Narrate" }));
     if (!on || !SPEC.modules[cur]) return;
     const lang = $("#narrateLang").value, voice = synth.getVoices().find((v) => v.lang.replace("_", "-").startsWith(lang));
     const lines = moduleScript(SPEC.modules[cur]);
@@ -517,11 +517,16 @@
   $("#narrateLang").onchange = (e) => { store.set("lang", e.target.value); if (speaking) narrate(true); };
   const setTheme = (t) => { document.documentElement.setAttribute("data-theme", t); $("#themeBtn").textContent = t === "dark" ? "☀️" : "🌙"; store.set("theme", t);
     if (window.Plotly) $$(".js-plotly-plot").forEach((p) => Plotly.relayout(p, { "font.color": cssVar("--ink") })); };
-  setTheme(store.get("theme", matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
+  const urlTheme = new URLSearchParams(location.search).get("theme");
+  setTheme(["light", "dark"].includes(urlTheme) ? urlTheme : store.get("theme", matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
   $("#themeBtn").onclick = () => setTheme(document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark");
   document.addEventListener("keydown", (e) => { if (/input|textarea|select/i.test(e.target.tagName)) return; if (e.key === "ArrowRight") go(1); else if (e.key === "ArrowLeft") go(-1); else if (e.key.toLowerCase() === "p") document.body.classList.toggle("present"); });
   refreshProgress();
   if (SPEC.portal) portalUI(SPEC.portal);
+  addEventListener("hashchange", () => {  // links to #m2, browser back/forward
+    const i = sections.findIndex((s) => "#" + s.id === location.hash);
+    if (i >= 0 && i !== cur) show(i);
+  });
   const fromHash = sections.findIndex((s) => "#" + s.id === location.hash);
   show(fromHash >= 0 ? fromHash : store.get("cur", 0));
 })();
