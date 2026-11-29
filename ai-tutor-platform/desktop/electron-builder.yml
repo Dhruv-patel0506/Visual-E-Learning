@@ -1,0 +1,24 @@
+# Windows installer (NSIS). Build on Windows or CI: `npm run dist:win`. Sign with CSC_LINK / CSC_KEY_PASSWORD env vars.
+appId: in.weltec.aitutor
+productName: AI Tutor
+directories:
+  output: release
+files:
+  - dist/**
+  - dist-electron/**
+  - package.json
+asar: true
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+  requestedExecutionLevel: asInvoker
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: AI Tutor
+  runAfterFinish: true
+  deleteAppDataOnUninstall: false

@@ -1,0 +1,33 @@
+# Local/production stack: Postgres + pgvector, Redis (shared rate limits), API. Secrets come from backend/.env.
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_DB: tutor
+      POSTGRES_USER: tutor
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tutor -d tutor"]
+      interval: 5s
+      retries: 20
+    restart: unless-stopped
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+  api:
+    build: ./backend
+    env_file: backend/.env
+    environment:
+      TUTOR_DATABASE_URL: postgresql+asyncpg://tutor:${POSTGRES_PASSWORD}@db:5432/tutor
+      TUTOR_REDIS_URL: redis://redis:6379/0
+      TUTOR_MEDIA_DIR: /app/media
+    volumes: [media:/app/media]
+    ports: ["8000:8000"]
+    depends_on:
+      db: { condition: service_healthy }
+      redis: { condition: service_started }
+    restart: unless-stopped
+volumes:
+  pgdata:
+  media:

@@ -1,0 +1,7 @@
+desktop/node_modules/
+desktop/dist/
+desktop/dist-electron/
+desktop/release/
+backend/.venv/
+backend/media/
+backend/.env

@@ -1,0 +1,1231 @@
+{
+  "$defs": {
+    "Animation3D": {
+      "additionalProperties": false,
+      "properties": {
+        "target": {
+          "maxLength": 40,
+          "title": "Target",
+          "type": "string"
+        },
+        "property": {
+          "enum": [
+            "position",
+            "rotation",
+            "scale",
+            "opacity",
+            "emissive"
+          ],
+          "title": "Property",
+          "type": "string"
+        },
+        "to": {
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 1,
+          "title": "To",
+          "type": "array"
+        },
+        "at_ms": {
+          "default": 0,
+          "maximum": 120000,
+          "minimum": 0,
+          "title": "At Ms",
+          "type": "integer"
+        },
+        "duration_ms": {
+          "default": 800,
+          "maximum": 60000,
+          "minimum": 50,
+          "title": "Duration Ms",
+          "type": "integer"
+        },
+        "loop": {
+          "default": false,
+          "title": "Loop",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "target",
+        "property",
+        "to"
+      ],
+      "title": "Animation3D",
+      "type": "object"
+    },
+    "CircleRegion": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "maxLength": 40,
+          "title": "Id",
+          "type": "string"
+        },
+        "at_ms": {
+          "default": 0,
+          "description": "When this action starts, relative to the step start",
+          "maximum": 120000,
+          "minimum": 0,
+          "title": "At Ms",
+          "type": "integer"
+        },
+        "color": {
+          "default": "blue",
+          "enum": [
+            "ink",
+            "blue",
+            "red",
+            "green",
+            "orange",
+            "violet",
+            "yellow",
+            "white"
+          ],
+          "title": "Color",
+          "type": "string"
+        },
+        "type": {
+          "const": "circle_region",
+          "title": "Type",
+          "type": "string"
+        },
+        "box": {
+          "description": "[ymin, xmin, ymax, xmax] in 0..1000",
+          "items": {
+            "maximum": 1000,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "title": "Box",
+          "type": "array"
+        },
+        "label": {
+          "default": "",
+          "maxLength": 80,
+          "title": "Label",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "box"
+      ],
+      "title": "CircleRegion",
+      "type": "object"
+    },
+    "CourseOutline": {
+      "additionalProperties": false,
+      "properties": {
+        "title": {
+          "maxLength": 300,
+          "title": "Title",
+          "type": "string"
+        },
+        "subject_domain": {
+          "maxLength": 120,
+          "title": "Subject Domain",
+          "type": "string"
+        },
+        "audience": {
+          "maxLength": 300,
+          "title": "Audience",
+          "type": "string"
+        },
+        "market_context": {
+          "description": "How this is used in industry today",
+          "maxLength": 1200,
+          "title": "Market Context",
+          "type": "string"
+        },
+        "capstone": {
+          "maxLength": 1200,
+          "title": "Capstone",
+          "type": "string"
+        },
+        "modules": {
+          "items": {
+            "$ref": "#/$defs/ModuleOutline"
+          },
+          "maxItems": 20,
+          "minItems": 1,
+          "title": "Modules",
+          "type": "array"
+        }
+      },
+      "required": [
+        "title",
+        "subject_domain",
+        "audience",
+        "market_context",
+        "capstone",
+        "modules"
+      ],
+      "title": "CourseOutline",
+      "type": "object"
+    },
+    "DrawArrow": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "maxLength": 40,
+          "title": "Id",
+          "type": "string"
+        },
+        "at_ms": {
+          "default": 0,
+          "description": "When this action starts, relative to the step start",
+          "maximum": 120000,
+          "minimum": 0,
+          "title": "At Ms",
+          "type": "integer"
+        },
+        "color": {
+          "default": "blue",
+          "enum": [
+            "ink",
+            "blue",
+            "red",
+            "green",
+            "orange",
+            "violet",
+            "yellow",
+            "white"
+          ],
+          "title": "Color",
+          "type": "string"
+        },
+        "type": {
+          "const": "draw_arrow",
+          "title": "Type",
+          "type": "string"
+        },
+        "start": {
+          "items": {
+            "maximum": 1000,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "title": "Start",
+          "type": "array"
+        },
+        "end": {
+          "items": {
+            "maximum": 1000,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "title": "End",
+          "type": "array"
+        },
+        "label": {
+          "default": "",
+          "maxLength": 80,
+          "title": "Label",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "start",
+        "end"
+      ],
+      "title": "DrawArrow",
+      "type": "object"
+    },
+    "FlowchartNode": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "maxLength": 40,
+          "title": "Id",
+          "type": "string"
+        },
+        "at_ms": {
+          "default": 0,
+          "description": "When this action starts, relative to the step start",
+          "maximum": 120000,
+          "minimum": 0,
+          "title": "At Ms",
+          "type": "integer"
+        },
+        "color": {
+          "default": "blue",
+          "enum": [
+            "ink",
+            "blue",
+            "red",
+            "green",
+            "orange",
+            "violet",
+            "yellow",
+            "white"
+          ],
+          "title": "Color",
+          "type": "string"
+        },
+        "type": {
+          "const": "flowchart_node",
+          "title": "Type",
+          "type": "string"
+        },
+        "at": {
+          "items": {
+            "maximum": 1000,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "title": "At",
+          "type": "array"
+        },
+        "text": {
+          "maxLength": 120,
+          "title": "Text",
+          "type": "string"
+        },
+        "shape": {
+          "default": "rectangle",
+          "enum": [
+            "rectangle",
+            "ellipse",
+            "diamond"
+          ],
+          "title": "Shape",
+          "type": "string"
+        },
+        "connects_to": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 6,
+          "title": "Connects To",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "at",
+        "text"
+      ],
+      "title": "FlowchartNode",
+      "type": "object"
+    },
+    "FreehandStroke": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "maxLength": 40,
+          "title": "Id",
+          "type": "string"
+        },
+        "at_ms": {
+          "default": 0,
+          "description": "When this action starts, relative to the step start",
+          "maximum": 120000,
+          "minimum": 0,
+          "title": "At Ms",
+          "type": "integer"
+        },
+        "color": {
+          "default": "blue",
+          "enum": [
+            "ink",
+            "blue",
+            "red",
+            "green",
+            "orange",
+            "violet",
+            "yellow",
+            "white"
+          ],
+          "title": "Color",
+          "type": "string"
+        },
+        "type": {
+          "const": "freehand_stroke",
+          "title": "Type",
+          "type": "string"
+        },
+        "points": {
+          "items": {
+            "items": {
+              "maximum": 1000,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "maxItems": 400,
+          "minItems": 2,
+          "title": "Points",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "points"
+      ],
+      "title": "FreehandStroke",
+      "type": "object"
+    },
+    "HighlightBox": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "maxLength": 40,
+          "title": "Id",
+          "type": "string"
+        },
+        "at_ms": {
+          "default": 0,
+          "description": "When this action starts, relative to the step start",
+          "maximum": 120000,
+          "minimum": 0,
+          "title": "At Ms",
+          "type": "integer"
+        },
+        "color": {
+          "default": "blue",
+          "enum": [
+            "ink",
+            "blue",
+            "red",
+            "green",
+            "orange",
+            "violet",
+            "yellow",
+            "white"
+          ],
+          "title": "Color",
+          "type": "string"
+        },
+        "type": {
+          "const": "highlight_box",
+          "title": "Type",
+          "type": "string"
+        },
+        "box": {
+          "description": "[ymin, xmin, ymax, xmax] in 0..1000",
+          "items": {
+            "maximum": 1000,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "title": "Box",
+          "type": "array"
+        },
+        "label": {
+          "default": "",
+          "maxLength": 80,
+          "title": "Label",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "box"
+      ],
+      "title": "HighlightBox",
+      "type": "object"
+    },
+    "Ingredients": {
+      "additionalProperties": false,
+      "description": "Teacher's Workbench mix: what the generated course must include or respect.",
+      "properties": {
+        "audience": {
+          "default": "",
+          "maxLength": 300,
+          "title": "Audience",
+          "type": "string"
+        },
+        "goals": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 10,
+          "title": "Goals",
+          "type": "array"
+        },
+        "must_include": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 20,
+          "title": "Must Include",
+          "type": "array"
+        },
+        "avoid": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 20,
+          "title": "Avoid",
+          "type": "array"
+        },
+        "tools": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 20,
+          "title": "Tools",
+          "type": "array"
+        },
+        "notes": {
+          "default": "",
+          "maxLength": 4000,
+          "title": "Notes",
+          "type": "string"
+        },
+        "language": {
+          "default": "English",
+          "maxLength": 40,
+          "title": "Language",
+          "type": "string"
+        },
+        "prefer_3d": {
+          "default": false,
+          "title": "Prefer 3D",
+          "type": "boolean"
+        }
+      },
+      "title": "Ingredients",
+      "type": "object"
+    },
+    "LatexEquation": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "maxLength": 40,
+          "title": "Id",
+          "type": "string"
+        },
+        "at_ms": {
+          "default": 0,
+          "description": "When this action starts, relative to the step start",
+          "maximum": 120000,
+          "minimum": 0,
+          "title": "At Ms",
+          "type": "integer"
+        },
+        "color": {
+          "default": "blue",
+          "enum": [
+            "ink",
+            "blue",
+            "red",
+            "green",
+            "orange",
+            "violet",
+            "yellow",
+            "white"
+          ],
+          "title": "Color",
+          "type": "string"
+        },
+        "type": {
+          "const": "latex_equation",
+          "title": "Type",
+          "type": "string"
+        },
+        "at": {
+          "items": {
+            "maximum": 1000,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "title": "At",
+          "type": "array"
+        },
+        "latex": {
+          "maxLength": 400,
+          "title": "Latex",
+          "type": "string"
+        },
+        "size": {
+          "default": "l",
+          "enum": [
+            "s",
+            "m",
+            "l",
+            "xl"
+          ],
+          "title": "Size",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "at",
+        "latex"
+      ],
+      "title": "LatexEquation",
+      "type": "object"
+    },
+    "ModuleOutline": {
+      "additionalProperties": false,
+      "properties": {
+        "title": {
+          "maxLength": 300,
+          "title": "Title",
+          "type": "string"
+        },
+        "learning_phase": {
+          "enum": [
+            "FOUNDATION",
+            "GUIDED_PRACTICE",
+            "MARKET_CAPSTONE"
+          ],
+          "title": "Learning Phase",
+          "type": "string"
+        },
+        "outcome": {
+          "description": "What the learner can do after this module",
+          "maxLength": 600,
+          "title": "Outcome",
+          "type": "string"
+        },
+        "project": {
+          "description": "A real-world project or production task, not a summary",
+          "maxLength": 1000,
+          "title": "Project",
+          "type": "string"
+        },
+        "deliverables": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 8,
+          "minItems": 1,
+          "title": "Deliverables",
+          "type": "array"
+        },
+        "case_studies": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 6,
+          "title": "Case Studies",
+          "type": "array"
+        },
+        "industry_tools": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 12,
+          "title": "Industry Tools",
+          "type": "array"
+        },
+        "concepts": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 15,
+          "minItems": 1,
+          "title": "Concepts",
+          "type": "array"
+        },
+        "visual_brief": {
+          "description": "The key concept to visualize and how (2D/3D)",
+          "maxLength": 800,
+          "title": "Visual Brief",
+          "type": "string"
+        },
+        "transcript_refs": {
+          "description": "Short quotes/topics from the lecture this builds on",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 10,
+          "title": "Transcript Refs",
+          "type": "array"
+        }
+      },
+      "required": [
+        "title",
+        "learning_phase",
+        "outcome",
+        "project",
+        "deliverables",
+        "concepts",
+        "visual_brief"
+      ],
+      "title": "ModuleOutline",
+      "type": "object"
+    },
+    "PlannedStep": {
+      "additionalProperties": false,
+      "properties": {
+        "narration": {
+          "maxLength": 600,
+          "title": "Narration",
+          "type": "string"
+        },
+        "visual_intent": {
+          "description": "What to draw/show while this is spoken",
+          "maxLength": 400,
+          "title": "Visual Intent",
+          "type": "string"
+        }
+      },
+      "required": [
+        "narration",
+        "visual_intent"
+      ],
+      "title": "PlannedStep",
+      "type": "object"
+    },
+    "Primitive3D": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "maxLength": 40,
+          "title": "Id",
+          "type": "string"
+        },
+        "shape": {
+          "enum": [
+            "box",
+            "sphere",
+            "cylinder",
+            "cone",
+            "torus",
+            "plane",
+            "arrow",
+            "line",
+            "label"
+          ],
+          "title": "Shape",
+          "type": "string"
+        },
+        "position": {
+          "default": [
+            0,
+            0,
+            0
+          ],
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "title": "Position",
+          "type": "array"
+        },
+        "rotation": {
+          "default": [
+            0,
+            0,
+            0
+          ],
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "title": "Rotation",
+          "type": "array"
+        },
+        "scale": {
+          "default": [
+            1,
+            1,
+            1
+          ],
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "title": "Scale",
+          "type": "array"
+        },
+        "color": {
+          "default": "#4f8cff",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "title": "Color",
+          "type": "string"
+        },
+        "emissive": {
+          "default": 0,
+          "description": "Glow strength (bloom)",
+          "maximum": 4,
+          "minimum": 0,
+          "title": "Emissive",
+          "type": "number"
+        },
+        "opacity": {
+          "default": 1,
+          "maximum": 1,
+          "minimum": 0.05,
+          "title": "Opacity",
+          "type": "number"
+        },
+        "text": {
+          "default": "",
+          "description": "For label primitives, or a caption",
+          "maxLength": 80,
+          "title": "Text",
+          "type": "string"
+        },
+        "points": {
+          "description": "For line/arrow primitives",
+          "items": {
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "maxItems": 64,
+          "title": "Points",
+          "type": "array"
+        },
+        "parent": {
+          "default": "",
+          "maxLength": 40,
+          "title": "Parent",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "shape"
+      ],
+      "title": "Primitive3D",
+      "type": "object"
+    },
+    "Scene3D": {
+      "additionalProperties": false,
+      "properties": {
+        "primitives": {
+          "items": {
+            "$ref": "#/$defs/Primitive3D"
+          },
+          "maxItems": 80,
+          "minItems": 1,
+          "title": "Primitives",
+          "type": "array"
+        },
+        "animations": {
+          "items": {
+            "$ref": "#/$defs/Animation3D"
+          },
+          "maxItems": 60,
+          "title": "Animations",
+          "type": "array"
+        },
+        "camera_position": {
+          "default": [
+            4,
+            3,
+            6
+          ],
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "title": "Camera Position",
+          "type": "array"
+        },
+        "camera_target": {
+          "default": [
+            0,
+            0,
+            0
+          ],
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "title": "Camera Target",
+          "type": "array"
+        },
+        "bloom": {
+          "default": true,
+          "title": "Bloom",
+          "type": "boolean"
+        },
+        "auto_rotate": {
+          "default": false,
+          "title": "Auto Rotate",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "primitives"
+      ],
+      "title": "Scene3D",
+      "type": "object"
+    },
+    "ScreenLocate": {
+      "additionalProperties": false,
+      "properties": {
+        "summary": {
+          "description": "What is on screen relevant to the question",
+          "maxLength": 600,
+          "title": "Summary",
+          "type": "string"
+        },
+        "targets": {
+          "items": {
+            "$ref": "#/$defs/ScreenTarget"
+          },
+          "maxItems": 8,
+          "title": "Targets",
+          "type": "array"
+        }
+      },
+      "required": [
+        "summary"
+      ],
+      "title": "ScreenLocate",
+      "type": "object"
+    },
+    "ScreenTarget": {
+      "additionalProperties": false,
+      "properties": {
+        "label": {
+          "maxLength": 120,
+          "title": "Label",
+          "type": "string"
+        },
+        "box": {
+          "description": "[ymin, xmin, ymax, xmax] in 0..1000",
+          "items": {
+            "maximum": 1000,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "title": "Box",
+          "type": "array"
+        },
+        "action": {
+          "default": "circle",
+          "enum": [
+            "circle",
+            "arrow",
+            "highlight"
+          ],
+          "title": "Action",
+          "type": "string"
+        },
+        "note": {
+          "default": "",
+          "maxLength": 300,
+          "title": "Note",
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "box"
+      ],
+      "title": "ScreenTarget",
+      "type": "object"
+    },
+    "TimelineStep": {
+      "additionalProperties": false,
+      "properties": {
+        "index": {
+          "maximum": 40,
+          "minimum": 0,
+          "title": "Index",
+          "type": "integer"
+        },
+        "narration": {
+          "description": "Spoken text for this step (plain sentences)",
+          "maxLength": 600,
+          "title": "Narration",
+          "type": "string"
+        },
+        "canvas_actions": {
+          "items": {
+            "discriminator": {
+              "mapping": {
+                "circle_region": "#/$defs/CircleRegion",
+                "draw_arrow": "#/$defs/DrawArrow",
+                "flowchart_node": "#/$defs/FlowchartNode",
+                "freehand_stroke": "#/$defs/FreehandStroke",
+                "highlight_box": "#/$defs/HighlightBox",
+                "latex_equation": "#/$defs/LatexEquation"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/$defs/DrawArrow"
+              },
+              {
+                "$ref": "#/$defs/CircleRegion"
+              },
+              {
+                "$ref": "#/$defs/HighlightBox"
+              },
+              {
+                "$ref": "#/$defs/FreehandStroke"
+              },
+              {
+                "$ref": "#/$defs/LatexEquation"
+              },
+              {
+                "$ref": "#/$defs/FlowchartNode"
+              }
+            ]
+          },
+          "maxItems": 30,
+          "title": "Canvas Actions",
+          "type": "array"
+        },
+        "scene3d": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Scene3D"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "duration_ms": {
+          "default": 6000,
+          "maximum": 120000,
+          "minimum": 500,
+          "title": "Duration Ms",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "index",
+        "narration"
+      ],
+      "title": "TimelineStep",
+      "type": "object"
+    },
+    "TutorPlan": {
+      "additionalProperties": false,
+      "properties": {
+        "concept_title": {
+          "maxLength": 300,
+          "title": "Concept Title",
+          "type": "string"
+        },
+        "subject_domain": {
+          "maxLength": 120,
+          "title": "Subject Domain",
+          "type": "string"
+        },
+        "visual_type": {
+          "enum": [
+            "2D_CANVAS",
+            "3D_SCENE",
+            "HYBRID"
+          ],
+          "title": "Visual Type",
+          "type": "string"
+        },
+        "steps": {
+          "items": {
+            "$ref": "#/$defs/PlannedStep"
+          },
+          "maxItems": 10,
+          "minItems": 1,
+          "title": "Steps",
+          "type": "array"
+        },
+        "socratic_question": {
+          "description": "One question that makes the learner think next",
+          "maxLength": 400,
+          "title": "Socratic Question",
+          "type": "string"
+        },
+        "recalls_visual_id": {
+          "default": "",
+          "description": "Id of a previously shown visual to recall, if any, else empty",
+          "title": "Recalls Visual Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "concept_title",
+        "subject_domain",
+        "visual_type",
+        "steps",
+        "socratic_question"
+      ],
+      "title": "TutorPlan",
+      "type": "object"
+    },
+    "VisualTimeline": {
+      "additionalProperties": false,
+      "properties": {
+        "concept_title": {
+          "maxLength": 300,
+          "title": "Concept Title",
+          "type": "string"
+        },
+        "subject_domain": {
+          "default": "",
+          "maxLength": 120,
+          "title": "Subject Domain",
+          "type": "string"
+        },
+        "visual_type": {
+          "enum": [
+            "2D_CANVAS",
+            "3D_SCENE",
+            "HYBRID"
+          ],
+          "title": "Visual Type",
+          "type": "string"
+        },
+        "steps": {
+          "items": {
+            "$ref": "#/$defs/TimelineStep"
+          },
+          "maxItems": 14,
+          "minItems": 1,
+          "title": "Steps",
+          "type": "array"
+        }
+      },
+      "required": [
+        "concept_title",
+        "visual_type",
+        "steps"
+      ],
+      "title": "VisualTimeline",
+      "type": "object"
+    },
+    "WsAsk": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "ask",
+          "title": "Type",
+          "type": "string"
+        },
+        "request_id": {
+          "maxLength": 64,
+          "title": "Request Id",
+          "type": "string"
+        },
+        "text": {
+          "maxLength": 2000,
+          "minLength": 1,
+          "title": "Text",
+          "type": "string"
+        },
+        "course_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Course Id"
+        },
+        "screenshot_webp_b64": {
+          "anyOf": [
+            {
+              "maxLength": 3000000,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Screenshot Webp B64"
+        },
+        "screen": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "{width, height, scaleFactor} of the captured display (DIP)",
+          "title": "Screen"
+        }
+      },
+      "required": [
+        "type",
+        "request_id",
+        "text"
+      ],
+      "title": "WsAsk",
+      "type": "object"
+    },
+    "WsCancel": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "cancel",
+          "title": "Type",
+          "type": "string"
+        },
+        "request_id": {
+          "title": "Request Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "request_id"
+      ],
+      "title": "WsCancel",
+      "type": "object"
+    },
+    "WsPing": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "ping",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "title": "WsPing",
+      "type": "object"
+    }
+  },
+  "title": "TutorContracts"
+}

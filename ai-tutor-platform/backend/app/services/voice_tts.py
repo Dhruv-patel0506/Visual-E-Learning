@@ -1,0 +1,84 @@
+"""Narration MP3s, content-addressed: sha256(model|voice|text) -> one file, generated once, replayed forever.
+
+Storage: Cloudflare R2 (S3 API) when TUTOR_R2_ACCOUNT_ID is set, otherwise the local media dir (development),
+served by FastAPI at /media.
+"""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+from pathlib import Path
+
+from ..config import get_settings
+from .model_router import Router, Usage
+
+
+class AudioStore:
+    def __init__(self) -> None:
+        s = get_settings()
+        self.s = s
+        self._s3 = None
+        if s.r2_account_id:
+            import boto3
+
+            self._s3 = boto3.client(
+                "s3", endpoint_url=f"https://{s.r2_account_id}.r2.cloudflarestorage.com",
+                aws_access_key_id=s.r2_access_key_id, aws_secret_access_key=s.r2_secret_access_key,
+                region_name="auto")
+
+    def url(self, key: str) -> str:
+        if self._s3:
+            return f"{self.s.r2_public_base_url.rstrip('/')}/{key}"
+        return f"{self.s.public_base_url.rstrip('/')}/media/{key}"
+
+    async def exists(self, key: str) -> bool:
+        if not self._s3:
+            return (Path(self.s.media_dir) / key).exists()
+
+        def head() -> bool:
+            try:
+                self._s3.head_object(Bucket=self.s.r2_bucket, Key=key)
+                return True
+            except self._s3.exceptions.ClientError as e:
+                if e.response.get("Error", {}).get("Code") in ("404", "NoSuchKey", "NotFound"):
+                    return False
+                raise
+
+        return await asyncio.to_thread(head)
+
+    async def put(self, key: str, data: bytes) -> None:
+        if not self._s3:
+            path = Path(self.s.media_dir) / key
+            path.parent.mkdir(parents=True, exist_ok=True)
+            await asyncio.to_thread(path.write_bytes, data)
+            return
+        await asyncio.to_thread(self._s3.put_object, Bucket=self.s.r2_bucket, Key=key, Body=data,
+                                ContentType="audio/mpeg", CacheControl="public, max-age=31536000, immutable")
+
+
+_store: AudioStore | None = None
+
+
+def store() -> AudioStore:
+    global _store
+    if _store is None:
+        _store = AudioStore()
+    return _store
+
+
+def audio_key(model: str, voice: str, text: str) -> str:
+    digest = hashlib.sha256(f"{model}|{voice}|{text.strip()}".encode()).hexdigest()
+    return f"tts/{digest[:2]}/{digest}.mp3"
+
+
+async def narrate(router: Router, text: str, voice: str | None = None) -> tuple[str, Usage | None]:
+    """Returns (public URL, usage or None when served from storage at no cost)."""
+    voice = voice or get_settings().tts_voice
+    model = router.model_for("tts")
+    key = audio_key(model, voice, text)
+    st = store()
+    if await st.exists(key):
+        return st.url(key), None
+    audio, usage = await router.speak(text, voice)
+    await st.put(key, audio)
+    return st.url(key), usage
