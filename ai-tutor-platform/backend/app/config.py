@@ -31,7 +31,9 @@ class Settings(BaseSettings):
     env: str = "development"
     # Serverless hosting (Vercel sets VERCEL=1): no persistent disk, no work after a response, fresh instances.
     serverless: bool = Field(default_factory=lambda: bool(os.environ.get("VERCEL")))
-    # Falls back to the host's DATABASE_URL_UNPOOLED / DATABASE_URL / POSTGRES_URL (e.g. Neon on Vercel).
+    # Falls back to the host's DATABASE_URL, then DATABASE_URL_UNPOOLED / POSTGRES_URL (e.g. Neon on Vercel).
+    # DATABASE_URL wins: it is the one a person sets on purpose; the others may come from an integration that
+    # was connected to the project for something else.
     database_url: str = ""
     db_null_pool: bool = False  # true for tests/serverless: no pooled connections shared across event loops
     redis_url: str = ""  # empty: in-process rate limiter (single API process only)
@@ -79,7 +81,7 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def _database(self) -> "Settings":
         if not self.database_url:
-            host_url = next((os.environ[k] for k in ("DATABASE_URL_UNPOOLED", "DATABASE_URL", "POSTGRES_URL")
+            host_url = next((os.environ[k] for k in ("DATABASE_URL", "DATABASE_URL_UNPOOLED", "POSTGRES_URL")
                              if os.environ.get(k)), "")
             self.database_url = asyncpg_url(host_url) if host_url else "postgresql+asyncpg://postgres:postgres@localhost:5432/tutor"
         if self.serverless:

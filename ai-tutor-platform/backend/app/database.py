@@ -18,8 +18,10 @@ class Base(DeclarativeBase):
 
 _s = get_settings()
 BACKEND_DIR = Path(__file__).resolve().parent.parent
-engine = (create_async_engine(_s.database_url, poolclass=NullPool) if _s.db_null_pool else
-          create_async_engine(_s.database_url, pool_pre_ping=True, pool_size=10, max_overflow=20))
+# A pooled Neon/pgbouncer address ("-pooler.") can't keep prepared statements between transactions: turn the cache off.
+_connect = {"statement_cache_size": 0} if "-pooler." in _s.database_url else {}
+engine = (create_async_engine(_s.database_url, poolclass=NullPool, connect_args=_connect) if _s.db_null_pool else
+          create_async_engine(_s.database_url, pool_pre_ping=True, pool_size=10, max_overflow=20, connect_args=_connect))
 SessionLocal = async_sessionmaker(engine, expire_on_commit=False)
 
 
