@@ -1,7 +1,9 @@
 # Builds the AI Tutor Windows installer on GitHub's Windows machines.
 # - Every push to main that touches the desktop app, or "Run workflow" on the Actions tab: the installer is
 #   attached to the run (Actions -> this run -> Artifacts -> AI-Tutor-Windows).
-# - A version tag (git tag v0.2.0 && git push origin v0.2.0): also published as a GitHub Release.
+# - Every build of main also refreshes the "AI Tutor (latest)" Release: a plain download page with the .exe
+#   (repo page -> Releases), always the newest installer.
+# - A version tag (git tag v0.2.0 && git push origin v0.2.0): also published as its own GitHub Release.
 name: Windows installer
 
 on:
@@ -40,6 +42,16 @@ jobs:
           name: AI-Tutor-Windows
           path: ai-tutor-platform/desktop/release/*.exe
           if-no-files-found: error
+      - name: Refresh the "latest" download page (main only)
+        if: github.ref == 'refs/heads/main'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete desktop-latest --yes --cleanup-tag || true
+          gh release create desktop-latest release/*.exe --target "$GITHUB_SHA" --latest \
+            --title "AI Tutor (latest)" \
+            --notes "Newest Windows installer, built from main ($GITHUB_SHA). Download the .exe below and run it; if Windows says it protected your PC, click More info -> Run anyway (the app isn't code-signed yet)."
       - name: Publish release (version tags only)
         if: startsWith(github.ref, 'refs/tags/v')
         shell: bash
