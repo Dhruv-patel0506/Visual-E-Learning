@@ -58,11 +58,28 @@ export default function TeacherWorkbench({ api, onPlay, onClose }: Props) {
     setStudents(await api.get<Student[]>(`/workbench/courses/${id}/students`));
   }), [api, guard]);
   useEffect(() => { void load(); }, [load]);
-  useEffect(() => { // poll while a course is being generated
-    if (sel?.status !== "generating") return;
-    const t = setInterval(() => void open(sel.id), 3000);
-    return () => clearInterval(t);
-  }, [sel, open]);
+  // While a course is building, keep asking the server to continue it. Each call does up to a few minutes of work
+  // (serverless hosting) or just reports progress (a background build); one call at a time, never overlapping.
+  const building = sel?.status === "generating" ? sel.id : null;
+  useEffect(() => {
+    if (!building) return;
+    let stop = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const step = async () => {
+      try {
+        const c = await api.post<Course>(`/workbench/courses/${building}/build-step`);
+        if (stop) return;
+        setSel(c);
+        if (c.status !== "generating") return;
+      } catch (e) {
+        if (stop) return;
+        setErr(e instanceof Error ? e.message : String(e));
+      }
+      timer = setTimeout(() => void step(), 3000);
+    };
+    void step();
+    return () => { stop = true; clearTimeout(timer); };
+  }, [building, api]);
   useEffect(() => {
     if (tab === "vault") void guard(async () => setVault(await api.get<VaultItem[]>(`/workbench/vault?q=${encodeURIComponent(q)}`)));
   }, [tab, q, api, guard]);
@@ -199,7 +216,7 @@ export default function TeacherWorkbench({ api, onPlay, onClose }: Props) {
           <label>Names to remove (comma separated; speaker names and enrolled students are removed automatically)
             <input value={names} onChange={(e) => setNames(e.target.value)} placeholder="e.g. Rahul, Ms Iyer" /></label>
           <button className="btn" disabled={sel.status === "generating" || (!paste.trim() && !files?.length)} onClick={() => void upload()}>
-            {sel.status === "generating" ? "Building…" : "Add lectures & rebuild"}</button>
+            {sel.status === "generating" ? "Building… (keep this panel open)" : "Add lectures & rebuild"}</button>
           {"title" in sel.syllabus && <p className="muted">{(sel.syllabus as CourseOutline).market_context}</p>}
 
           {!!sel.modules?.length && <>

@@ -3,60 +3,29 @@ from __future__ import annotations
 
 import logging
 from contextlib import asynccontextmanager
-from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
-from fastapi.staticfiles import StaticFiles
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .config import get_settings
-from .database import SessionLocal, get_db, init_db
-from .models import Course, User
+from .database import get_db
+from .models import User
 from .routers import admin, learn, workbench, ws_tutor
-from .services.model_router import router as model_router, unpriced_models
-from .security import Principal, client_key, current, hash_password, issue_token, limiter, verify_password
+from .services import voice_tts
+from .security import Principal, client_key, current, issue_token, limiter, verify_password
+from .startup import ensure_started
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 settings = get_settings()
 
 
-async def bootstrap_admin() -> None:
-    async with SessionLocal() as db:
-        if not (await db.execute(select(User).where(User.role == "admin"))).first():
-            db.add(User(email=settings.bootstrap_admin_email.lower(), role="admin",
-                        password_hash=hash_password(settings.bootstrap_admin_password)))
-            await db.commit()
-
-
-async def fail_interrupted_builds() -> None:
-    """Course builds run inside the API process; after a restart any build still marked "generating" is dead.
-    shortcut: correct for one API process (the Docker image runs one). With several, a stale build is still
-    replaced after an hour by the upload endpoint's STALE_BUILD check."""
-    async with SessionLocal() as db:
-        await db.execute(update(Course).where(Course.status == "generating").values(
-            status="failed", error="Interrupted by a server restart; upload again to rebuild", build_started_at=None))
-        await db.commit()
-
-
-async def check_pricing() -> None:
-    """Production refuses to run a model whose cost it can't compute: it would bypass institute budgets."""
-    async with SessionLocal() as db:
-        await model_router.refresh(db, max_age_s=0)
-    if settings.env == "production" and (missing := unpriced_models(model_router)):
-        raise RuntimeError("No price known for " + ", ".join(missing) + ": enter it in Admin -> Model routing "
-                           "(or TUTOR_PRICE_OVERRIDES), or switch the task to a priced model.")
-
-
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    await init_db()
-    await check_pricing()
-    await fail_interrupted_builds()
-    await bootstrap_admin()
+    await ensure_started()
     yield
 
 
@@ -67,6 +36,8 @@ app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins, allow_or
 
 @app.middleware("http")
 async def rate_limit(request: Request, call_next):
+    if request.url.path != "/health":
+        await ensure_started()  # serverless: the lifespan may not have run in this instance
     if request.url.path != "/health" and not await limiter.allow(*client_key(request)):
         return JSONResponse({"detail": "Too many requests"}, status_code=429)
     resp = await call_next(request)
@@ -74,8 +45,16 @@ async def rate_limit(request: Request, call_next):
     return resp
 
 
-Path(settings.media_dir).mkdir(parents=True, exist_ok=True)
-app.mount("/media", StaticFiles(directory=settings.media_dir), name="media")
+@app.get("/media/{key:path}")
+async def media(key: str) -> Response:
+    """Narration audio (content-addressed, so it never changes: cached forever by browsers and CDNs)."""
+    found = await voice_tts.store().get(key)
+    if not found:
+        raise HTTPException(404, "Not found")
+    data, content_type = found
+    return Response(data, media_type=content_type, headers={"Cache-Control": "public, max-age=31536000, immutable"})
+
+
 app.include_router(ws_tutor.router)
 app.include_router(workbench.router)
 app.include_router(admin.router)

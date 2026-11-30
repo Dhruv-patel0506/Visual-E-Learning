@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
-    Boolean, Computed, DateTime, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint,
+    Boolean, Computed, DateTime, Float, ForeignKey, Index, Integer, LargeBinary, String, Text, UniqueConstraint,
 )
 from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR, UUID
 from sqlalchemy.orm import Mapped, mapped_column
@@ -58,6 +58,10 @@ class Course(Base):
     status: Mapped[str] = mapped_column(String(20), default="draft")  # draft | generating | ready | failed
     error: Mapped[str] = mapped_column(Text, default="")
     build_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # One builder at a time: whoever holds the lease works on the build; it is renewed at every checkpoint, so a
+    # crashed or frozen builder (restart, serverless timeout) lets the next poll resume the build.
+    build_lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    syllabus_sources: Mapped[int] = mapped_column(Integer, default=0, server_default="0")  # transcripts the current outline was built from
     today_topic_ids: Mapped[list] = mapped_column(JSONB, default=list)  # the teacher's focus for today's class
     created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
@@ -195,6 +199,16 @@ class UsageEvent(Base):
     cost_usd: Mapped[float | None] = mapped_column(Float, nullable=True)  # None = model has no known price
     cache_hit: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, index=True)
+
+
+class MediaBlob(Base):
+    """Narration audio kept in Postgres when there is no persistent disk or R2 bucket (serverless hosting)."""
+
+    __tablename__ = "media_blobs"
+    key: Mapped[str] = mapped_column(String(120), primary_key=True)
+    content_type: Mapped[str] = mapped_column(String(40))
+    data: Mapped[bytes] = mapped_column(LargeBinary)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
 
 class ModelSetting(Base):

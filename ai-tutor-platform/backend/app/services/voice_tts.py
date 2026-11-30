@@ -1,17 +1,21 @@
 """Narration audio, content-addressed: sha256(model|voice|text) -> one file, generated once, replayed forever.
 MP3 from OpenAI voices; WAV from Gemini voices (Gemini TTS only produces raw PCM, wrapped as WAV).
 
-Storage: Cloudflare R2 (S3 API) when TUTOR_R2_ACCOUNT_ID is set, otherwise the local media dir (development),
-served by FastAPI at /media.
+Storage: Cloudflare R2 (S3 API) when TUTOR_R2_ACCOUNT_ID is set; otherwise the local media dir, or Postgres on
+serverless hosting (no persistent disk). The last two are served by the API at /media/<key>.
 """
 from __future__ import annotations
 
 import asyncio
 import hashlib
+import re
 from pathlib import Path
 
 from ..config import get_settings
 from .model_router import Router, Usage
+
+
+KEY = re.compile(r"^tts/[0-9a-f]{2}/[0-9a-f]{64}\.(mp3|wav)$")  # the only keys we create: no paths, no traversal
 
 
 class AudioStore:
@@ -19,6 +23,7 @@ class AudioStore:
         s = get_settings()
         self.s = s
         self._s3 = None
+        self._db = s.serverless and not s.r2_account_id
         if s.r2_account_id:
             import boto3
 
@@ -33,6 +38,8 @@ class AudioStore:
         return f"{self.s.public_base_url.rstrip('/')}/media/{key}"  # relative when public_base_url is empty
 
     async def exists(self, key: str) -> bool:
+        if self._db:
+            return await self._db_get(key) is not None
         if not self._s3:
             return (Path(self.s.media_dir) / key).exists()
 
@@ -48,6 +55,16 @@ class AudioStore:
         return await asyncio.to_thread(head)
 
     async def put(self, key: str, data: bytes) -> None:
+        if self._db:
+            from sqlalchemy.dialects.postgresql import insert
+
+            from ..database import SessionLocal
+            from ..models import MediaBlob
+            async with SessionLocal() as db:
+                await db.execute(insert(MediaBlob).values(
+                    key=key, content_type=CONTENT_TYPES[key.rsplit(".", 1)[-1]], data=data).on_conflict_do_nothing())
+                await db.commit()
+            return
         if not self._s3:
             path = Path(self.s.media_dir) / key
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -56,6 +73,25 @@ class AudioStore:
         await asyncio.to_thread(self._s3.put_object, Bucket=self.s.r2_bucket, Key=key, Body=data,
                                 ContentType=CONTENT_TYPES[key.rsplit(".", 1)[-1]],
                                 CacheControl="public, max-age=31536000, immutable")
+
+
+    async def get(self, key: str) -> tuple[bytes, str] | None:
+        """For /media/<key> (local disk or Postgres; R2 files are served by R2 itself)."""
+        if not KEY.match(key):
+            return None
+        if self._db:
+            return await self._db_get(key)
+        path = Path(self.s.media_dir) / key
+        if not path.is_file():
+            return None
+        return await asyncio.to_thread(path.read_bytes), CONTENT_TYPES[key.rsplit(".", 1)[-1]]
+
+    async def _db_get(self, key: str) -> tuple[bytes, str] | None:
+        from ..database import SessionLocal
+        from ..models import MediaBlob
+        async with SessionLocal() as db:
+            row = await db.get(MediaBlob, key)
+            return (row.data, row.content_type) if row else None
 
 
 _store: AudioStore | None = None

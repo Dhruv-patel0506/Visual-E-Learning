@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import asyncio
+import time
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..config import get_settings
 from ..database import SessionLocal, get_db
 from ..models import Course, CourseTranscript, Enrollment, Module, Topic, User, VisualCache
 from ..schemas import Ingredients, LearningPhase
@@ -27,7 +29,7 @@ _jobs: set[asyncio.Task] = set()  # keep references so background builds are not
 MAX_TRANSCRIPT_BYTES = 5 * 1024 * 1024
 MAX_FILES = 50
 TEXT_EXT = (".txt", ".vtt", ".srt", ".md", ".json")
-STALE_BUILD = timedelta(hours=1)
+STEP_SECONDS = 200  # one build step must finish well inside a serverless request limit (Vercel Hobby: 300 s)
 
 
 def teacher(p: Principal = Depends(current)) -> Principal:
@@ -125,14 +127,15 @@ async def patch_course(course_id: uuid.UUID, body: CoursePatch, p: Principal = D
 
 @router.post("/courses/{course_id}/transcripts", status_code=202)
 async def upload_transcripts(course_id: uuid.UUID, text: str = Form(""), files: list[UploadFile] = File(default=[]),
-                             names_to_remove: str = Form("", max_length=5000), pregenerate_visuals: bool = Form(True),
+                             names_to_remove: str = Form("", max_length=5000),
                              p: Principal = Depends(teacher), db: AsyncSession = Depends(get_db)) -> dict:
     """Adds lectures (plain text, .vtt/.srt subtitles, markdown; any subject or language) and rebuilds the course
-    from all lectures so far. Names are removed before anything is stored."""
+    from all lectures so far. Names are removed before anything is stored. On a normal server the build runs in
+    the background; on serverless hosting the Workbench drives it with /build-step while it shows "Building…"."""
     c = await _course(db, p, course_id)
     now = datetime.now(timezone.utc)
-    if c.status == "generating" and c.build_started_at and now - c.build_started_at < STALE_BUILD:
-        raise HTTPException(409, "This course is already being generated")
+    if c.status == "generating" and c.build_lease_until and c.build_lease_until > now:
+        raise HTTPException(409, "This course is being built right now; add these lectures when it finishes")
     if len(files) > MAX_FILES:
         raise HTTPException(413, f"Upload at most {MAX_FILES} files at a time")
     raw = [text] if text.strip() else []
@@ -153,11 +156,24 @@ async def upload_transcripts(course_id: uuid.UUID, text: str = Form(""), files: 
                                  notes=[]) for t in raw])
     c.status, c.error, c.build_started_at = "generating", "", now
     await db.commit()
-    task = asyncio.create_task(build_course(SessionLocal, model_router, c.id, user_id=p.user.id,
-                                            pregenerate_visuals=pregenerate_visuals))
-    _jobs.add(task)
-    task.add_done_callback(_jobs.discard)
+    if not get_settings().serverless:  # serverless can't work after the response: the Workbench steps it instead
+        task = asyncio.create_task(build_course(SessionLocal, model_router, c.id, user_id=p.user.id))
+        _jobs.add(task)
+        task.add_done_callback(_jobs.discard)
     return {"course_id": str(c.id), "status": "generating", "transcripts": len(raw)}
+
+
+@router.post("/courses/{course_id}/build-step")
+async def build_step(course_id: uuid.UUID, p: Principal = Depends(teacher), db: AsyncSession = Depends(get_db)) -> dict:
+    """Polled by the Workbench while a course is "generating": continues the build for up to STEP_SECONDS
+    (or just reports progress if another step or the background job is working on it). Also resumes a build
+    that a server restart interrupted."""
+    c = await _course(db, p, course_id)
+    if c.status == "generating":
+        await build_course(SessionLocal, model_router, c.id, user_id=p.user.id,
+                           deadline=time.monotonic() + STEP_SECONDS)
+        await db.refresh(c)
+    return await course_detail(db, c)
 
 
 # ------------------------------------------------------------------------------ topics: what students see

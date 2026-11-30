@@ -5,9 +5,11 @@ Model ids are configuration, not code: providers rename models often, and the ad
 task's model at runtime (stored in the database, see models.ModelSetting)."""
 from __future__ import annotations
 
+import os
 from functools import lru_cache
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Task -> default LiteLLM model id. "anthropic/..." models are called through the official Anthropic SDK so prompt
@@ -27,7 +29,10 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="TUTOR_", env_file=".env", extra="ignore")
 
     env: str = "development"
-    database_url: str = "postgresql+asyncpg://postgres:postgres@localhost:5432/tutor"
+    # Serverless hosting (Vercel sets VERCEL=1): no persistent disk, no work after a response, fresh instances.
+    serverless: bool = Field(default_factory=lambda: bool(os.environ.get("VERCEL")))
+    # Falls back to the host's DATABASE_URL_UNPOOLED / DATABASE_URL / POSTGRES_URL (e.g. Neon on Vercel).
+    database_url: str = ""
     db_null_pool: bool = False  # true for tests/serverless: no pooled connections shared across event loops
     redis_url: str = ""  # empty: in-process rate limiter (single API process only)
     jwt_secret: str = "dev-only-jwt-secret-change-me-at-least-32-chars"
@@ -71,6 +76,16 @@ class Settings(BaseSettings):
     bootstrap_admin_email: str = "admin@example.com"
     bootstrap_admin_password: str = "change-me-now-please"
 
+    @model_validator(mode="after")
+    def _database(self) -> "Settings":
+        if not self.database_url:
+            host_url = next((os.environ[k] for k in ("DATABASE_URL_UNPOOLED", "DATABASE_URL", "POSTGRES_URL")
+                             if os.environ.get(k)), "")
+            self.database_url = asyncpg_url(host_url) if host_url else "postgresql+asyncpg://postgres:postgres@localhost:5432/tutor"
+        if self.serverless:
+            self.db_null_pool = True  # every instance may be frozen or dropped: never hold pooled connections
+        return self
+
     @field_validator("models")
     @classmethod
     def _merge_models(cls, v: dict[str, str]) -> dict[str, str]:
@@ -79,6 +94,17 @@ class Settings(BaseSettings):
         if unknown:
             raise ValueError(f"Unknown model tasks: {sorted(unknown)}; known: {sorted(DEFAULT_MODELS)}")
         return {**DEFAULT_MODELS, **v}
+
+
+def asyncpg_url(url: str) -> str:
+    """postgres://…?sslmode=require (Neon, Supabase, Heroku style) -> postgresql+asyncpg://…?ssl=require."""
+    parts = urlsplit(url)
+    query = dict(parse_qsl(parts.query))
+    mode = query.pop("sslmode", "")
+    query.pop("channel_binding", None)  # libpq-only option
+    if mode and mode != "disable":
+        query["ssl"] = "require"
+    return urlunsplit(("postgresql+asyncpg", parts.netloc, parts.path, urlencode(query), parts.fragment))
 
 
 @lru_cache

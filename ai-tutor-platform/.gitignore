@@ -7,3 +7,4 @@ backend/media/
 backend/.env
 deploy/.env
 .env
+backend/.vercel/

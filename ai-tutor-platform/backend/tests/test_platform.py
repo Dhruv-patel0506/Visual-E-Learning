@@ -7,7 +7,7 @@ import uuid
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
 from app.database import SessionLocal
 from app.main import app
@@ -240,6 +240,69 @@ def test_course_builder_from_transcript(client, fake_router):
         assert client.get(path, headers=student).status_code == 403  # students never see the full course
     other = {"Authorization": f"Bearer {token(client, 't@beta.dev')}"}
     assert client.get(f"/workbench/courses/{c['id']}", headers=other).status_code == 404
+
+
+def test_serverless_build_runs_in_resumable_steps_and_stores_audio_in_postgres(client, fake_router, monkeypatch):
+    """Vercel mode: nothing runs after a response, so the Workbench's polls drive the build one short step at a
+    time; narration lives in Postgres (no persistent disk)."""
+    import app.routers.workbench as wb
+    import app.services.voice_tts as vt
+    from app.config import get_settings
+    from app.models import Course, MediaBlob
+    monkeypatch.setattr(get_settings(), "serverless", True)
+    monkeypatch.setattr(wb, "STEP_SECONDS", 0)  # out of time immediately: each step does exactly one unit of work
+    monkeypatch.setattr(vt, "_store", None)
+    h = {"Authorization": f"Bearer {token(client, 't@alpha.dev')}"}
+    c = client.post("/workbench/courses", headers=h, json={"title": "Serverless course"}).json()
+    assert client.post(f"/workbench/courses/{c['id']}/transcripts", headers=h,
+                       data={"text": "Teacher: keyword research and search volume basics"}).status_code == 202
+    assert client.get(f"/workbench/courses/{c['id']}", headers=h).json()["status"] == "generating"  # nothing ran yet
+    steps, course = 0, None
+    while steps < 40:
+        course = client.post(f"/workbench/courses/{c['id']}/build-step", headers=h).json()
+        steps += 1
+        if course["status"] != "generating":
+            break
+    assert course["status"] == "ready", course["error"]
+    assert steps > 5  # index, notes, outline, each lesson and each module visual were separate steps
+    assert all(m["visual_cache_id"] for m in course["modules"])
+    assert all(t["lesson"] for m in course["modules"] for t in m["topics"] if t["included"])
+
+    async def lease_and_audio():
+        async with SessionLocal() as db:
+            row = await db.get(Course, uuid.UUID(c["id"]))
+            blob = (await db.execute(select(MediaBlob))).scalars().first()
+            return row.build_lease_until, blob.key if blob else None
+    lease, key = run(lease_and_audio())
+    assert lease is None and key  # lease released; narration stored in Postgres
+    audio = client.get(f"/media/{key}")
+    assert audio.status_code == 200 and audio.headers["content-type"] == "audio/wav"
+    assert "immutable" in audio.headers["cache-control"]
+    assert client.get("/media/../app/config.py").status_code == 404
+    assert client.get("/media/tts/zz/nothere.wav").status_code == 404
+
+
+def test_build_lease_lets_only_one_builder_work(client):
+    from app.models import Course
+    from app.services.course_generator import claim
+
+    async def go():
+        async with SessionLocal() as db:
+            course = Course(institute_id=client.ids["alpha"], title="Lease", status="generating", today_topic_ids=[])
+            db.add(course)
+            await db.commit()
+            first, second = await claim(db, course.id), await claim(db, course.id)
+            await db.execute(update(Course).where(Course.id == course.id).values(build_lease_until=None))
+            await db.commit()
+            return first, second, await claim(db, course.id)
+    assert run(go()) == (True, False, True)  # a held lease blocks; a released (or expired) one can be taken
+
+
+def test_neon_style_database_urls_work_with_asyncpg():
+    from app.config import asyncpg_url
+    assert asyncpg_url("postgres://u:p@ep-1.neon.tech/neondb?sslmode=require&channel_binding=require") == \
+        "postgresql+asyncpg://u:p@ep-1.neon.tech/neondb?ssl=require"
+    assert asyncpg_url("postgresql://u:p@db:5432/tutor") == "postgresql+asyncpg://u:p@db:5432/tutor"
 
 
 def test_topic_gating_and_student_panel(client, fake_router):

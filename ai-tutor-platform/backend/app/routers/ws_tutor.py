@@ -21,6 +21,7 @@ from ..database import SessionLocal, get_db
 from ..models import Course
 from ..schemas import ScreenInfo, WsAsk, WsCancel, WsIn, WsPing
 from ..security import Principal, current, limiter, principal_from_token
+from ..startup import ensure_started
 from ..services import metering, topics
 from ..services.explainer import Context, check_question, explain
 from ..services.model_router import ModelError, router as model_router
@@ -99,6 +100,7 @@ async def _run_ask(conn: Connection, ask: WsAsk) -> None:
 
 @router.websocket("/ws/tutor")
 async def tutor_socket(ws: WebSocket) -> None:
+    await ensure_started()
     await ws.accept()
     s = get_settings()
     try:
