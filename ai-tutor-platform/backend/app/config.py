@@ -32,6 +32,9 @@ class Settings(BaseSettings):
     redis_url: str = ""  # empty: in-process rate limiter (single API process only)
     jwt_secret: str = "dev-only-jwt-secret-change-me-at-least-32-chars"
     jwt_ttl_minutes: int = 12 * 60
+    # Fernet key (base64, 32 bytes) for provider API keys stored in the database. Generate with:
+    # python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+    secrets_key: str = ""
     cors_origins: list[str] = ["app://.", "http://localhost:5173"]
 
     models: dict[str, str] = Field(default_factory=lambda: dict(DEFAULT_MODELS))
@@ -83,4 +86,13 @@ def get_settings() -> Settings:
                 if getattr(s, n) == Settings.model_fields[n].default]
         if weak or len(s.jwt_secret) < 32:
             raise RuntimeError("Refusing to start in production with default secrets: " + ", ".join(weak or ["jwt_secret"]))
+        if not s.secrets_key:
+            raise RuntimeError("Set TUTOR_SECRETS_KEY in production: it encrypts the AI provider keys saved in the admin panel")
+    if s.secrets_key:
+        from cryptography.fernet import Fernet
+        try:
+            Fernet(s.secrets_key.encode())
+        except ValueError:
+            raise RuntimeError("TUTOR_SECRETS_KEY is not a valid key; generate one with: python -c \"from cryptography.fernet "
+                               "import Fernet; print(Fernet.generate_key().decode())\"") from None
     return s

@@ -22,6 +22,7 @@ interface Props {
   onOpen: (panel: Panel) => void;
   onSignOut: () => void;
   onDraw: () => void;
+  onShow3d?: () => void; // set while the current answer has a 3D scene that is closed
 }
 
 const STAGE: Record<string, string> = {
@@ -87,6 +88,7 @@ export default function TutorHUD(p: Props) {
         {busy ? <button className="btn ghost" onClick={p.onCancel}>Stop</button>
           : <button className="btn" onClick={submit} disabled={p.role === "student" && !p.courseId}>Ask</button>}
         <span className="spacer" />
+        {p.onShow3d && <button className="icon" onClick={p.onShow3d} title="Show the 3D model again">◆ 3D</button>}
         <button className="icon" onClick={p.onDraw} title="Whiteboard: draw over anything (Alt+D)">✎</button>
         {p.role === "student" && <button className="icon" onClick={() => p.onOpen("lessons")} title="My lessons">📚</button>}
         {(p.role === "teacher" || p.role === "admin") && <button className="icon" onClick={() => p.onOpen("workbench")} title="Teacher's Workbench">🧰</button>}

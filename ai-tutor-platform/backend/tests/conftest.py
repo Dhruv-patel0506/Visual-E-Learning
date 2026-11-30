@@ -83,6 +83,12 @@ class FakeRouter:
     def enabled(self, task: str) -> bool:
         return task not in self.disabled
 
+    def target(self, model: str):
+        return model, {}
+
+    def has_key(self, model: str) -> bool:
+        return False
+
     async def embed(self, texts):
         self.calls.append("embed")
         return [fake_embedding(t) for t in texts], Usage("embed", DEFAULT_MODELS["embed"], 10, 0, 0, cost_usd=0.00001)

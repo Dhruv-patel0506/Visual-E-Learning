@@ -16,14 +16,23 @@ html, body, #root { margin: 0; width: 100%; height: 100%; background: transparen
   background: rgba(10, 14, 24, 0.72); transition: opacity 0.4s; text-shadow: 0 1px 3px #000; }
 .latex-s { font-size: 18px; } .latex-m { font-size: 24px; } .latex-l { font-size: 32px; } .latex-xl { font-size: 44px; }
 
-.annotate { position: absolute; inset: 0; pointer-events: none; }
-.annotate.on { pointer-events: auto; cursor: crosshair; }
-.annotate.on { touch-action: none; }
-.pen-bar { position: fixed; top: 16px; left: 50%; transform: translateX(-50%); display: flex; gap: 8px; align-items: center; padding: 8px 10px; }
+/* Stacking: board background < AI ink < 3D view < teacher's ink < panels */
+.wb-board { position: fixed; inset: 0; z-index: 1; }
+.wb-board.dark { background: #1d2b24; } .wb-board.white { background: #f7f7f2; }
+.overlay-root { z-index: 2; }
+.wb-ink { position: fixed; inset: 0; z-index: 6; pointer-events: none; }
+.wb-ink.on { pointer-events: auto; cursor: crosshair; touch-action: none; }
+.wb-ink.on.tool-eraser { cursor: cell; } .wb-ink.on.tool-text { cursor: text; }
+.wb-text { font-family: "Segoe Print", "Comic Sans MS", system-ui, sans-serif; font-weight: 600; paint-order: stroke; stroke: rgba(0, 0, 0, 0.35); stroke-width: 2px; }
+.wb-typing { position: fixed; min-width: 220px; font: 600 18px system-ui, sans-serif; }
+.pen-bar .tool { width: 30px; height: 30px; border-radius: 8px; border: 1px solid var(--edge); background: transparent; color: var(--text); cursor: pointer; font-size: 15px; }
+.pen-bar .tool.on { background: linear-gradient(135deg, var(--accent), var(--accent2)); border-color: transparent; }
+.pen-bar .sep { width: 1px; align-self: stretch; background: var(--edge); }
+.pen-bar { position: fixed; top: 16px; left: 50%; transform: translateX(-50%); display: flex; gap: 6px; align-items: center; padding: 8px 10px; flex-wrap: wrap; max-width: calc(100vw - 32px); }
 .swatch { width: 22px; height: 22px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; }
 .swatch.on { border-color: #fff; box-shadow: 0 0 0 2px var(--accent); }
 
-.panel { pointer-events: auto; background: var(--glass); border: 1px solid var(--edge); border-radius: 16px;
+.panel { z-index: 10; pointer-events: auto; background: var(--glass); border: 1px solid var(--edge); border-radius: 16px;
   backdrop-filter: blur(18px) saturate(1.4); box-shadow: 0 18px 50px rgba(0, 0, 0, 0.45); }
 .hud { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); width: min(920px, calc(100vw - 32px)); padding: 10px 12px; }
 .hud-row, .row, .timeline { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
@@ -74,10 +83,12 @@ td input { width: 100%; padding: 4px 6px; }
 .stats div { background: rgba(255, 255, 255, 0.05); border-radius: 12px; padding: 10px; display: flex; flex-direction: column; }
 .stats b { font-size: 20px; } .stats span { font-size: 11px; color: var(--muted); }
 
-.viewer3d { position: fixed; overflow: hidden; display: flex; flex-direction: column; }
+.viewer3d { position: fixed; z-index: 5; overflow: hidden; display: flex; flex-direction: column; }
 .viewer3d-head { display: flex; justify-content: space-between; align-items: center; padding: 6px 10px; cursor: move; font-size: 13px; border-bottom: 1px solid var(--edge); user-select: none; }
 .viewer3d > div:nth-child(2) { flex: 1; }
 .resize { position: absolute; right: 0; bottom: 0; width: 18px; height: 18px; cursor: nwse-resize; background: linear-gradient(135deg, transparent 50%, var(--edge) 50%); }
+.labels3d { position: absolute; left: 0; right: 0; top: 33px; bottom: 0; overflow: hidden; pointer-events: none; }
+.labels3d .label3d { position: absolute; left: 0; top: 0; will-change: transform; }
 .label3d { color: #fff; font: 600 13px system-ui, sans-serif; white-space: nowrap; background: rgba(10, 14, 24, 0.7); padding: 2px 8px; border-radius: 8px; pointer-events: none; }
 
 .login { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 340px; padding: 20px; display: flex; flex-direction: column; gap: 10px; }
@@ -101,3 +112,6 @@ td input { width: 100%; padding: 4px 6px; }
 .lesson .answer { color: var(--ok); }
 .presenter { position: sticky; top: 0; z-index: 1; background: #1b2236; border: 1px solid var(--accent); border-radius: 12px; padding: 8px 10px; }
 .presenter p { font-size: 16px; margin: 4px 0 8px; }
+.prices { display: flex; gap: 4px; } .prices input { width: 64px; }
+code { font-size: 12px; background: rgba(255, 255, 255, 0.08); padding: 1px 4px; border-radius: 4px; }
+.pen-bar.panel { z-index: 12; } .wb-typing.panel { z-index: 11; } /* above notices and other panels */

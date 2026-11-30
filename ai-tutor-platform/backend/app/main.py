@@ -17,7 +17,7 @@ from .config import get_settings
 from .database import SessionLocal, get_db, init_db
 from .models import Course, User
 from .routers import admin, learn, workbench, ws_tutor
-from .services.model_router import unpriced_models
+from .services.model_router import router as model_router, unpriced_models
 from .security import Principal, client_key, current, hash_password, issue_token, limiter, verify_password
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -42,12 +42,19 @@ async def fail_interrupted_builds() -> None:
         await db.commit()
 
 
+async def check_pricing() -> None:
+    """Production refuses to run a model whose cost it can't compute: it would bypass institute budgets."""
+    async with SessionLocal() as db:
+        await model_router.refresh(db, max_age_s=0)
+    if settings.env == "production" and (missing := unpriced_models(model_router)):
+        raise RuntimeError("No price known for " + ", ".join(missing) + ": enter it in Admin -> Model routing "
+                           "(or TUTOR_PRICE_OVERRIDES), or switch the task to a priced model.")
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    if settings.env == "production" and (missing := unpriced_models()):
-        raise RuntimeError("No price known for " + ", ".join(missing) + ": their cost would bypass institute budgets. "
-                           "Add them to TUTOR_PRICE_OVERRIDES (USD per 1M tokens, or per_call for audio).")
     await init_db()
+    await check_pricing()
     await fail_interrupted_builds()
     await bootstrap_admin()
     yield

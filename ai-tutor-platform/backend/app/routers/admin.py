@@ -1,29 +1,28 @@
 """Platform admin: institutes and quotas, users, usage analytics + cache hit rate, model toggles, cache backup/clone."""
 from __future__ import annotations
 
-import os
+import re
 import uuid
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from datetime import datetime, timedelta, timezone
 
 import litellm
-from fastapi import APIRouter, Body, Depends, HTTPException, Query
+from fastapi import APIRouter, Body, Depends, HTTPException, Path, Query
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, EmailStr, Field, field_validator
+from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
 from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..config import DEFAULT_MODELS, get_settings
 from ..database import get_db
-from ..models import Course, Institute, ModelSetting, UsageEvent, User, VisualCache
+from ..models import Course, Institute, ModelSetting, ProviderKey, UsageEvent, User, VisualCache
 from ..security import Principal, current, hash_password
 from ..services import cache_librarian as lib
 from ..services.metering import month_spend
-from ..services.model_router import is_priced, router as model_router
+from ..services.model_router import PROVIDER_ENV, is_priced, router as model_router
+from ..services.secret_box import seal
 
 router = APIRouter(prefix="/admin", tags=["admin"])
-PROVIDER_KEYS = {"openai": "OPENAI_API_KEY", "anthropic": "ANTHROPIC_API_KEY", "gemini": "GEMINI_API_KEY",
-                 "deepseek": "DEEPSEEK_API_KEY", "openrouter": "OPENROUTER_API_KEY"}
 
 
 def _admin(p: Principal = Depends(current)) -> Principal:
@@ -141,65 +140,155 @@ async def usage(institute_id: uuid.UUID | None = None, days: int = Query(30, ge=
     }
 
 
-async def _effective(db: AsyncSession) -> dict[str, tuple[str, bool]]:
-    """Saved overrides from the database (source of truth across all API processes) over the defaults."""
-    rows = {r.task: (r.model, r.enabled) for r in (await db.execute(select(ModelSetting))).scalars()}
-    return {task: rows.get(task, (default, True)) for task, default in DEFAULT_MODELS.items()}
+async def _effective(db: AsyncSession) -> dict[str, ModelSetting]:
+    """Saved choices from the database (source of truth across all API processes) over the defaults."""
+    rows = {r.task: r for r in (await db.execute(select(ModelSetting))).scalars()}
+    models = get_settings().models
+    return {task: rows.get(task) or ModelSetting(task=task, model=models[task], enabled=True) for task in DEFAULT_MODELS}
+
+
+def _price(r: ModelSetting) -> dict:
+    return {"price_input": r.price_input, "price_output": r.price_output, "price_cached_input": r.price_cached_input,
+            "price_per_call": r.price_per_call}
 
 
 @router.get("/models")
 async def models(p: Principal = Depends(_admin), db: AsyncSession = Depends(get_db)) -> list[dict]:
-    return [{"task": t, "model": m, "default": DEFAULT_MODELS[t], "enabled": e} for t, (m, e) in (await _effective(db)).items()]
+    await model_router.refresh(db, max_age_s=0)
+    return [{"task": t, "model": r.model, "default": DEFAULT_MODELS[t], "enabled": r.enabled, **_price(r),
+             "priced": is_priced(r.model), "key_present": model_router.has_key(r.model)}
+            for t, r in (await _effective(db)).items()]
+
+
+Price = Field(None, ge=0, le=10_000)
 
 
 class ModelIn(BaseModel):
     model: str = Field(min_length=3, max_length=120, pattern=r"^[A-Za-z0-9._:/@-]+$")
     enabled: bool = True
+    price_input: float | None = Price          # USD per 1M input tokens
+    price_output: float | None = Price         # USD per 1M output tokens
+    price_cached_input: float | None = Price   # USD per 1M cached input tokens
+    price_per_call: float | None = Price       # USD per request (audio models)
+
+    @model_validator(mode="after")
+    def _complete_price(self) -> "ModelIn":
+        if (self.price_input is None) != (self.price_output is None) and self.price_per_call is None:
+            raise ValueError("Enter both the input and the output price (or a per-call price)")
+        return self
 
 
 @router.put("/models/{task}")
 async def set_model(task: str, body: ModelIn, p: Principal = Depends(_admin), db: AsyncSession = Depends(get_db)) -> dict:
     if task not in DEFAULT_MODELS:
         raise HTTPException(404, f"Unknown task; one of {sorted(DEFAULT_MODELS)}")
-    s = get_settings()
-    if s.env == "production" and not is_priced(body.model):
-        raise HTTPException(422, f"No price known for {body.model}; add it to TUTOR_PRICE_OVERRIDES so the budget can count it")
     row = await db.get(ModelSetting, task) or ModelSetting(task=task, model=body.model)
     row.model, row.enabled = body.model, body.enabled
+    row.price_input, row.price_output = body.price_input, body.price_output
+    row.price_cached_input, row.price_per_call = body.price_cached_input, body.price_per_call
+    has_price = body.price_per_call is not None or body.price_input is not None
+    await model_router.refresh(db, max_age_s=0)
+    if get_settings().env == "production" and body.enabled and not has_price and not is_priced(body.model):
+        raise HTTPException(422, f"No price known for {body.model}: enter its price so institute budgets count it")
     db.add(row)
     await db.commit()
     model_router._loaded_at = 0  # pick up immediately in this process
-    return {"task": task, "model": row.model, "enabled": row.enabled}
+    return {"task": task, "model": row.model, "enabled": row.enabled, **_price(row)}
+
+
+# ------------------------------------------------------------------------------ AI providers & keys
+PROVIDER_KINDS = sorted(PROVIDER_ENV)
+
+
+class ProviderIn(BaseModel):
+    kind: str = Field(description="LiteLLM provider the models are called through; 'openai' for any OpenAI-compatible API")
+    api_key: str | None = Field(None, max_length=500, description="Omit to keep the saved key")
+    api_base: str = Field("", max_length=300)
+
+    @field_validator("kind")
+    @classmethod
+    def _kind(cls, v: str) -> str:
+        if v not in PROVIDER_KINDS:
+            raise ValueError(f"kind must be one of {PROVIDER_KINDS}")
+        return v
+
+    @field_validator("api_key")
+    @classmethod
+    def _key(cls, v: str | None) -> str | None:
+        if v is not None and (not v.strip() or any(c.isspace() for c in v.strip())):
+            raise ValueError("Paste the key without spaces or line breaks")
+        return v.strip() if v else v
+
+    @field_validator("api_base")
+    @classmethod
+    def _base(cls, v: str) -> str:
+        if v and not re.fullmatch(r"https://[^\s/$.?#][^\s]*", v):
+            raise ValueError("api_base must be an https:// URL")
+        return v.rstrip("/")
+
+
+def _provider_out(k: ProviderKey) -> dict:
+    return {"name": k.name, "kind": k.kind, "api_base": k.api_base, "has_key": bool(k.api_key_enc),
+            "key_hint": k.key_hint, "updated_at": k.updated_at.isoformat() if k.updated_at else None}
+
+
+@router.get("/providers")
+async def providers(p: Principal = Depends(_admin), db: AsyncSession = Depends(get_db)) -> dict:
+    rows = (await db.execute(select(ProviderKey).order_by(ProviderKey.name))).scalars()
+    return {"kinds": PROVIDER_KINDS, "providers": [_provider_out(k) for k in rows]}
+
+
+@router.put("/providers/{name}")
+async def save_provider(body: ProviderIn, name: str = Path(pattern=r"^[a-z0-9][a-z0-9_-]{1,39}$"),
+                        p: Principal = Depends(_admin), db: AsyncSession = Depends(get_db)) -> dict:
+    """Model ids "name/model" are then called with this key. Keys are encrypted at rest and never returned."""
+    k = await db.get(ProviderKey, name) or ProviderKey(name=name, kind=body.kind)
+    k.kind, k.api_base = body.kind, body.api_base
+    if body.api_key:
+        k.api_key_enc, k.key_hint = seal(body.api_key), body.api_key[-4:]
+    db.add(k)
+    await db.commit()
+    model_router._loaded_at = 0
+    return _provider_out(k)
+
+
+@router.delete("/providers/{name}")
+async def delete_provider(name: str, p: Principal = Depends(_admin), db: AsyncSession = Depends(get_db)) -> dict:
+    k = await db.get(ProviderKey, name)
+    if k:
+        await db.delete(k)
+        await db.commit()
+        model_router._loaded_at = 0
+    return {"deleted": bool(k)}
 
 
 @router.post("/models/verify")
 async def verify_models(live: bool = False, p: Principal = Depends(_admin), db: AsyncSession = Depends(get_db)) -> list[dict]:
-    """Checks every configured model: known to LiteLLM's registry? provider key present? With live=true, makes the
-    smallest possible real call (costs a fraction of a cent) to prove the model id and key work."""
+    """Checks every configured model: priced? provider key present (admin panel or environment)? With live=true,
+    makes the smallest possible real call (a fraction of a cent) to prove the model id and key work."""
+    await model_router.refresh(db, max_age_s=0)
     out = []
-    for task, (model, _enabled) in (await _effective(db)).items():
-        provider = model.split("/", 1)[0]
-        try:
-            litellm.get_model_info(model)
-            known = True
-        except Exception:  # noqa: BLE001
-            known = False
-        entry = {"task": task, "model": model, "known_to_litellm": known,
-                 "key_present": bool(os.environ.get(PROVIDER_KEYS.get(provider, ""), "")), "live": None, "error": ""}
+    for task, r in (await _effective(db)).items():
+        call_model, kw = model_router.target(r.model)
+        entry = {"task": task, "model": r.model, "priced": is_priced(r.model), "key_present": model_router.has_key(r.model),
+                 "live": None, "error": ""}
         if live and entry["key_present"]:
             try:
                 if task == "embed":
-                    await litellm.aembedding(model=model, input=["ping"])
+                    await litellm.aembedding(model=call_model, input=["ping"], **kw)
                 elif task in ("tts", "stt"):
                     entry["error"] = "audio models are checked on first real use"
-                elif provider == "anthropic":
+                elif call_model.startswith("anthropic/"):
                     import anthropic
-                    await anthropic.AsyncAnthropic().models.retrieve(model.removeprefix("anthropic/"))
+                    await anthropic.AsyncAnthropic(api_key=kw.get("api_key"), base_url=kw.get("api_base")).models.retrieve(
+                        call_model.removeprefix("anthropic/"))
                 else:
-                    await litellm.acompletion(model=model, messages=[{"role": "user", "content": "ping"}], max_tokens=1)
+                    await litellm.acompletion(model=call_model, messages=[{"role": "user", "content": "ping"}],
+                                              max_tokens=1, **kw)
                 entry["live"] = entry["error"] == ""
-            except Exception as e:  # noqa: BLE001
-                entry["live"], entry["error"] = False, f"{type(e).__name__}: {str(e)[:200]}"
+            except Exception as e:  # noqa: BLE001 - shown to the admin, with the key scrubbed out
+                msg = str(e).replace(kw["api_key"], "***") if kw.get("api_key") else str(e)
+                entry["live"], entry["error"] = False, f"{type(e).__name__}: {msg[:200]}"
         out.append(entry)
     return out
 

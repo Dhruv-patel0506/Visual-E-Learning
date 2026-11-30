@@ -8,8 +8,15 @@ interface Usage {
   by_model: { task: string; model: string; calls: number; input_tokens: number; cached_input_tokens: number; output_tokens: number; cost_usd: number; unpriced_calls: number }[];
   cache: { entries: number; replays: number };
 }
-interface ModelRow { task: string; model: string; default: string; enabled: boolean }
-interface Verify { task: string; model: string; known_to_litellm: boolean; key_present: boolean; live: boolean | null; error: string }
+interface ModelRow { task: string; model: string; default: string; enabled: boolean; priced: boolean; key_present: boolean;
+  price_input: number | null; price_output: number | null; price_cached_input: number | null; price_per_call: number | null }
+interface Verify { task: string; model: string; priced: boolean; key_present: boolean; live: boolean | null; error: string }
+interface ProviderRow { name: string; kind: string; api_base: string; has_key: boolean; key_hint: string; updated_at: string | null }
+const TASK_LABEL: Record<string, string> = {
+  tutor: "Live tutor (teaching)", visual: "2D/3D overlay drawing", vision: "Screen understanding", course: "Course builder",
+  tts: "Narration voice", stt: "Speech to text", embed: "Search & cache embeddings",
+};
+const num = (v: string) => (v.trim() === "" ? null : Number(v));
 
 interface Props { api: Api; onClose: () => void }
 
@@ -21,6 +28,9 @@ export default function AdminDashboard({ api, onClose }: Props) {
   const [verify, setVerify] = useState<Verify[]>([]);
   const [msg, setMsg] = useState("");
   const [newName, setNewName] = useState("");
+  const [provs, setProvs] = useState<{ kinds: string[]; providers: ProviderRow[] }>({ kinds: [], providers: [] });
+  const [pdraft, setPdraft] = useState({ name: "", kind: "anthropic", api_key: "", api_base: "" });
+  const [prices, setPrices] = useState<Record<string, { in: string; out: string; call: string }>>({});
 
   const run = useCallback(async (fn: () => Promise<void>) => {
     setMsg("");
@@ -29,6 +39,7 @@ export default function AdminDashboard({ api, onClose }: Props) {
   const refresh = useCallback(() => run(async () => {
     setInsts(await api.get<Institute[]>("/admin/institutes"));
     setModels(await api.get<ModelRow[]>("/admin/models"));
+    setProvs(await api.get<{ kinds: string[]; providers: ProviderRow[] }>("/admin/providers"));
     setUsage(await api.get<Usage>(`/admin/usage${inst ? `?institute_id=${inst}` : ""}`));
   }), [api, inst, run]);
   useEffect(() => { void refresh(); }, [refresh]);
@@ -39,9 +50,19 @@ export default function AdminDashboard({ api, onClose }: Props) {
   });
   const toggleInst = (i: Institute) => run(async () => { await api.patch(`/admin/institutes/${i.id}`, { active: !i.active }); await refresh(); });
   const saveModel = (m: ModelRow, patch: Partial<ModelRow>) => run(async () => {
-    await api.put(`/admin/models/${m.task}`, { model: patch.model ?? m.model, enabled: patch.enabled ?? m.enabled });
+    const { task: _t, default: _d, priced: _p, key_present: _k, ...current } = m;
+    await api.put(`/admin/models/${m.task}`, { ...current, ...patch });
     await refresh();
   });
+  const saveProvider = () => run(async () => {
+    const { name, kind, api_key, api_base } = pdraft;
+    await api.put(`/admin/providers/${encodeURIComponent(name.trim().toLowerCase())}`,
+      { kind, api_base: api_base.trim(), api_key: api_key.trim() || null });
+    setPdraft({ name: "", kind: pdraft.kind, api_key: "", api_base: "" });
+    setMsg(`Saved ${name}. Route a task to it below as "${name.trim().toLowerCase()}/<model-id>".`);
+    await refresh();
+  });
+  const deleteProvider = (name: string) => run(async () => { await api.del(`/admin/providers/${name}`); await refresh(); });
   const exportCache = () => run(async () => {
     if (!inst) throw new Error("Choose an institute first");
     const data = await api.get<unknown>(`/admin/cache/export?institute_id=${inst}`);
@@ -91,17 +112,55 @@ export default function AdminDashboard({ api, onClose }: Props) {
           </tbody></table>
         </>}
 
+        <h3>AI providers &amp; keys</h3>
+        <p className="muted">Keys are encrypted on the server and never shown again (only their last 4 characters). A model id
+          <code> name/model</code> is called with the key saved under <code>name</code>. For any OpenAI-compatible API (for
+          example a 3D generation service) choose kind <b>openai</b> and set its base URL.</p>
+        <table><thead><tr><th>Name</th><th>Kind</th><th>Key</th><th>Base URL</th><th /></tr></thead><tbody>
+          {provs.providers.map((pv) => <tr key={pv.name}><td>{pv.name}</td><td>{pv.kind}</td>
+            <td>{pv.has_key ? `••••${pv.key_hint}` : "none"}</td><td>{pv.api_base || "default"}</td>
+            <td><button className="btn ghost" onClick={() => setPdraft({ name: pv.name, kind: pv.kind, api_key: "", api_base: pv.api_base })}>Edit</button>
+              <button className="btn ghost" onClick={() => void deleteProvider(pv.name)}>Remove</button></td></tr>)}
+        </tbody></table>
+        <div className="row">
+          <input value={pdraft.name} onChange={(e) => setPdraft({ ...pdraft, name: e.target.value })} placeholder="name, e.g. anthropic" aria-label="Provider name" />
+          <select value={pdraft.kind} onChange={(e) => setPdraft({ ...pdraft, kind: e.target.value })} aria-label="Provider kind">
+            {provs.kinds.map((k) => <option key={k} value={k}>{k}</option>)}
+          </select>
+          <input type="password" autoComplete="off" value={pdraft.api_key} onChange={(e) => setPdraft({ ...pdraft, api_key: e.target.value })}
+            placeholder={provs.providers.some((p) => p.name === pdraft.name) ? "API key (blank = keep)" : "API key"} aria-label="API key" />
+          <input value={pdraft.api_base} onChange={(e) => setPdraft({ ...pdraft, api_base: e.target.value })} placeholder="https://… (optional)" aria-label="Base URL" />
+          <button className="btn" disabled={!/^[a-z0-9][a-z0-9_-]{1,39}$/.test(pdraft.name.trim().toLowerCase())} onClick={() => void saveProvider()}>Save</button>
+        </div>
+
         <h3>Model routing</h3>
-        <table><thead><tr><th>Task</th><th>Model</th><th>On</th></tr></thead><tbody>
-          {models.map((m) => <tr key={m.task}><td>{m.task}</td>
-            <td><input defaultValue={m.model} onBlur={(e) => e.target.value !== m.model && void saveModel(m, { model: e.target.value })} /></td>
+        <p className="muted">Prices are USD per 1M tokens (or per call for audio). Enter them for models the system can't price,
+          so institute budgets still count every call.</p>
+        <table><thead><tr><th>Task</th><th>Model</th><th>$ in / out / per call</th><th>Status</th><th>On</th></tr></thead><tbody>
+          {models.map((m) => <tr key={m.task}><td>{TASK_LABEL[m.task] ?? m.task}</td>
+            <td><input defaultValue={m.model} aria-label={`${m.task} model`}
+              onBlur={(e) => e.target.value !== m.model && void saveModel(m, { model: e.target.value })} /></td>
+            <td className="prices">{(() => {
+              const d = prices[m.task] ?? { in: String(m.price_input ?? ""), out: String(m.price_output ?? ""), call: String(m.price_per_call ?? "") };
+              const set = (k: "in" | "out" | "call", v: string) => setPrices({ ...prices, [m.task]: { ...d, [k]: v } });
+              const complete = d.call.trim() !== "" || (d.in.trim() !== "") === (d.out.trim() !== "");
+              return <>
+                <input value={d.in} onChange={(e) => set("in", e.target.value)} placeholder="in" aria-label={`${m.task} input price`} inputMode="decimal" />
+                <input value={d.out} onChange={(e) => set("out", e.target.value)} placeholder="out" aria-label={`${m.task} output price`} inputMode="decimal" />
+                <input value={d.call} onChange={(e) => set("call", e.target.value)} placeholder="call" aria-label={`${m.task} price per call`} inputMode="decimal" />
+                {prices[m.task] && <button className="icon" disabled={!complete} title={complete ? "Save prices" : "Enter both in and out"}
+                  onClick={() => void saveModel(m, { price_input: num(d.in), price_output: num(d.out), price_per_call: num(d.call) })
+                    .then(() => setPrices(({ [m.task]: _done, ...rest }) => rest))}>✓</button>}
+              </>;
+            })()}</td>
+            <td>{m.key_present ? "🔑" : <span title="No key: add one above">⚠ no key</span>} {m.priced ? "" : <span title="Enter a price">⚠ no price</span>}</td>
             <td><input type="checkbox" checked={m.enabled} onChange={(e) => void saveModel(m, { enabled: e.target.checked })} /></td></tr>)}
         </tbody></table>
         <div className="row">
           <button className="btn ghost" onClick={() => void run(async () => setVerify(await api.post<Verify[]>("/admin/models/verify")))}>Check models</button>
           <button className="btn ghost" onClick={() => void run(async () => setVerify(await api.post<Verify[]>("/admin/models/verify?live=true")))}>Live check (tiny cost)</button>
         </div>
-        {verify.map((v) => <p key={v.task} className="muted">{v.task}: {v.model} — {v.known_to_litellm ? "known" : "unknown to LiteLLM"},
+        {verify.map((v) => <p key={v.task} className="muted">{TASK_LABEL[v.task] ?? v.task}: {v.model} — {v.priced ? "priced" : "no price"},
           key {v.key_present ? "present" : "missing"}{v.live === null ? "" : v.live ? ", live ✓" : `, live ✗ ${v.error}`}</p>)}
 
         <h3>Visual library backup / clone</h3>

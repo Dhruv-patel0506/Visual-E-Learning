@@ -15,7 +15,17 @@ desktop/   Electron + React + TypeScript overlay: OverlayCanvas2D (perfect-freeh
 
 ## Three panels: admin, teacher, student
 
-- **Admin**: institutes, monthly AI budgets (in each institute's time zone), usage and cache hit rate, model routing.
+- **Admin**: institutes, monthly AI budgets (in each institute's time zone), usage and cache hit rate, and
+  **AI providers & keys** plus **Model routing**. Nothing about models is hardcoded:
+  - Paste each provider's API key in the admin panel. It is encrypted with `TUTOR_SECRETS_KEY` and only its last 4
+    characters are ever shown again.
+  - Pick the model for each job: live tutor, 2D/3D overlay, screen understanding, course builder, voice,
+    speech-to-text, embeddings. A model id `name/model` uses the key saved under `name`.
+  - Any OpenAI-compatible service (for example a 3D generation API) works: kind `openai` plus its base URL.
+  - Enter a price for models the system can't price, so budgets count them. **Live check** proves each key and
+    model with a tiny call.
+  - Changes reach every API process within 30 seconds. Environment variables (`ANTHROPIC_API_KEY`, ...) are only
+    a fallback.
 - **Teacher (Workbench)**: upload lectures; the course and its topics come from what the lectures actually taught,
   marked *in depth* or *mentioned*. Then:
   - **I teach**: tick only the topics you teach (in-depth ones start ticked).
@@ -83,8 +93,17 @@ npm run dist:win      # NSIS installer in desktop/release (run on Windows)
 | Hotkey | Action |
 |---|---|
 | Alt+Space | Capture the screen and ask about it |
-| Alt+D (or ✎) | Whiteboard over any app: colours, pen sizes, stylus pressure, Ctrl+Z undo |
-| Alt+C | Clear ink and stop the current answer |
+| Alt+D (or ✎) | Whiteboard over any app and over the 3D view |
+| Alt+C | Clear your ink (undoable); the answer and the 3D view stay |
+
+**Whiteboard tools:**
+- **Drawing:** pen (P, real stylus pressure), highlighter (H), hand-drawn arrow (A), box (B) and circle (O),
+  text notes (T), eraser (E).
+- **Editing:** undo and redo (Ctrl+Z, Ctrl+Shift+Z).
+- **Background:** over your screen, a blackboard or a whiteboard.
+- **✋ (M)** passes the mouse to the 3D view, so you can rotate the model while your notes stay on screen.
+- Notes stay after you press Done, until cleared. The 3D view stays until you close it or a new 3D scene
+  replaces it.
 
 ## Learning phases
 `FOUNDATION` (intuition first), `GUIDED_PRACTICE` (coach, don't lecture), `MARKET_CAPSTONE` (industry projects).

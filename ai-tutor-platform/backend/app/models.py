@@ -198,9 +198,28 @@ class UsageEvent(Base):
 
 
 class ModelSetting(Base):
-    """Admin overrides: per task model id and on/off switch (e.g. disable 3D scenes to save cost)."""
+    """Admin overrides: per task model id, on/off switch (e.g. disable 3D scenes to save cost) and, for models
+    LiteLLM can't price, the price (USD per 1M tokens, or per call for audio) so budgets still count them."""
 
     __tablename__ = "model_settings"
     task: Mapped[str] = mapped_column(String(20), primary_key=True)
     model: Mapped[str] = mapped_column(String(120))
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    price_input: Mapped[float | None] = mapped_column(Float, nullable=True)
+    price_output: Mapped[float | None] = mapped_column(Float, nullable=True)
+    price_cached_input: Mapped[float | None] = mapped_column(Float, nullable=True)
+    price_per_call: Mapped[float | None] = mapped_column(Float, nullable=True)
+
+
+class ProviderKey(Base):
+    """AI provider credentials entered in the admin panel. A model id "name/model" is called through this row:
+    LiteLLM provider `kind`, the decrypted key and optional `api_base` (any OpenAI-compatible endpoint works with
+    kind "openai"). The key is encrypted at rest and never returned to any client, only its last 4 characters."""
+
+    __tablename__ = "provider_keys"
+    name: Mapped[str] = mapped_column(String(40), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(40))
+    api_key_enc: Mapped[str] = mapped_column(Text, default="")
+    key_hint: Mapped[str] = mapped_column(String(12), default="")
+    api_base: Mapped[str] = mapped_column(String(300), default="")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now)

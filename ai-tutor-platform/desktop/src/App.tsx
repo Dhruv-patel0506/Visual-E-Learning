@@ -8,8 +8,10 @@ import OverlayCanvas2D from "./components/OverlayCanvas2D";
 import StudentPanel from "./components/StudentPanel";
 import TeacherWorkbench from "./components/TeacherWorkbench";
 import TutorHUD, { type Panel } from "./components/TutorHUD";
+import Whiteboard from "./components/Whiteboard";
 import { useAudioSync } from "./hooks/useAudioSync";
 import { useWebSocketTutor } from "./hooks/useWebSocketTutor";
+import type { Scene3D } from "./types/visualSchema";
 
 /** Keeps a WebGL failure (old GPU, remote desktop) from taking down the 2D tutor. */
 class Only3D extends Component<{ children: ReactNode; resetKey: string }, { failed: string; key: string }> {
@@ -79,7 +81,7 @@ export default function App() {
   const [drawMode, setDrawMode] = useState(false);
   const [clearToken, setClearToken] = useState(0);
   const [focusToken, setFocusToken] = useState(0);
-  const [hide3d, setHide3d] = useState(false);
+  const [shown3d, setShown3d] = useState<{ scene: Scene3D; title: string } | null>(null);
   const [courses, setCourses] = useState<{ id: string; title: string }[]>([]);
   const [courseId, setCourseId] = useState("");
   const [notice, setNotice] = useState("");
@@ -108,7 +110,7 @@ export default function App() {
   // Students: only their enrolled courses (and they must pick one). Teachers: every course of the institute.
   const isStudent = session?.role === "student";
   useEffect(() => {
-    if (!api || !session) return;
+    if (!api || !session || session.role === "admin") return; // platform admins have no institute courses
     api.get<{ id: string; title: string }[]>(isStudent ? "/learn/courses" : "/workbench/courses")
       .then((list) => {
         setCourses(list);
@@ -143,13 +145,18 @@ export default function App() {
     const off = window.tutor.onHotkey((k) => {
       if (k === "ask") setFocusToken((t) => t + 1);
       if (k === "draw") setDrawMode((d) => !d);
-      if (k === "clear") { setClearToken((t) => t + 1); tutor.cancel(); }
+      if (k === "clear") setClearToken((t) => t + 1); // clears ink only; the answer and 3D view stay
     });
     window.tutor.onHotkeysFailed((keys) => setNotice(`Hotkeys taken by another app: ${keys.join(", ")}`));
     return off;
   }, [tutor]);
   useEffect(() => { if (focusToken) void window.tutor.setInteractive(true); }, [focusToken]);
-  useEffect(() => { setHide3d(false); }, [run?.requestId]);
+
+  useEffect(() => { // notices dismiss themselves so they never sit on top of the whiteboard tools for long
+    if (!notice) return;
+    const t = setTimeout(() => setNotice(""), 10_000);
+    return () => clearTimeout(t);
+  }, [notice]);
 
   const transcribe = useCallback(async (audio: Blob) => {
     if (!api) return "";
@@ -161,6 +168,13 @@ export default function App() {
 
   const signOut = async () => { await window.tutor.setToken(null); tutor.cancel(); setPanel(""); setSession(null); };
 
+  // The 3D view keeps the latest scene up to the current step, and stays (for teaching, annotating, rotating)
+  // until closed or replaced by a newer scene, even after the answer ends or the next question has none.
+  const scene = (run?.steps ?? []).slice(0, sync.current + 1).reverse().find((s) => s.scene3d)?.scene3d ?? null;
+  const title = run?.conceptTitle ?? "";
+  useEffect(() => { if (scene) setShown3d({ scene, title }); }, [scene, title]);
+  const latest3d = [...(run?.steps ?? [])].reverse().find((s) => s.scene3d)?.scene3d ?? null; // for "◆ 3D" after closing
+
   if (!ready) return null;
   if (!session || !api) {
     return <Login server={server}
@@ -171,20 +185,19 @@ export default function App() {
       }} />;
   }
 
-  // The 3D panel shows the latest scene at or before the current step.
-  const scene = (run?.steps ?? []).slice(0, sync.current + 1).reverse().find((s) => s.scene3d)?.scene3d ?? null;
   return (
     <>
-      <OverlayCanvas2D steps={run?.steps ?? []} current={sync.current} elapsed={sync.elapsed} targets={run?.targets ?? []}
-        drawMode={drawMode} clearToken={clearToken} onDrawDone={() => setDrawMode(false)} />
-      {!hide3d && <Only3D resetKey={run?.requestId ?? ""}><Floating3DViewer scene={scene} elapsed={sync.elapsed} title={run?.conceptTitle ?? ""}
-        onClose={() => { setHide3d(true); }} /></Only3D>}
+      <OverlayCanvas2D steps={run?.steps ?? []} current={sync.current} elapsed={sync.elapsed} targets={run?.targets ?? []} />
+      {shown3d && <Only3D resetKey={run?.requestId ?? ""}><Floating3DViewer scene={shown3d.scene} elapsed={sync.elapsed}
+        title={shown3d.title} onClose={() => setShown3d(null)} /></Only3D>}
+      <Whiteboard active={drawMode} clearToken={clearToken} onDone={() => setDrawMode(false)} />
       <TutorHUD connected={tutor.connected} email={session.email} role={session.role} run={run} current={sync.current}
         playing={sync.playing} focusToken={focusToken} courses={courses} courseId={courseId} onCourse={setCourseId}
         onAsk={(t, s) => void ask(t, s)} onTranscribe={transcribe} onCancel={tutor.cancel}
         controls={{ play: sync.play, pause: sync.pause, goto: sync.goto, replay: sync.replay }}
         onOpen={(p) => setPanel((cur) => (cur === p ? "" : p))} onSignOut={() => void signOut()}
-        onDraw={() => setDrawMode((d) => !d)} />
+        onDraw={() => setDrawMode((d) => !d)}
+        onShow3d={latest3d && !shown3d ? () => setShown3d({ scene: latest3d, title: run?.conceptTitle ?? "" }) : undefined} />
       {notice && <div className="notice panel">
         {notice}<button className="icon" onClick={() => { setNotice(""); }} aria-label="Dismiss">✕</button></div>}
       {panel === "workbench" && <TeacherWorkbench api={api} onClose={() => { setPanel(""); }}

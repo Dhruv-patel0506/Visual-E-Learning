@@ -1,15 +1,13 @@
-// Transparent full-screen canvas. Two layers:
-//  1. AI layer (SVG + KaTeX): streamed canvas_actions drawn as natural ink strokes (perfect-freehand) that
-//     "write themselves" in sync with the narration clock (elapsed ms from useAudioSync).
-//  2. Whiteboard: the teacher's own pen (pressure-aware, perfect-freehand) over any app when draw mode is on (Alt+D).
+// AI layer (SVG + KaTeX) of the transparent overlay: streamed canvas_actions drawn as natural ink strokes that
+// "write themselves" in sync with the narration clock (elapsed ms from useAudioSync). The teacher's own drawing
+// lives in Whiteboard.tsx, above this layer and the 3D view.
 import katex from "katex";
 import "katex/dist/katex.min.css";
-import { getStroke } from "perfect-freehand";
-import { useEffect, useMemo, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { arrowHead, diamond, ellipse, line, rect, seeded, strokePath, type Pt } from "../ink";
 import type { LocatedTarget } from "../hooks/useWebSocketTutor";
 import type { TimelineStep } from "../types/visualSchema";
 
-type Pt = [number, number];
 type Action = TimelineStep["canvas_actions"] extends (infer A)[] | undefined ? A : never;
 
 const PALETTE: Record<string, string> = {
@@ -17,61 +15,6 @@ const PALETTE: Record<string, string> = {
   violet: "#a78bfa", yellow: "#ffe066", white: "#ffffff",
 };
 const DRAW_MS = 700; // how long one stroke takes to "write"
-
-function seeded(id: string) {
-  let h = 2166136261;
-  for (const c of id) h = Math.imul(h ^ c.charCodeAt(0), 16777619);
-  return () => { h = Math.imul(h ^ (h >>> 15), 2246822507); h = Math.imul(h ^ (h >>> 13), 3266489909); return ((h ^= h >>> 16) >>> 0) / 4294967296; };
-}
-
-function line(a: Pt, b: Pt, rnd: () => number, n = 24): Pt[] {
-  const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
-  const nx = -(b[1] - a[1]) / (len || 1), ny = (b[0] - a[0]) / (len || 1);
-  const bow = (rnd() - 0.5) * Math.min(18, len * 0.04);
-  return Array.from({ length: n }, (_, i) => {
-    const t = i / (n - 1), s = Math.sin(Math.PI * t) * bow;
-    return [a[0] + (b[0] - a[0]) * t + nx * s, a[1] + (b[1] - a[1]) * t + ny * s] as Pt;
-  });
-}
-
-function ellipse(x: number, y: number, w: number, h: number, rnd: () => number): Pt[] {
-  const cx = x + w / 2, cy = y + h / 2, start = rnd() * Math.PI * 2;
-  return Array.from({ length: 64 }, (_, i) => {
-    const t = start + (i / 63) * Math.PI * 2.12; // slight overshoot, like a real pen
-    const wob = 1 + (rnd() - 0.5) * 0.04;
-    return [cx + (w / 2 + 6) * Math.cos(t) * wob, cy + (h / 2 + 6) * Math.sin(t) * wob] as Pt;
-  });
-}
-
-function rect(x: number, y: number, w: number, h: number, rnd: () => number): Pt[] {
-  return [[x, y], [x + w, y], [x + w, y + h], [x, y + h], [x, y + 2]].flatMap((p, i, a) =>
-    i === 0 ? [] : line(a[i - 1] as Pt, p as Pt, rnd, 10));
-}
-
-function diamond(cx: number, cy: number, w: number, h: number, rnd: () => number): Pt[] {
-  const p: Pt[] = [[cx, cy - h / 2], [cx + w / 2, cy], [cx, cy + h / 2], [cx - w / 2, cy], [cx, cy - h / 2]];
-  return p.flatMap((q, i) => (i === 0 ? [] : line(p[i - 1], q, rnd, 10)));
-}
-
-function arrowHead(from: Pt, to: Pt): Pt[][] {
-  const ang = Math.atan2(to[1] - from[1], to[0] - from[0]), L = 16;
-  return [-0.45, 0.45].map((d) => [to, [to[0] - L * Math.cos(ang + d), to[1] - L * Math.sin(ang + d)] as Pt]);
-}
-
-function strokePath(points: Pt[], progress: number, size = 5): string {
-  const n = Math.max(2, Math.ceil(points.length * Math.min(1, progress)));
-  return outlinePath(getStroke(points.slice(0, n), { size, thinning: 0.45, smoothing: 0.6, streamline: 0.4, last: progress >= 1 }));
-}
-
-function outlinePath(outline: number[][]): string {
-  if (!outline.length) return "";
-  const d = outline.reduce((acc, [x0, y0], i, arr) => {
-    const [x1, y1] = arr[(i + 1) % arr.length];
-    acc.push(x0, y0, (x0 + x1) / 2, (y0 + y1) / 2);
-    return acc;
-  }, ["M", ...outline[0], "Q"] as (string | number)[]);
-  return d.join(" ") + " Z";
-}
 
 function Ink({ points, progress, color, size }: { points: Pt[]; progress: number; color: string; size?: number }) {
   if (progress <= 0) return null;
@@ -88,62 +31,9 @@ interface Props {
   current: number;
   elapsed: number;
   targets: LocatedTarget[];
-  drawMode: boolean;
-  clearToken: number;
-  onDrawDone: () => void;
 }
 
-const PENS = ["#ffe066", "#ff5a6e", "#5aa9ff", "#3ddc97", "#ffffff"];
-interface Stroke { color: string; size: number; pts: number[][]; pen: boolean }
-
-/** The teacher's whiteboard over any app: draw with mouse, touch or pen (real pressure on a stylus). */
-function Whiteboard({ active, clearToken, onDone }: { active: boolean; clearToken: number; onDone: () => void }) {
-  const [strokes, setStrokes] = useState<Stroke[]>([]);
-  const [live, setLive] = useState<Stroke | null>(null);
-  const [color, setColor] = useState(PENS[0]);
-  const [width, setWidth] = useState(6);
-  useEffect(() => { if (clearToken) setStrokes([]); }, [clearToken]);
-  useEffect(() => {
-    if (!active) return;
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") setStrokes((s) => s.slice(0, -1));
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [active]);
-  const point = (e: ReactPointerEvent) => [e.clientX, e.clientY, e.pressure || 0.5];
-  const path = (s: Stroke, last: boolean) => outlinePath(getStroke(s.pts, {
-    size: s.size, thinning: 0.55, smoothing: 0.5, streamline: 0.45, simulatePressure: !s.pen, last }));
-  return (
-    <>
-      <svg className={`annotate ${active ? "on" : ""}`} width="100%" height="100%"
-        onPointerDown={(e) => {
-          if (!active || e.button !== 0) return;
-          e.currentTarget.setPointerCapture(e.pointerId);
-          setLive({ color, size: width, pts: [point(e)], pen: e.pointerType === "pen" });
-        }}
-        onPointerMove={(e) => live && setLive({ ...live, pts: [...live.pts, point(e)] })}
-        onPointerUp={() => { if (live) setStrokes((s) => [...s, live]); setLive(null); }}>
-        {strokes.map((s, i) => <path key={i} d={path(s, true)} fill={s.color} />)}
-        {live && <path d={path(live, false)} fill={live.color} />}
-      </svg>
-      {active && (
-        <div className="pen-bar panel" role="toolbar" aria-label="Whiteboard">
-          {PENS.map((c) => <button key={c} className={`swatch ${c === color ? "on" : ""}`} style={{ background: c }}
-            onClick={() => setColor(c)} aria-label={`Pen colour ${c}`} />)}
-          <select value={width} onChange={(e) => setWidth(Number(e.target.value))} aria-label="Pen size">
-            <option value={3}>Fine</option><option value={6}>Medium</option><option value={12}>Marker</option>
-          </select>
-          <button className="icon" onClick={() => setStrokes((s) => s.slice(0, -1))} title="Undo (Ctrl+Z)">↶</button>
-          <button className="icon" onClick={() => setStrokes([])} title="Clear (Alt+C)">🗑</button>
-          <button className="btn" onClick={onDone}>Done (Alt+D)</button>
-        </div>
-      )}
-    </>
-  );
-}
-
-export default function OverlayCanvas2D({ steps, current, elapsed, targets, drawMode, clearToken, onDrawDone }: Props) {
+export default function OverlayCanvas2D({ steps, current, elapsed, targets }: Props) {
   const [size, setSize] = useState({ w: window.innerWidth, h: window.innerHeight });
   useEffect(() => {
     const on = () => setSize({ w: window.innerWidth, h: window.innerHeight });
@@ -237,7 +127,6 @@ export default function OverlayCanvas2D({ steps, current, elapsed, targets, draw
         <div key={l.key} className={`latex latex-${l.size}`} style={{ left: l.at[0], top: l.at[1], color: l.color, opacity: l.opacity }}
           dangerouslySetInnerHTML={{ __html: l.html }} />
       ))}
-      <Whiteboard active={drawMode} clearToken={clearToken} onDone={onDrawDone} />
     </div>
   );
 }

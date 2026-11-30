@@ -353,6 +353,48 @@ def test_admin_usage_models_and_cache_clone(client, fake_router):
     assert ev[0]["type"] == "cache_hit"  # cloned library serves the other institute for free
 
 
+def test_admin_saves_provider_keys_encrypted_and_routes_models(client):
+    from app.models import ModelSetting, ProviderKey
+    from app.services.model_router import router as real_router, unpriced_models
+    h = {"Authorization": f"Bearer {token(client, 'owner@test.dev', 'owner-password-123')}"}
+    teacher = {"Authorization": f"Bearer {token(client, 't@alpha.dev')}"}
+    body = {"kind": "openai", "api_key": "sk-3d-secret-9876", "api_base": "https://3d.example.com/v1"}
+    assert client.put("/admin/providers/studio3d", headers=teacher, json=body).status_code == 403
+    assert client.put("/admin/providers/studio3d", headers=h, json={**body, "api_base": "http://x"}).status_code == 422
+    assert client.put("/admin/providers/Bad Name", headers=h, json=body).status_code == 422
+    saved = client.put("/admin/providers/studio3d", headers=h, json=body).json()
+    assert saved["key_hint"] == "9876" and "api_key" not in saved and "sk-3d" not in json.dumps(saved)
+    listed = client.get("/admin/providers", headers=h).json()
+    assert "sk-3d-secret" not in json.dumps(listed) and "openai" in listed["kinds"]
+
+    async def stored():
+        async with SessionLocal() as db:
+            return (await db.get(ProviderKey, "studio3d")).api_key_enc
+    assert "sk-3d-secret" not in run(stored())  # encrypted at rest
+
+    # route the 3D/visual task to the new provider; LiteLLM can't price it, so the admin enters the price
+    half = client.put("/admin/models/visual", headers=h, json={"model": "studio3d/scene-pro", "price_input": 1.5})
+    assert half.status_code == 422  # output tokens would be free
+    r = client.put("/admin/models/visual", headers=h, json={"model": "studio3d/scene-pro", "enabled": True,
+                                                            "price_input": 1.5, "price_output": 6.0}).json()
+    assert r["price_output"] == 6.0
+    row = next(m for m in client.get("/admin/models", headers=h).json() if m["task"] == "visual")
+    assert row["model"] == "studio3d/scene-pro" and row["priced"] and row["key_present"]
+    assert real_router.target("studio3d/scene-pro") == (
+        "openai/scene-pro", {"api_key": "sk-3d-secret-9876", "api_base": "https://3d.example.com/v1"})
+    assert not any(m.startswith("visual=") for m in unpriced_models(real_router))
+    # keep the key when the admin edits only the base URL
+    client.put("/admin/providers/studio3d", headers=h, json={"kind": "openai", "api_base": "https://3d2.example.com/v1"})
+    assert run(stored()) and client.get("/admin/providers", headers=h).json()["providers"][0]["key_hint"] == "9876"
+
+    async def reset():
+        async with SessionLocal() as db:
+            await db.delete(await db.get(ModelSetting, "visual"))
+            await db.commit()
+    run(reset())
+    assert client.delete("/admin/providers/studio3d", headers=h).json()["deleted"] is True
+
+
 # ----------------------------------------------------------------------------- pure helpers
 def test_map_box_handles_dpi_and_swapped_edges():
     dip, phys = map_box([500, 900, 100, 100], width=1280, height=720, scale_factor=1.25)
@@ -399,6 +441,19 @@ def test_partial_model_override_keeps_other_tasks(monkeypatch):
     monkeypatch.setenv("TUTOR_MODELS", '{"tutr": "x/y"}')
     with pytest.raises(ValidationError):
         Settings()
+
+
+def test_bad_secrets_key_is_refused_at_startup(monkeypatch):
+    from app.config import Settings, get_settings
+    monkeypatch.setenv("TUTOR_SECRETS_KEY", "mysecret")
+    get_settings.cache_clear()
+    try:
+        with pytest.raises(RuntimeError, match="TUTOR_SECRETS_KEY"):
+            get_settings()
+    finally:
+        monkeypatch.delenv("TUTOR_SECRETS_KEY")
+        get_settings.cache_clear()
+    assert Settings().secrets_key == ""
 
 
 def test_migrations_match_models():
