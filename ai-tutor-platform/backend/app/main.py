@@ -88,6 +88,13 @@ async def me(p: Principal = Depends(current)) -> dict:
             "institute_id": str(p.institute_id) if p.institute_id else None}
 
 
+@app.get("/")
+async def root() -> dict:
+    """The bare address: say what this is (it is an API, not a website)."""
+    return {"service": "AI Tutor server", "status": "running",
+            "how_to_use": "Enter this address as 'Server' on the AI Tutor desktop app's sign-in screen."}
+
+
 @app.get("/health")
 async def health() -> dict:
     return {"ok": True}
