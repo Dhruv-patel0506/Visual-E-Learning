@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { Api } from "../api";
 
-interface Institute { id: string; name: string; active: boolean; monthly_budget_usd: number; month_spend_usd: number }
+interface Institute { id: string; name: string; active: boolean; monthly_budget_usd: number; month_spend_usd: number; timezone: string }
 interface Usage {
   answers: number; cache_hits: number; cache_hit_rate: number | null; total_cost_usd: number; unpriced_calls: number;
   by_model: { task: string; model: string; calls: number; input_tokens: number; cached_input_tokens: number; output_tokens: number; cost_usd: number; unpriced_calls: number }[];
@@ -63,11 +63,13 @@ export default function AdminDashboard({ api, onClose }: Props) {
       {msg && <div className="err">{msg}</div>}
       <div className="wb-body">
         <h3>Institutes & monthly AI budgets</h3>
-        <table><thead><tr><th>Institute</th><th>Spend</th><th>Budget $</th><th /></tr></thead><tbody>
+        <table><thead><tr><th>Institute</th><th>Spend</th><th>Budget $</th><th>Budget month time zone</th><th /></tr></thead><tbody>
           {insts.map((i) => <tr key={i.id}>
             <td><button className="link" onClick={() => setInst(i.id)}>{i.name}</button></td>
             <td>${i.month_spend_usd.toFixed(2)}</td>
             <td><input type="number" min={0} defaultValue={i.monthly_budget_usd} onBlur={(e) => void saveBudget(i, e.target.value)} /></td>
+            <td><input defaultValue={i.timezone} aria-label="Time zone" onBlur={(e) => e.target.value !== i.timezone
+              && void run(async () => { await api.patch(`/admin/institutes/${i.id}`, { timezone: e.target.value }); await refresh(); })} /></td>
             <td><button className="btn ghost" onClick={() => void toggleInst(i)}>{i.active ? "Suspend" : "Activate"}</button></td>
           </tr>)}
         </tbody></table>

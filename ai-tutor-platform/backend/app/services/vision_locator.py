@@ -9,8 +9,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from ..schemas import ScreenLocate
-from .model_router import Router, Usage
 
 
 @dataclass(frozen=True)
@@ -32,6 +30,3 @@ def map_box(box: list[int], *, width: float, height: float, scale_factor: float 
     phys = Rect(dip.x * scale_factor, dip.y * scale_factor, dip.width * scale_factor, dip.height * scale_factor)
     return dip, phys
 
-
-async def locate(router: Router, question: str, screenshot_webp_b64: str) -> tuple[ScreenLocate, Usage]:
-    return await router.locate(question, screenshot_webp_b64)

@@ -5,8 +5,9 @@ import { Api } from "./api";
 import AdminDashboard from "./components/AdminDashboard";
 import Floating3DViewer from "./components/Floating3DViewer";
 import OverlayCanvas2D from "./components/OverlayCanvas2D";
+import StudentPanel from "./components/StudentPanel";
 import TeacherWorkbench from "./components/TeacherWorkbench";
-import TutorHUD from "./components/TutorHUD";
+import TutorHUD, { type Panel } from "./components/TutorHUD";
 import { useAudioSync } from "./hooks/useAudioSync";
 import { useWebSocketTutor } from "./hooks/useWebSocketTutor";
 
@@ -74,7 +75,7 @@ export default function App() {
   const [server, setServer] = useState("");
   const [session, setSession] = useState<Session | null>(null);
   const [ready, setReady] = useState(false);
-  const [panel, setPanel] = useState<"" | "workbench" | "admin">("");
+  const [panel, setPanel] = useState<"" | Panel>("");
   const [drawMode, setDrawMode] = useState(false);
   const [clearToken, setClearToken] = useState(0);
   const [focusToken, setFocusToken] = useState(0);
@@ -104,10 +105,17 @@ export default function App() {
     })();
   }, []);
 
+  // Students: only their enrolled courses (and they must pick one). Teachers: every course of the institute.
+  const isStudent = session?.role === "student";
   useEffect(() => {
     if (!api || !session) return;
-    api.get<{ id: string; title: string }[]>("/workbench/courses").then(setCourses).catch(() => setCourses([]));
-  }, [api, session, panel]);
+    api.get<{ id: string; title: string }[]>(isStudent ? "/learn/courses" : "/workbench/courses")
+      .then((list) => {
+        setCourses(list);
+        if (isStudent) setCourseId((cur) => (list.some((c) => c.id === cur) ? cur : list[0]?.id ?? ""));
+      })
+      .catch(() => setCourses([]));
+  }, [api, session, panel, isStudent]);
 
   // Click-through unless the pointer is over a panel or drawing. With forward:true the OS still sends us
   // mouse-move while click-through, so hit-testing here is enough (and survives panels unmounting).
@@ -168,21 +176,24 @@ export default function App() {
   return (
     <>
       <OverlayCanvas2D steps={run?.steps ?? []} current={sync.current} elapsed={sync.elapsed} targets={run?.targets ?? []}
-        drawMode={drawMode} clearToken={clearToken} />
+        drawMode={drawMode} clearToken={clearToken} onDrawDone={() => setDrawMode(false)} />
       {!hide3d && <Only3D resetKey={run?.requestId ?? ""}><Floating3DViewer scene={scene} elapsed={sync.elapsed} title={run?.conceptTitle ?? ""}
         onClose={() => { setHide3d(true); }} /></Only3D>}
       <TutorHUD connected={tutor.connected} email={session.email} role={session.role} run={run} current={sync.current}
         playing={sync.playing} focusToken={focusToken} courses={courses} courseId={courseId} onCourse={setCourseId}
         onAsk={(t, s) => void ask(t, s)} onTranscribe={transcribe} onCancel={tutor.cancel}
         controls={{ play: sync.play, pause: sync.pause, goto: sync.goto, replay: sync.replay }}
-        onOpen={(p) => setPanel((cur) => (cur === p ? "" : p))} onSignOut={() => void signOut()} />
-      {drawMode && <div className="draw-badge">✎ Drawing — Alt+D to finish, Alt+C to clear</div>}
+        onOpen={(p) => setPanel((cur) => (cur === p ? "" : p))} onSignOut={() => void signOut()}
+        onDraw={() => setDrawMode((d) => !d)} />
       {notice && <div className="notice panel">
         {notice}<button className="icon" onClick={() => { setNotice(""); }} aria-label="Dismiss">✕</button></div>}
       {panel === "workbench" && <TeacherWorkbench api={api} onClose={() => { setPanel(""); }}
         onPlay={(title, steps, audio) => tutor.playSaved(title, steps, audio)} />}
       {panel === "admin" && session.role === "admin" && <AdminDashboard api={api}
         onClose={() => { setPanel(""); }} />}
+      {panel === "lessons" && isStudent && <StudentPanel api={api} courseId={courseId} courses={courses}
+        onCourse={setCourseId} onClose={() => setPanel("")}
+        onPlay={(title, steps, audio) => tutor.playSaved(title, steps, audio)} />}
     </>
   );
 }

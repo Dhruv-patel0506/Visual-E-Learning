@@ -30,7 +30,7 @@ async def _seed() -> dict:
         await db.flush()
         users = {}
         for key, email, role, inst in [("teacher", "t@alpha.dev", "teacher", a), ("student", "s@alpha.dev", "student", a),
-                                        ("other", "s@beta.dev", "student", b)]:
+                                        ("other", "s@beta.dev", "student", b), ("tbeta", "t@beta.dev", "teacher", b)]:
             u = User(email=email, role=role, institute_id=inst.id, password_hash=hash_password("password-123"))
             db.add(u)
             users[key] = u
@@ -83,7 +83,7 @@ def test_ws_requires_auth(client, fake_router):
 
 # ----------------------------------------------------------------------------- live tutor + cache
 def test_miss_generates_streams_and_caches_then_hit_replays_free(client, fake_router):
-    tok = token(client, "s@alpha.dev")
+    tok = token(client, "t@alpha.dev")
     q = "how does a nested loop print a star pyramid in python"
     ev = ask(client, tok, q)
     types = [e["type"] for e in ev]
@@ -116,17 +116,17 @@ def test_miss_generates_streams_and_caches_then_hit_replays_free(client, fake_ro
 
 
 def test_cache_is_not_shared_between_institutes(client, fake_router):
-    ev = ask(client, token(client, "s@beta.dev"), "how does a nested loop print a star pyramid in python")
+    ev = ask(client, token(client, "t@beta.dev"), "how does a nested loop print a star pyramid in python")
     assert ev[0]["type"] != "cache_hit" and ev[-1]["cache_hit"] is False
 
 
 def test_unrelated_question_misses(client, fake_router):
-    ev = ask(client, token(client, "s@alpha.dev"), "explain photosynthesis light reactions chlorophyll")
+    ev = ask(client, token(client, "t@alpha.dev"), "explain photosynthesis light reactions chlorophyll")
     assert ev[-1]["cache_hit"] is False
 
 
 def test_memory_recall_reuses_saved_visual(client, fake_router):
-    tok = token(client, "s@alpha.dev")
+    tok = token(client, "t@alpha.dev")
     fake_router.calls.clear()
     ev = ask(client, tok, "RECALL the nested loop star pyramid python")
     types = [e["type"] for e in ev]
@@ -136,12 +136,15 @@ def test_memory_recall_reuses_saved_visual(client, fake_router):
 
 def test_screen_help_maps_boxes_to_display(client, fake_router):
     shot = base64.b64encode(b"RIFF0000WEBPVP8 fake").decode()
-    ev = ask(client, token(client, "s@alpha.dev"), "why does line 3 fail sorting arrays",
+    ev = ask(client, token(client, "t@alpha.dev"), "why does line 3 fail sorting arrays",
              screenshot_webp_b64=shot, screen={"width": 1920, "height": 1080, "scaleFactor": 1.5})
     loc = next(e for e in ev if e["type"] == "locate")
     t = loc["targets"][0]
     assert t["dip"] == {"x": 384.0, "y": 108.0, "width": 768.0, "height": 216.0}
     assert t["physical"]["x"] == 576.0 and ev[-1]["type"] == "done"
+    assert "saved" not in [e["type"] for e in ev] and ev[-1]["visual_id"] is None  # about this screen only
+    again = ask(client, token(client, "t@alpha.dev"), "why does line 3 fail sorting arrays")
+    assert again[0]["type"] != "cache_hit"  # another learner (or screen) never gets that answer replayed
 
 
 def test_budget_stops_paid_calls_but_not_cache(client, fake_router):
@@ -150,7 +153,7 @@ def test_budget_stops_paid_calls_but_not_cache(client, fake_router):
             (await db.get(Institute, client.ids["alpha"])).monthly_budget_usd = v
             await db.commit()
     run(set_budget(0))
-    tok = token(client, "s@alpha.dev")
+    tok = token(client, "t@alpha.dev")
     ev = ask(client, tok, "brand new topic about blockchain consensus finality")
     assert ev[-1]["type"] == "error" and ev[-1]["code"] == "BudgetExceeded"
     assert ask(client, tok, "how does a nested loop print a star pyramid in python")[-1]["cache_hit"] is True
@@ -159,14 +162,14 @@ def test_budget_stops_paid_calls_but_not_cache(client, fake_router):
 
 def test_visual_model_switched_off_gives_narrated_captions(client, fake_router):
     fake_router.disabled.add("visual")
-    ev = ask(client, token(client, "s@alpha.dev"), "what is recursion with factorial example")
+    ev = ask(client, token(client, "t@alpha.dev"), "what is recursion with factorial example")
     steps = [e["step"] for e in ev if e["type"] == "step"]
     assert steps and all(not s["canvas_actions"] and s["scene3d"] is None for s in steps) and ev[-1]["type"] == "done"
 
 
 def test_cancel(client, fake_router):
     with client.websocket_connect("/ws/tutor") as ws:
-        ws.send_text(json.dumps({"type": "auth", "token": token(client, "s@alpha.dev")}))
+        ws.send_text(json.dumps({"type": "auth", "token": token(client, "t@alpha.dev")}))
         ws.receive_text()
         ws.send_text(json.dumps({"type": "cancel", "request_id": "x"}))
         assert json.loads(ws.receive_text())["type"] == "cancelled"
@@ -177,32 +180,155 @@ def test_cancel(client, fake_router):
 
 
 # ----------------------------------------------------------------------------- workbench
+def wait_built(client, h, cid):
+    for _ in range(150):
+        course = client.get(f"/workbench/courses/{cid}", headers=h).json()
+        if course["status"] in ("ready", "failed"):
+            return course
+        time.sleep(0.1)
+    raise AssertionError("build did not finish")
+
+
 def test_course_builder_from_transcript(client, fake_router):
     h = {"Authorization": f"Bearer {token(client, 't@alpha.dev')}"}
     c = client.post("/workbench/courses", headers=h, json={
         "title": "Digital marketing batch", "ingredients": {"goals": ["get a job"], "tools": ["Google Search Console"]}}).json()
-    transcript = "सर: आज हम SEO पढ़ेंगे। keyword research सबसे पहला step है।\n" * 40
+    client.ids["course"] = c["id"]
+    transcript = ("Ramesh Kumar: आज हम SEO पढ़ेंगे। keyword research सबसे पहला step है। Priya, are you following?\n"
+                  "Priya Nair: Yes sir, search volume matters.\n") * 40
     r = client.post(f"/workbench/courses/{c['id']}/transcripts", headers=h, data={"text": transcript},
                     files=[("files", ("lecture2.vtt", b"WEBVTT\n\n00:00.000 --> 00:02.000\nbacklinks and guest posting", "text/vtt"))])
     assert r.status_code == 202
-    for _ in range(100):
-        course = client.get(f"/workbench/courses/{c['id']}", headers=h).json()
-        if course["status"] in ("ready", "failed"):
-            break
-        time.sleep(0.1)
+    course = wait_built(client, h, c["id"])
     assert course["status"] == "ready", course["error"]
     assert [m["learning_phase"] for m in course["modules"]] == ["FOUNDATION", "MARKET_CAPSTONE"]
     assert all(m["visual_cache_id"] for m in course["modules"]) and course["learning_phase"] == "FOUNDATION"
-    hits = client.get("/workbench/search", headers=h, params={"q": "keyword research SEO", "course_id": c["id"]}).json()
+
+    topics = {t["title"]: t for m in course["modules"] for t in m["topics"]}
+    assert topics["Long tail keywords"]["included"] and not topics["Blockchain marketing"]["included"]  # overview only
+    assert not any(t["unlocked"] for t in topics.values())  # students see nothing until the teacher opens topics
+    assert topics["Search volume and keyword difficulty"]["lesson"]["sections"]  # in-depth lesson per taught topic
+    assert topics["Blockchain marketing"]["lesson"] is None
+
+    hits = client.get("/workbench/search", headers=h, params={"q": "keyword research SEO Priya", "course_id": c["id"]}).json()
     assert any(x["source_type"] == "transcript" for x in hits)
+    assert not any("Priya" in x["text"] or "Ramesh" in x["text"] for x in hits)  # names never stored
+    assert any("Student 1" in x["text"] for x in hits)
+
     vault = client.get("/workbench/vault", headers=h).json()
     assert vault and client.get(f"/workbench/vault/{vault[0]['id']}", headers=h).json()["timeline"]["steps"]
     mod = course["modules"][0]["id"]
     assert client.post(f"/workbench/modules/{mod}/pins", headers=h, json={"visual_id": vault[0]["id"]}).json()["pinned_visual_ids"]
+    long_tail = topics["Long tail keywords"]["id"]
+    assert client.patch(f"/workbench/topics/{long_tail}", headers=h, json={"unlocked": True}).json()["unlocked"]
+
+    # Lecture 2 a week later: rebuild from all lectures; pins, topic choices and lessons survive; old lecture not re-read.
+    fake_router.calls.clear()
+    assert client.post(f"/workbench/courses/{c['id']}/transcripts", headers=h,
+                       data={"text": "Teacher: today crawl errors and sitemaps"}).status_code == 202
+    again = wait_built(client, h, c["id"])
+    assert again["status"] == "ready", again["error"]
+    assert again["modules"][0]["id"] == mod and again["modules"][0]["pinned_visual_ids"] == [vault[0]["id"]]
+    assert {t["title"]: t for m in again["modules"] for t in m["topics"]}["Long tail keywords"]["unlocked"]
+    assert fake_router.calls.count("course") == 2  # notes for the new lecture + the outline; no lessons redone
+
     student = {"Authorization": f"Bearer {token(client, 's@alpha.dev')}"}
     assert client.post("/workbench/courses", headers=student, json={"title": "nope"}).status_code == 403
-    other = {"Authorization": f"Bearer {token(client, 's@beta.dev')}"}
+    for path in ("/workbench/courses", f"/workbench/courses/{c['id']}", "/workbench/vault"):
+        assert client.get(path, headers=student).status_code == 403  # students never see the full course
+    other = {"Authorization": f"Bearer {token(client, 't@beta.dev')}"}
     assert client.get(f"/workbench/courses/{c['id']}", headers=other).status_code == 404
+
+
+def test_topic_gating_and_student_panel(client, fake_router):
+    h = {"Authorization": f"Bearer {token(client, 't@alpha.dev')}"}
+    cid = client.ids["course"]
+    course = client.get(f"/workbench/courses/{cid}", headers=h).json()
+    topics = {t["title"]: t for m in course["modules"] for t in m["topics"]}
+    student_tok = token(client, "s@alpha.dev")
+    sh = {"Authorization": f"Bearer {student_tok}"}
+
+    # not enrolled yet: no course, no questions
+    assert client.get("/learn/courses", headers=sh).json() == []
+    assert ask(client, student_tok, "what is search volume", course_id=cid)[-1]["code"] == "http_404"
+    assert client.post(f"/workbench/courses/{cid}/students", headers=h, json={"email": "s@alpha.dev"}).status_code == 201
+    new = client.post(f"/workbench/courses/{cid}/students", headers=h, json={"email": "new.kid@alpha.dev"})
+    assert new.status_code == 422  # new account needs a first password
+    assert client.post(f"/workbench/courses/{cid}/students", headers=h,
+                       json={"email": "s@beta.dev"}).status_code == 409  # another institute's student
+    assert len(client.get(f"/workbench/courses/{cid}/students", headers=h).json()) == 1
+
+    # today's class: only these (plus earlier opened) topics are visible and askable
+    today = [topics["Search volume and keyword difficulty"]["id"]]
+    assert client.put(f"/workbench/courses/{cid}/today", headers=h,
+                      json={"topic_ids": [topics["Blockchain marketing"]["id"]]}).status_code == 422  # not taught
+    assert client.put(f"/workbench/courses/{cid}/today", headers=h, json={"topic_ids": today}).status_code == 200
+    mine = client.get(f"/learn/courses/{cid}", headers=sh).json()
+    seen = [t["title"] for m in mine["modules"] for t in m["topics"]]
+    assert sorted(seen) == ["Long tail keywords", "Search volume and keyword difficulty"]
+    assert [m["title"] for m in mine["modules"]] == ["Keyword research"]  # the audit module isn't even listed
+    assert next(t for m in mine["modules"] for t in m["topics"] if t["today"])["lesson"]["practice"]
+
+    fake_router.calls.clear()
+    ok = ask(client, student_tok, "what is search volume and keyword difficulty", course_id=cid)
+    assert ok[-1]["type"] == "done" and not ok[-1].get("off_topic")
+    assert "tutor" in fake_router.calls
+
+    for q, expect in [("how do I fix crawl errors broken links in a technical audit", "comes later"),
+                      ("blockchain marketing trends", "isn't part of this course"),
+                      ("photosynthesis chlorophyll light reactions", "outside the topics")]:
+        fake_router.calls.clear()
+        ev = ask(client, student_tok, q, course_id=cid)
+        off = next(e for e in ev if e["type"] == "off_topic")
+        assert expect in off["message"] and ev[-1]["off_topic"] is True
+        assert fake_router.calls == ["embed"]  # refused before any paid model call
+    assert ask(client, student_tok, "what is search volume")[-1]["code"] == "http_422"  # students must pick a course
+    fake_router.calls.clear()
+    shot = base64.b64encode(b"RIFF0000WEBPVP8 fake").decode()
+    ev = ask(client, student_tok, "blockchain marketing trends", course_id=cid, screenshot_webp_b64=shot,
+             screen={"width": 1920, "height": 1080, "scaleFactor": 1})
+    assert ev[-1]["off_topic"] is True and fake_router.calls == ["embed"]  # no paid vision call for off-topic
+
+    # topic visual: teacher prepares it; students get it only while the topic is open
+    vis = client.post(f"/workbench/topics/{today[0]}/visual", headers=h).json()
+    assert client.get(f"/learn/topics/{today[0]}/visual", headers=sh).json()["timeline"]["steps"]
+    client.patch(f"/workbench/topics/{today[0]}", headers=h, json={"unlocked": False})
+    assert client.get(f"/learn/topics/{today[0]}/visual", headers=sh).status_code == 404
+    assert vis["visual_cache_id"]
+    assert client.get(f"/workbench/courses/{cid}", headers=h).json()["today_topic_ids"] == []
+
+
+def test_answers_hold_no_db_connection_while_models_run(client, fake_router):
+    """30 students asking at once must not exhaust the connection pool: nothing is held during model calls."""
+    shot = base64.b64encode(b"RIFF0000WEBPVP8 fake").decode()
+    ask(client, token(client, "t@alpha.dev"), "explain binary search halving the range",
+        screenshot_webp_b64=shot, screen={"width": 1280, "height": 720, "scaleFactor": 1})
+    assert len(fake_router.held_during_calls) == 3 and set(fake_router.held_during_calls) == {0}  # vision, tutor, visual
+
+
+def test_failed_answer_still_bills_paid_calls(client, fake_router):
+    """A request that fails (or is cancelled) after paid calls must still count against the budget."""
+    async def tutor_rows():
+        async with SessionLocal() as db:
+            return (await db.execute(select(func.count()).select_from(UsageEvent)
+                                     .where(UsageEvent.task.in_(["tutor", "visual"])))).scalar()
+    before = run(tutor_rows())
+    fake_router.fail_visual = True
+    ev = ask(client, token(client, "t@alpha.dev"), "explain dijkstra shortest path priority queue")
+    assert ev[-1]["type"] == "error"
+    assert run(tutor_rows()) == before + 2  # the plan and the half-finished visual stream are both recorded
+
+
+def test_login_is_rate_limited_per_account_even_with_fake_tokens(client, monkeypatch):
+    import app.main as main
+    from app.security import limiter
+    monkeypatch.setattr(main.settings, "login_limit_per_minute", 3)
+    limiter._hits.pop("login:t@alpha.dev", None)
+    codes = [client.post("/auth/login", headers={"Authorization": f"Bearer fake{i}"},
+                         json={"email": "T@alpha.dev ", "password": "wrong-guess"}).status_code for i in range(5)]
+    assert codes == [401, 401, 401, 429, 429]  # fake tokens and case/space tricks don't buy fresh attempts
+    assert client.post("/auth/login", json={"email": "s@alpha.dev", "password": "password-123"}).status_code == 200
+    limiter._hits.pop("login:t@alpha.dev", None)  # classmates behind the same school IP still sign in
 
 
 # ----------------------------------------------------------------------------- admin
@@ -223,7 +349,7 @@ def test_admin_usage_models_and_cache_clone(client, fake_router):
     assert r["imported"] >= 2
     again = client.post("/admin/cache/import", headers=h, params={"institute_id": str(client.ids["beta"])}, json=exported).json()
     assert again["imported"] == 0  # idempotent
-    ev = ask(client, token(client, "s@beta.dev"), "what is recursion with factorial example")
+    ev = ask(client, token(client, "t@beta.dev"), "what is recursion with factorial example")
     assert ev[0]["type"] == "cache_hit"  # cloned library serves the other institute for free
 
 
@@ -245,6 +371,49 @@ def test_schema_rejects_out_of_range_and_unknown_fields():
     with pytest.raises(ValidationError):
         VisualTimeline.model_validate({"concept_title": "x", "visual_type": "2D_CANVAS", "steps": [
             {"index": 0, "narration": "hi", "canvas_actions": [{"type": "run_js", "id": "x"}]}]})
+
+
+def test_anonymise_replaces_speakers_mentions_and_roster():
+    from app.services.anonymise import anonymise
+    text = ("WEBVTT\n\n1\n00:00:01.000 --> 00:00:03.000\n<v Ramesh Kumar>Today loops. Riya, see the board?</v>\n"
+            "<v Riya Sharma>Yes sir.</v>\nRamesh Kumar: Example: for i in range(3). Ask Arjun Mehta. Mark, any doubt?\n"
+            "Riya Sharma: Three times, Ramesh sir. Mark this line, Ms Iyer said.\n")
+    out = anonymise(text, remove=["ms iyer"], roster=["arjun.mehta@x.in", "mark.jones@x.in"])
+    assert not any(n in out for n in ("Ramesh", "Riya", "Sharma", "Kumar", "Arjun", "Iyer", "-->", "WEBVTT"))
+    assert "Teacher: Today loops. Student 1, see the board?" in out and "Example: for i" in out
+    assert "a student, any doubt?" in out and "Mark this line" in out  # addressed name goes; the verb stays
+
+
+def test_anonymise_leaves_lecture_labels_alone():
+    from app.services.anonymise import anonymise
+    lecture = "\n".join(["Pandas: a library for tables.", "We load a CSV first.", "Then we group rows.",
+                          "Pandas: groupby sums each group.", "That is today.", "Questions next time."])
+    assert anonymise(lecture) == lecture  # not a speaker transcript: "Pandas" is not a person
+
+
+def test_partial_model_override_keeps_other_tasks(monkeypatch):
+    from app.config import Settings
+    monkeypatch.setenv("TUTOR_MODELS", '{"tutor": "anthropic/other"}')
+    m = Settings().models
+    assert m["tutor"] == "anthropic/other" and m["embed"] == "openai/text-embedding-3-small"
+    monkeypatch.setenv("TUTOR_MODELS", '{"tutr": "x/y"}')
+    with pytest.raises(ValidationError):
+        Settings()
+
+
+def test_migrations_match_models():
+    from alembic import command
+    from alembic.config import Config
+    from app.database import BACKEND_DIR
+    command.check(Config(str(BACKEND_DIR / "alembic.ini")))  # raises if models changed without a migration
+
+
+def test_unpriced_models_are_reported(monkeypatch):
+    from app.config import get_settings
+    from app.services.model_router import unpriced_models
+    assert "course=deepseek/deepseek-v4.1-flash" in unpriced_models()  # not in LiteLLM's price table
+    monkeypatch.setitem(get_settings().price_overrides, "deepseek/deepseek-v4.1-flash", {"input": 0.1, "output": 0.4})
+    assert not any(m.startswith("course=") for m in unpriced_models())
 
 
 def test_price_override_and_unknown_model(monkeypatch):

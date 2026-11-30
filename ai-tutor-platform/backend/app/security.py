@@ -77,6 +77,8 @@ class RateLimiter:
     """Sliding window per key. Redis when TUTOR_REDIS_URL is set (shared by all API processes); otherwise in-process.
     shortcut: the in-process limiter only protects a single API process — set TUTOR_REDIS_URL for more."""
 
+    MAX_KEYS = 50_000
+
     def __init__(self) -> None:
         s = get_settings()
         self.limit, self.window = s.rate_limit_per_minute, 60
@@ -87,17 +89,22 @@ class RateLimiter:
             self._redis = aioredis.from_url(s.redis_url)
         self._hits: dict[str, deque] = defaultdict(deque)
 
-    async def allow(self, key: str) -> bool:
+    async def allow(self, key: str, limit: int | None = None) -> bool:
+        limit = limit or self.limit
         if self._redis:
             bucket = f"rl:{key}:{int(time.time() // self.window)}"
             n = await self._redis.incr(bucket)
             if n == 1:
                 await self._redis.expire(bucket, self.window)
-            return n <= self.limit
-        q, now = self._hits[key], time.monotonic()
+            return n <= limit
+        now = time.monotonic()
+        if len(self._hits) > self.MAX_KEYS:  # forget idle callers so memory stays bounded
+            for k in [k for k, q in self._hits.items() if not q or now - q[-1] > self.window]:
+                del self._hits[k]
+        q = self._hits[key]
         while q and now - q[0] > self.window:
             q.popleft()
-        if len(q) >= self.limit:
+        if len(q) >= limit:
             return False
         q.append(now)
         return True
@@ -106,6 +113,16 @@ class RateLimiter:
 limiter = RateLimiter()
 
 
-def client_key(request: Request) -> str:
+def client_key(request: Request) -> tuple[str, int | None]:
+    """(key, limit). Signed-in calls count per verified user; everything else per IP. The IP is the socket peer,
+    or the X-Forwarded-For value only from proxies listed in uvicorn's FORWARDED_ALLOW_IPS."""
+    ip = request.client.host if request.client else "anon"
+    if request.url.path == "/auth/login":  # whole schools share one IP: only a high cap here; per-account in login()
+        return f"login-ip:{ip}", get_settings().login_ip_limit_per_minute
     auth = request.headers.get("authorization", "")
-    return auth[-24:] if auth else (request.client.host if request.client else "anon")
+    if auth[:7].lower() == "bearer ":
+        try:
+            return f"user:{jwt.decode(auth[7:], get_settings().jwt_secret, algorithms=['HS256'])['sub']}", None
+        except (jwt.PyJWTError, KeyError):
+            pass  # a made-up token is just an anonymous caller: it can't buy a fresh bucket
+    return f"ip:{ip}", None

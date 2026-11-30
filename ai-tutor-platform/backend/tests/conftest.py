@@ -16,6 +16,8 @@ os.environ["TUTOR_DATABASE_URL"] = os.environ.get(
 os.environ["TUTOR_DB_NULL_POOL"] = "true"
 os.environ["TUTOR_MEDIA_DIR"] = tempfile.mkdtemp(prefix="tutor-media-")
 os.environ["TUTOR_RATE_LIMIT_PER_MINUTE"] = "10000"
+os.environ["TUTOR_LOGIN_LIMIT_PER_MINUTE"] = "10000"
+os.environ["TUTOR_LOGIN_IP_LIMIT_PER_MINUTE"] = "10000"
 os.environ["TUTOR_BOOTSTRAP_ADMIN_EMAIL"] = "owner@test.dev"
 os.environ["TUTOR_BOOTSTRAP_ADMIN_PASSWORD"] = "owner-password-123"
 for k in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "DEEPSEEK_API_KEY", "OPENROUTER_API_KEY"):
@@ -26,11 +28,21 @@ import pytest  # noqa: E402
 from sqlalchemy import text  # noqa: E402
 
 from app.config import DEFAULT_MODELS, get_settings  # noqa: E402
-from app.database import Base, engine  # noqa: E402
+from app.database import engine  # noqa: E402
 from app.schemas import (  # noqa: E402
-    CourseOutline, ScreenLocate, TimelineStep, TutorPlan, VisualTimeline,
+    CourseOutline, ScreenLocate, TimelineStep, TopicLesson, TutorPlan, VisualTimeline,
 )
-from app.services.model_router import TaskDisabled, Usage  # noqa: E402
+from app.services.model_router import ModelError, TaskDisabled, Usage  # noqa: E402
+
+TOPICS = {  # module -> topics the fake lectures "taught"
+    "Keyword research": [
+        ("Search volume and keyword difficulty", "in_depth",
+         "how search volume and keyword difficulty decide which keywords to target"),
+        ("Long tail keywords", "in_depth", "long tail keywords with low competition for small shops")],
+    "Ship an audit": [
+        ("Technical site audit", "in_depth", "crawl errors broken links and sitemap problems in a technical audit"),
+        ("Blockchain marketing", "overview", "blockchain marketing trends were mentioned briefly")],
+}
 
 DIMS = get_settings().embedding_dims
 
@@ -45,11 +57,17 @@ def fake_embedding(text_: str) -> list[float]:
     return [x / n for x in v]
 
 
+def _topics(module: str) -> list[dict]:
+    return [{"title": t, "depth": d, "summary": s} for t, d, s in TOPICS[module]]
+
+
 class FakeRouter:
     """Drop-in for services.model_router.Router with no network and fixed prices."""
 
     def __init__(self) -> None:
         self.disabled: set[str] = set()
+        self.fail_visual = False  # raise half-way through the visual stream
+        self.held_during_calls: list[int] = []  # DB connections held open in a transaction during model calls
         self.calls: list[str] = []
         self.overrides: dict = {}
         self._loaded_at = 0.0
@@ -69,9 +87,17 @@ class FakeRouter:
         self.calls.append("embed")
         return [fake_embedding(t) for t in texts], Usage("embed", DEFAULT_MODELS["embed"], 10, 0, 0, cost_usd=0.00001)
 
+    async def _held(self) -> None:
+        async with engine.connect() as conn:
+            n = (await conn.execute(text(
+                "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() "
+                "AND state = 'idle in transaction'"))).scalar()
+        self.held_during_calls.append(n)
+
     async def structured(self, task, schema, messages, *, system=None, max_tokens=8000):
         self.model_for(task)
         self.calls.append(task)
+        await self._held()
         content = messages[-1]["content"]
         if schema is TutorPlan:
             q = content.split("\n", 1)[0].removeprefix("Learner's question: ")
@@ -90,18 +116,32 @@ class FakeRouter:
                                 modules=[{"title": "Keyword research", "learning_phase": "FOUNDATION",
                                           "outcome": "Pick keywords", "project": "Keyword map for a bakery",
                                           "deliverables": ["sheet"], "concepts": ["search volume"],
-                                          "visual_brief": "funnel from search to purchase"},
+                                          "visual_brief": "funnel from search to purchase",
+                                          "topics": _topics("Keyword research")},
                                          {"title": "Ship an audit", "learning_phase": "MARKET_CAPSTONE",
                                           "outcome": "Audit", "project": "Audit a client site",
                                           "deliverables": ["report"], "concepts": ["on-page SEO"],
-                                          "visual_brief": "3D site architecture"}])
+                                          "visual_brief": "3D site architecture", "topics": _topics("Ship an audit")}])
+        elif schema is TopicLesson:
+            topic = re.search(r"^Topic: (.*)$", content, re.M).group(1)
+            obj = TopicLesson(objectives=[f"Use {topic}"], sections=[
+                {"heading": "Idea", "explanation": f"{topic} in depth.", "worked_example": "Step 1, step 2."},
+                {"heading": "Practice", "explanation": "Apply it.", "common_mistakes": ["Skipping data"]}],
+                teaching_steps=["Ask", "Show", "Try"], practice=[{"question": "Q1", "answer": "A1"},
+                                                               {"question": "Q2", "answer": "A2"}],
+                visual_brief=f"diagram of {topic}")
         else:  # LectureNotes
             obj = schema(topics=["keywords"], key_points=["volume vs competition"], language="hi")
         return obj, Usage(task, DEFAULT_MODELS[task], 1000, 800, 200, cost_usd=0.002)
 
-    async def stream_structured(self, task, schema, messages, *, system=None, max_tokens=12000):
+    async def stream_structured(self, task, schema, messages, *, system=None, max_tokens=12000, on_abort=None):
         self.model_for(task)
         self.calls.append(task)
+        await self._held()
+        if self.fail_visual:
+            if on_abort:
+                await on_abort(Usage(task, DEFAULT_MODELS[task], 1500, 0, 100, cost_usd=0.004, estimated=True))
+            raise ModelError("visual stream broke")
         plan = TutorPlan.model_validate_json(messages[-1]["content"].split("\n", 1)[1])
         steps = []
         for i, s in enumerate(plan.steps):
@@ -126,9 +166,10 @@ class FakeRouter:
 
 
 async def _reset() -> None:
+    """Empty database; the app's startup then builds the schema through the Alembic migrations."""
     async with engine.begin() as conn:
-        await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
-        await conn.run_sync(Base.metadata.drop_all)
+        await conn.execute(text("DROP SCHEMA public CASCADE"))
+        await conn.execute(text("CREATE SCHEMA public"))
     await engine.dispose()
 
 

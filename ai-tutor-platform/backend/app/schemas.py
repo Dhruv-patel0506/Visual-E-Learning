@@ -6,6 +6,7 @@ Models never return code or HTML: only these declarative shapes, which the clien
 """
 from __future__ import annotations
 
+import uuid
 from typing import Annotated, Literal, Union
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -153,6 +154,12 @@ class ScreenLocate(Strict):
 
 
 # ------------------------------------------------------------------------------ course builder
+class TopicOutline(Strict):
+    title: str = Field(max_length=200)
+    depth: Literal["in_depth", "overview"] = Field(description="in_depth = the teacher explained it thoroughly in the lecture")
+    summary: str = Field(max_length=600, description="What the lecture actually covered on this topic")
+
+
 class ModuleOutline(Strict):
     title: str = Field(max_length=300)
     learning_phase: LearningPhase
@@ -164,6 +171,7 @@ class ModuleOutline(Strict):
     concepts: list[str] = Field(min_length=1, max_length=15)
     visual_brief: str = Field(max_length=800, description="The key concept to visualize and how (2D/3D)")
     transcript_refs: list[str] = Field(default_factory=list, max_length=10, description="Short quotes/topics from the lecture this builds on")
+    topics: list[TopicOutline] = Field(min_length=1, max_length=12, description="Teachable topics, in teaching order")
 
 
 class CourseOutline(Strict):
@@ -173,6 +181,29 @@ class CourseOutline(Strict):
     market_context: str = Field(max_length=1200, description="How this is used in industry today")
     capstone: str = Field(max_length=1200)
     modules: list[ModuleOutline] = Field(min_length=1, max_length=20)
+
+
+class LessonSection(Strict):
+    heading: str = Field(max_length=200)
+    explanation: str = Field(max_length=6000, description="Full, in-depth explanation a learner can study from")
+    worked_example: str = Field("", max_length=4000, description="A complete worked example, step by step")
+    common_mistakes: list[str] = Field(default_factory=list, max_length=6)
+
+
+class PracticeItem(Strict):
+    question: str = Field(max_length=1000)
+    answer: str = Field(max_length=3000, description="Full worked answer")
+
+
+class TopicLesson(Strict):
+    """In-depth, step-by-step material for one topic (not an overview)."""
+
+    objectives: list[str] = Field(min_length=1, max_length=8)
+    prerequisites: list[str] = Field(default_factory=list, max_length=8)
+    sections: list[LessonSection] = Field(min_length=2, max_length=10)
+    teaching_steps: list[str] = Field(min_length=3, max_length=15, description="How the teacher presents it, in order")
+    practice: list[PracticeItem] = Field(min_length=2, max_length=10)
+    visual_brief: str = Field(max_length=800, description="The one concept to draw (2D) or build (3D) and how")
 
 
 class Ingredients(Strict):
@@ -189,13 +220,21 @@ class Ingredients(Strict):
 
 
 # ------------------------------------------------------------------------------ WebSocket protocol
+class ScreenInfo(Strict):
+    """The captured display in DIPs."""
+
+    width: float = Field(gt=0, le=20_000)
+    height: float = Field(gt=0, le=20_000)
+    scaleFactor: float = Field(1.0, ge=0.5, le=5)
+
+
 class WsAsk(Strict):
     type: Literal["ask"]
     request_id: str = Field(max_length=64)
     text: str = Field(min_length=1, max_length=2000)
-    course_id: str | None = None
+    course_id: uuid.UUID | None = None
     screenshot_webp_b64: str | None = Field(None, max_length=3_000_000)
-    screen: dict | None = Field(None, description="{width, height, scaleFactor} of the captured display (DIP)")
+    screen: ScreenInfo | None = None
 
 
 class WsCancel(Strict):

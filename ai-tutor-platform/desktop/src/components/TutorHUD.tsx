@@ -2,6 +2,8 @@
 import { useEffect, useRef, useState } from "react";
 import type { TutorRun } from "../hooks/useWebSocketTutor";
 
+export type Panel = "workbench" | "admin" | "lessons";
+
 interface Props {
   connected: boolean;
   email: string;
@@ -17,13 +19,14 @@ interface Props {
   onTranscribe: (audio: Blob) => Promise<string>;
   onCancel: () => void;
   controls: { play: () => void; pause: () => void; goto: (i: number) => void; replay: () => void };
-  onOpen: (panel: "workbench" | "admin") => void;
+  onOpen: (panel: Panel) => void;
   onSignOut: () => void;
+  onDraw: () => void;
 }
 
 const STAGE: Record<string, string> = {
   sending: "Thinking…", looking_at_screen: "Looking at your screen…", pointing: "Found it", planning: "Planning…",
-  drawing: "Drawing…", replaying: "From your library", done: "Done", error: "Error",
+  drawing: "Drawing…", replaying: "From your library", done: "Done", error: "Error", off_topic: "Not open yet",
 };
 
 export default function TutorHUD(p: Props) {
@@ -71,7 +74,8 @@ export default function TutorHUD(p: Props) {
       <div className="hud-row">
         <span className={`dot ${p.connected ? "ok" : "off"}`} title={p.connected ? "Connected" : "Reconnecting"} />
         <select value={p.courseId} onChange={(e) => p.onCourse(e.target.value)} aria-label="Course context">
-          <option value="">Any topic</option>
+          {p.role !== "student" && <option value="">Any topic</option>}
+          {p.role === "student" && !p.courses.length && <option value="">No courses yet</option>}
           {p.courses.map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}
         </select>
         <input ref={input} value={text} onChange={(e) => setText(e.target.value)} placeholder="Ask anything — Alt+Space to ask about your screen"
@@ -80,8 +84,11 @@ export default function TutorHUD(p: Props) {
           <input type="checkbox" checked={withScreen} onChange={(e) => setWithScreen(e.target.checked)} /> Screen
         </label>
         <button className={`icon ${recording ? "rec" : ""}`} onClick={toggleMic} aria-label={recording ? "Stop recording" : "Speak"}>🎙</button>
-        {busy ? <button className="btn ghost" onClick={p.onCancel}>Stop</button> : <button className="btn" onClick={submit}>Ask</button>}
+        {busy ? <button className="btn ghost" onClick={p.onCancel}>Stop</button>
+          : <button className="btn" onClick={submit} disabled={p.role === "student" && !p.courseId}>Ask</button>}
         <span className="spacer" />
+        <button className="icon" onClick={p.onDraw} title="Whiteboard: draw over anything (Alt+D)">✎</button>
+        {p.role === "student" && <button className="icon" onClick={() => p.onOpen("lessons")} title="My lessons">📚</button>}
         {(p.role === "teacher" || p.role === "admin") && <button className="icon" onClick={() => p.onOpen("workbench")} title="Teacher's Workbench">🧰</button>}
         {p.role === "admin" && <button className="icon" onClick={() => p.onOpen("admin")} title="Admin dashboard">📊</button>}
         <button className="icon" onClick={p.onSignOut} title={`Sign out ${p.email}`}>⏻</button>
@@ -93,6 +100,7 @@ export default function TutorHUD(p: Props) {
             <span className={`stage ${run.stage}`}>{STAGE[run.stage] ?? run.stage}{run.cacheHit ? " · ₹0 replay" : ""}</span>
           </div>
           {run.error && <div className="err">{run.error}</div>}
+          {run.offTopic && <div className="offtopic">🔒 {run.offTopic}</div>}
           {run.recall && <div className="recall">↺ {run.recall}</div>}
           <div className="timeline" role="tablist" aria-label="Steps">
             {run.steps.map((s, i) => (

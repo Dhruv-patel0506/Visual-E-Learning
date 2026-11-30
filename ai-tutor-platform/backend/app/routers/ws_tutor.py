@@ -11,7 +11,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import uuid
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
 from pydantic import TypeAdapter, ValidationError
@@ -20,12 +19,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..config import get_settings
 from ..database import SessionLocal, get_db
 from ..models import Course
-from ..schemas import WsAsk, WsCancel, WsIn, WsPing
+from ..schemas import ScreenInfo, WsAsk, WsCancel, WsIn, WsPing
 from ..security import Principal, current, limiter, principal_from_token
-from ..services import metering
-from ..services.explainer import Context, explain
+from ..services import metering, topics
+from ..services.explainer import Context, check_question, explain
 from ..services.model_router import ModelError, router as model_router
-from ..services.vision_locator import locate, map_box
+from ..services.vision_locator import map_box
 
 log = logging.getLogger(__name__)
 router = APIRouter(tags=["tutor"])
@@ -53,22 +52,31 @@ async def _run_ask(conn: Connection, ask: WsAsk) -> None:
     async with SessionLocal() as db:
         try:
             course = None
+            is_student = p.user.role == "student"
+            if is_student and not ask.course_id:
+                raise HTTPException(422, "Choose one of your courses first")
             if ask.course_id:
-                course = await db.get(Course, uuid.UUID(ask.course_id))
-                if not course or course.institute_id != p.institute_id:
+                course = await db.get(Course, ask.course_id)
+                if (not course or course.institute_id != p.institute_id
+                        or (is_student and not await topics.enrolled(db, p.user.id, course.id))):
                     raise HTTPException(404, "Course not found")
-            ctx = Context(institute_id=p.institute_id, user_id=p.user.id, course=course)
+            ctx = Context(institute_id=p.institute_id, user_id=p.user.id, course=course, gated=is_student)
             if ask.screenshot_webp_b64:
+                if is_student:  # topic gate before the paid vision call
+                    refused = await check_question(db, model_router, ctx, ask.text, emit)
+                    if refused:
+                        await emit({"type": "done", **refused})
+                        return
                 await model_router.refresh(db)
                 await metering.ensure_budget(db, p.institute_id)
+                await db.commit()  # release the pooled connection during the vision call
                 await emit({"type": "status", "stage": "looking_at_screen"})
-                found, usage = await locate(model_router, ask.text, ask.screenshot_webp_b64)
-                ctx.spent.append(usage)
-                screen = ask.screen or {}
-                w, h, sf = float(screen.get("width", 1000)), float(screen.get("height", 1000)), float(screen.get("scaleFactor", 1))
+                found, usage = await model_router.locate(ask.text, ask.screenshot_webp_b64)
+                await ctx.charge(usage)
+                screen = ask.screen or ScreenInfo(width=1000, height=1000)
                 targets = []
                 for t in found.targets:
-                    dip, phys = map_box(t.box, width=w, height=h, scale_factor=sf)
+                    dip, phys = map_box(t.box, width=screen.width, height=screen.height, scale_factor=screen.scaleFactor)
                     targets.append({**t.model_dump(), "dip": dip.__dict__, "physical": phys.__dict__})
                 await emit({"type": "locate", "summary": found.summary, "targets": targets})
                 ctx.screen_summary = found.summary
@@ -127,7 +135,7 @@ async def tutor_socket(ws: WebSocket) -> None:
                     conn.task.cancel()
                 await conn.send({"type": "cancelled", "request_id": msg.request_id})
             elif isinstance(msg, WsAsk):
-                if not await limiter.allow(f"user:{principal.user.id}"):
+                if not await limiter.allow(f"ask:{principal.user.id}"):
                     await conn.send({"type": "error", "request_id": msg.request_id, "code": "rate_limited",
                                      "message": "Too many questions — wait a moment"})
                     continue

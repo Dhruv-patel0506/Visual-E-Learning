@@ -47,3 +47,36 @@ def test_disabled_task_raises():
     with pytest.raises(TaskDisabled):
         r.model_for("visual")
     assert r.model_for("tutor") == get_settings().models["tutor"]
+
+
+def test_cancelled_stream_still_reports_usage(monkeypatch):
+    """The student re-asks mid-answer: the visual stream is cancelled, but tokens already generated are billed."""
+    import instructor
+
+    from app.schemas import VisualTimeline
+
+    class Client:
+        async def create_partial(self, **_):
+            yield VisualTimeline.model_construct(concept_title="half", steps=[])
+            await asyncio.sleep(30)  # still streaming when the request is cancelled
+
+    monkeypatch.setattr(instructor, "from_litellm", lambda *_: Client())
+    billed = []
+
+    async def on_abort(u):
+        billed.append(u)
+
+    async def consume():
+        async for _ in Router().stream_structured("visual", VisualTimeline, [{"role": "user", "content": "plan"}],
+                                                  on_abort=on_abort):
+            pass
+
+    async def main():
+        task = asyncio.create_task(consume())
+        await asyncio.sleep(0.05)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(main())
+    assert len(billed) == 1 and billed[0].task == "visual" and billed[0].input_tokens > 0

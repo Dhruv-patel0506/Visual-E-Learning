@@ -1,9 +1,10 @@
-"""Async SQLAlchemy engine + pgvector. Tables are created at startup (create_all); the vector extension first."""
+"""Async SQLAlchemy engine + pgvector. The schema is managed by Alembic (migrations/), applied at startup."""
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
+from pathlib import Path
 
-from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase
 from sqlalchemy.pool import NullPool
@@ -16,17 +17,19 @@ class Base(DeclarativeBase):
 
 
 _s = get_settings()
+BACKEND_DIR = Path(__file__).resolve().parent.parent
 engine = (create_async_engine(_s.database_url, poolclass=NullPool) if _s.db_null_pool else
           create_async_engine(_s.database_url, pool_pre_ping=True, pool_size=10, max_overflow=20))
 SessionLocal = async_sessionmaker(engine, expire_on_commit=False)
 
 
 async def init_db() -> None:
-    from . import models  # noqa: F401  (register tables)
+    """alembic upgrade head (runs in a thread: Alembic's async env starts its own event loop)."""
+    from alembic import command
+    from alembic.config import Config
 
-    async with engine.begin() as conn:
-        await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
-        await conn.run_sync(Base.metadata.create_all)
+    cfg = Config(str(BACKEND_DIR / "alembic.ini"))
+    await asyncio.to_thread(command.upgrade, cfg, "head")
 
 
 async def get_db() -> AsyncIterator[AsyncSession]:

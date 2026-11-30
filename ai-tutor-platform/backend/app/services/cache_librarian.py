@@ -32,10 +32,15 @@ class CacheHit:
     similarity: float
 
 
-async def lookup_visual(db: AsyncSession, institute_id: uuid.UUID, embedding: list[float]) -> CacheHit | None:
+async def lookup_visual(db: AsyncSession, institute_id: uuid.UUID, embedding: list[float], *,
+                        course_id: uuid.UUID | None = None, phase: str = "") -> CacheHit | None:
+    """Same institute, same course (or both course-less) and same learning phase: an answer pitched for another
+    course or level is never replayed."""
     dist = VisualCache.embedding.cosine_distance(embedding)
+    course = VisualCache.course_id == course_id if course_id else VisualCache.course_id.is_(None)
     row = (await db.execute(
-        select(VisualCache, (1 - dist).label("sim")).where(VisualCache.institute_id == institute_id)
+        select(VisualCache, (1 - dist).label("sim"))
+        .where(VisualCache.institute_id == institute_id, course, VisualCache.learning_phase == phase)
         .order_by(dist).limit(1))).first()
     if not row or row.sim < get_settings().cache_similarity:
         return None
@@ -46,8 +51,9 @@ async def lookup_visual(db: AsyncSession, institute_id: uuid.UUID, embedding: li
 
 async def store_visual(db: AsyncSession, *, institute_id: uuid.UUID, prompt_text: str, embedding: list[float],
                        timeline: dict, audio_urls: list[str], models_used: dict, narration_embedding: list[float],
-                       course_id: uuid.UUID | None = None) -> VisualCache:
-    entry = VisualCache(institute_id=institute_id, subject_domain=timeline.get("subject_domain", "")[:120],
+                       course_id: uuid.UUID | None = None, learning_phase: str = "") -> VisualCache:
+    entry = VisualCache(institute_id=institute_id, course_id=course_id, learning_phase=learning_phase,
+                        subject_domain=timeline.get("subject_domain", "")[:120],
                         concept_title=timeline["concept_title"][:300], prompt_text=prompt_text, embedding=embedding,
                         visual_type=timeline["visual_type"], timeline_json=timeline, audio_urls=audio_urls,
                         models_used=models_used)
@@ -88,16 +94,18 @@ def chunk_text(text_: str, size: int = CHUNK_CHARS, overlap: int = CHUNK_OVERLAP
 
 async def index_text(db: AsyncSession, embed, *, institute_id: uuid.UUID, text_: str, source_type: str,
                      source_ref: str = "", course_id: uuid.UUID | None = None, module_id: uuid.UUID | None = None,
-                     learning_phase: str = "") -> int:
-    """embed: async fn(list[str]) -> (vectors, usage). Batches of 64."""
+                     learning_phase: str = "") -> tuple[int, list]:
+    """embed: async fn(list[str]) -> (vectors, usage). Batches of 64. Returns (chunks, usages) so callers bill them."""
     chunks = chunk_text(text_)
+    usages = []
     for i in range(0, len(chunks), 64):
         batch = chunks[i:i + 64]
-        vecs, _ = await embed(batch)
+        vecs, usage = await embed(batch)
+        usages.append(usage)
         db.add_all([RagChunk(institute_id=institute_id, course_id=course_id, module_id=module_id,
                              learning_phase=learning_phase, source_type=source_type, source_ref=source_ref[:300],
                              text=c, embedding=v) for c, v in zip(batch, vecs)])
-    return len(chunks)
+    return len(chunks), usages
 
 
 # ------------------------------------------------------------------------------ layer 2: retrieval
@@ -169,13 +177,14 @@ async def recall(db: AsyncSession, *, institute_id: uuid.UUID, user_id: uuid.UUI
 
 # ------------------------------------------------------------------------------ backup / clone
 def export_rows(entries: list[VisualCache]) -> list[dict]:
-    return [{"subject_domain": e.subject_domain, "concept_title": e.concept_title, "prompt_text": e.prompt_text,
+    return [{"learning_phase": e.learning_phase, "subject_domain": e.subject_domain, "concept_title": e.concept_title, "prompt_text": e.prompt_text,
              "embedding": [float(x) for x in e.embedding], "visual_type": e.visual_type,
              "timeline_json": e.timeline_json, "audio_urls": e.audio_urls, "models_used": e.models_used}
             for e in entries]
 
 
-async def import_rows(db: AsyncSession, institute_id: uuid.UUID, rows: list[dict]) -> int:
+async def import_rows(db: AsyncSession, institute_id: uuid.UUID, rows: list[dict],
+                      course_id: uuid.UUID | None = None) -> int:
     """Clone a visual library into an institute. Skips entries whose prompt already exists there."""
     have = set((await db.execute(select(VisualCache.prompt_text).where(VisualCache.institute_id == institute_id))).scalars())
     dims = get_settings().embedding_dims
@@ -183,7 +192,7 @@ async def import_rows(db: AsyncSession, institute_id: uuid.UUID, rows: list[dict
     for r in rows:
         if r["prompt_text"] in have or len(r["embedding"]) != dims:
             continue
-        db.add(VisualCache(institute_id=institute_id, subject_domain=r.get("subject_domain", "")[:120],
+        db.add(VisualCache(institute_id=institute_id, course_id=course_id, learning_phase=r.get("learning_phase", ""), subject_domain=r.get("subject_domain", "")[:120],
                            concept_title=r["concept_title"][:300], prompt_text=r["prompt_text"],
                            embedding=r["embedding"], visual_type=r["visual_type"], timeline_json=r["timeline_json"],
                            audio_urls=r.get("audio_urls", []), models_used=r.get("models_used", {})))

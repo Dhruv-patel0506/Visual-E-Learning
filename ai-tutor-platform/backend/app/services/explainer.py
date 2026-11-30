@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..models import Course, VisualCache
 from ..schemas import TimelineStep, TutorPlan, VisualTimeline
 from . import cache_librarian as lib
-from . import metering
+from . import metering, topics
 from .model_router import ModelError, Router, TaskDisabled, Usage
 from .voice_tts import narrate
 
@@ -56,19 +56,38 @@ class Context:
     institute_id: uuid.UUID
     user_id: uuid.UUID | None
     course: Course | None = None
-    screen_summary: str = ""
+    phase: str = ""                    # defaults to the course's phase; the course builder sets it per module
+    screen_summary: str = ""           # set => answer depends on this learner's screen: never cached or replayed
+    gated: bool = False                # students: only unlocked topics of `course`
     spent: list[Usage] = field(default_factory=list)
+    q_emb: list[float] | None = None   # set by check_question
+    allowed: tuple[str, ...] = ()      # open topic titles once a gated question has passed
+
+    @property
+    def learning_phase(self) -> str:
+        return self.phase or (self.course.learning_phase if self.course else "")
+
+    async def charge(self, *usages: Usage) -> None:
+        """Bill immediately (own transaction) so cancelling or failing later can't lose the cost."""
+        self.spent.extend(usages)
+        await metering.record_now(self.institute_id, self.user_id, *usages)
 
 
-def _system_blocks(course: Course | None) -> list[dict]:
+def _system_blocks(ctx: Context, allowed: tuple[str, ...] = ()) -> list[dict]:
     """Stable prefix -> cached. Block 1 never changes; block 2 changes only when the teacher edits the course."""
     blocks = [{"type": "text", "text": TUTOR_RULES}]
+    course = ctx.course
     if course:
+        phase = ctx.learning_phase
         blocks.append({"type": "text", "text": (
-            f"Learning phase: {course.learning_phase}. {PHASE_STYLE.get(course.learning_phase, '')}\n"
+            f"Learning phase: {phase}. {PHASE_STYLE.get(phase, '')}\n"
             f"Course: {course.title} ({course.subject_domain})\n"
             f"Teacher ingredients: {course.ingredients}\nSyllabus: {course.syllabus}")})
     blocks[-1]["cache_control"] = {"type": "ephemeral"}
+    if allowed:  # after the cached prefix: changes when the teacher opens topics
+        blocks.append({"type": "text", "text": (
+            "The learner may only be taught these topics (their teacher has opened them): " + "; ".join(allowed)
+            + ". Stay inside them; if the question needs a later topic, say it comes later and teach what is open.")})
     return blocks
 
 
@@ -81,27 +100,51 @@ async def _replay(emit: Emit, entry: VisualCache, *, reason: str, similarity: fl
             await emit({"type": "audio", "index": step["index"], "url": entry.audio_urls[i]})
 
 
-async def explain(db: AsyncSession, router: Router, ctx: Context, question: str, emit: Emit) -> dict:
-    """Runs the full pipeline. Returns {cache_hit, visual_id, cost_usd, unpriced}."""
-    await router.refresh(db)
-    q_vecs, emb_usage = await router.embed([question])
-    q_emb = q_vecs[0]
-    ctx.spent.append(emb_usage)
+async def check_question(db: AsyncSession, router: Router, ctx: Context, question: str, emit: Emit) -> dict | None:
+    """Embeds the question (once) and, for students, checks it against the open topics before any paid call.
+    Returns the final result when the question is refused, else None."""
+    if ctx.q_emb is None:
+        await router.refresh(db)
+        await db.commit()  # release the pooled connection during the model call
+        q_vecs, emb_usage = await router.embed([question])
+        ctx.q_emb = q_vecs[0]
+        await ctx.charge(emb_usage)
+    if ctx.gated and not ctx.allowed:
+        if not ctx.course:
+            raise ValueError("gated context needs a course")
+        gate = await topics.check(db, ctx.course.id, ctx.q_emb)
+        if not gate.allowed:
+            await emit({"type": "off_topic", "message": gate.message, "open_topics": list(gate.unlocked)})
+            await db.commit()
+            return {"cache_hit": False, "visual_id": None, "off_topic": True, **_summary(ctx)}
+        ctx.allowed = gate.unlocked
+    return None
 
-    hit = await lib.lookup_visual(db, ctx.institute_id, q_emb)
-    if hit:
-        await _replay(emit, hit.entry, reason="similar_question", similarity=round(hit.similarity, 4))
-        await _remember(db, ctx, hit.entry, q_emb)
-        cost = _flush_usage(db, ctx, cache_hit=True)
-        await db.commit()
-        return {"cache_hit": True, "visual_id": str(hit.entry.id), **cost}
+
+async def explain(db: AsyncSession, router: Router, ctx: Context, question: str, emit: Emit) -> dict:
+    """Runs the full pipeline. Returns {cache_hit, visual_id, cost_usd, unpriced} or {off_topic: True, ...}.
+    The session is committed before every slow model call, so an answer never holds a pooled connection while
+    waiting for a model (and billing, which uses its own short session, always finds one free)."""
+    refused = await check_question(db, router, ctx, question, emit)
+    if refused:
+        return refused
+    q_emb, allowed = ctx.q_emb, ctx.allowed
+    course_id = ctx.course.id if ctx.course else None
+
+    cacheable = not ctx.screen_summary
+    if cacheable:
+        hit = await lib.lookup_visual(db, ctx.institute_id, q_emb, course_id=course_id, phase=ctx.learning_phase)
+        if hit:
+            await _replay(emit, hit.entry, reason="similar_question", similarity=round(hit.similarity, 4))
+            await _remember(db, ctx, hit.entry, q_emb)
+            return await _finish(db, ctx, hit.entry, cache_hit=True)
 
     await metering.ensure_budget(db, ctx.institute_id)
-    course_id = ctx.course.id if ctx.course else None
     passages = await lib.hybrid_search(db, institute_id=ctx.institute_id, query=question, embedding=q_emb,
                                        course_id=course_id)
     memories = (await lib.recall(db, institute_id=ctx.institute_id, user_id=ctx.user_id, embedding=q_emb)
-                if ctx.user_id else [])
+                if ctx.user_id and cacheable else [])
+    await db.commit()  # release the connection before the model calls
     await emit({"type": "status", "stage": "planning", "passages": len(passages), "memories": len(memories)})
 
     user_msg = f"Learner's question: {question}\n"
@@ -113,8 +156,8 @@ async def explain(db: AsyncSession, router: Router, ctx: Context, question: str,
         user_msg += "\nVisuals this learner has already seen (id: concept, last seen):\n" + "\n".join(
             f"- {m.visual_cache_id}: {m.concept} ({m.last_seen:%d %b})" for m in memories)
     plan, plan_usage = await router.structured("tutor", TutorPlan, [{"role": "user", "content": user_msg}],
-                                               system=_system_blocks(ctx.course), max_tokens=4000)
-    ctx.spent.append(plan_usage)
+                                               system=_system_blocks(ctx, allowed), max_tokens=4000)
+    await ctx.charge(plan_usage)
     await emit({"type": "plan", "concept_title": plan.concept_title, "steps": len(plan.steps),
                 "socratic_question": plan.socratic_question})
 
@@ -124,23 +167,22 @@ async def explain(db: AsyncSession, router: Router, ctx: Context, question: str,
         if entry and entry.institute_id == ctx.institute_id:
             await emit({"type": "recall", "message": plan.steps[0].narration})
             await _replay(emit, entry, reason="memory_recall")
-            cost = _flush_usage(db, ctx, cache_hit=True)
-            await db.commit()
-            return {"cache_hit": True, "visual_id": str(entry.id), **cost}
+            return await _finish(db, ctx, entry, cache_hit=True)
 
     timeline, audio_urls = await _render(router, ctx, plan, emit)
+    if not cacheable:  # about this learner's screen: show it, don't store it for others
+        return await _finish(db, ctx, None, cache_hit=False)
     narration = f"{timeline.concept_title}\n" + "\n".join(s.narration for s in timeline.steps)
     (n_emb,), n_usage = await router.embed([narration])
-    ctx.spent.append(n_usage)
+    await ctx.charge(n_usage)
     entry = await lib.store_visual(
         db, institute_id=ctx.institute_id, prompt_text=question, embedding=q_emb,
         timeline=timeline.model_dump(mode="json"), audio_urls=audio_urls, narration_embedding=n_emb,
-        models_used={u.task: u.model for u in ctx.spent}, course_id=course_id)
+        models_used={u.task: u.model for u in ctx.spent}, course_id=course_id, learning_phase=ctx.learning_phase)
     await _remember(db, ctx, entry, q_emb)
-    cost = _flush_usage(db, ctx, cache_hit=False)
-    await db.commit()
+    result = await _finish(db, ctx, entry, cache_hit=False)
     await emit({"type": "saved", "visual_id": str(entry.id)})
-    return {"cache_hit": False, "visual_id": str(entry.id), **cost}
+    return result
 
 
 async def _render(router: Router, ctx: Context, plan: TutorPlan, emit: Emit) -> tuple[VisualTimeline, list[str]]:
@@ -157,11 +199,15 @@ async def _render(router: Router, ctx: Context, plan: TutorPlan, emit: Emit) -> 
             log.warning("TTS failed: %s", e)
             return ""
         if usage:
-            ctx.spent.append(usage)
+            await ctx.charge(usage)
         await emit({"type": "audio", "index": step.index, "url": url})
         return url
 
+    published: set[int] = set()
+    dropped: set[int] = set()
+
     async def publish(step: TimelineStep) -> None:
+        published.add(step.index)
         await emit({"type": "step", "step": step.model_dump(mode="json")})
         if router.enabled("tts"):
             voice_tasks[step.index] = asyncio.create_task(voice(step))
@@ -172,9 +218,9 @@ async def _render(router: Router, ctx: Context, plan: TutorPlan, emit: Emit) -> 
         sent = 0
         async for item in router.stream_structured(
                 "visual", VisualTimeline, [{"role": "user", "content": f"Tutor plan:\n{plan_json}"}],
-                system=[{"type": "text", "text": VISUAL_RULES}]):
+                system=[{"type": "text", "text": VISUAL_RULES}], on_abort=ctx.charge):
             if isinstance(item, Usage):
-                ctx.spent.append(item)
+                await ctx.charge(item)
                 continue
             steps = item.steps or []
             while sent < len(steps) - 1:  # a step is complete once the next one has started
@@ -182,12 +228,14 @@ async def _render(router: Router, ctx: Context, plan: TutorPlan, emit: Emit) -> 
                     await publish(TimelineStep.model_validate(steps[sent].model_dump()))
                 except ValidationError as e:
                     log.warning("Dropping malformed step %s: %s", sent, e)
+                    dropped.add(sent)
                 sent += 1
             timeline = item
-        timeline = VisualTimeline.model_validate(timeline.model_dump()) if timeline else None
+        timeline = _valid_steps(timeline, sent, dropped) if timeline else None
         if timeline:
-            for step in timeline.steps[sent:]:
-                await publish(step)
+            for step in timeline.steps:
+                if step.index not in published:
+                    await publish(step)
     if timeline is None:  # visuals switched off or failed: narrated captions only
         timeline = VisualTimeline(concept_title=plan.concept_title, subject_domain=plan.subject_domain,
                                   visual_type="2D_CANVAS",
@@ -198,6 +246,22 @@ async def _render(router: Router, ctx: Context, plan: TutorPlan, emit: Emit) -> 
     return timeline, urls
 
 
+def _valid_steps(timeline: VisualTimeline, streamed: int, dropped: set[int]) -> VisualTimeline | None:
+    """Keeps the steps that validate (the same ones already shown); None if nothing usable is left."""
+    good = []
+    for i, step in enumerate(timeline.steps):
+        if i in dropped:
+            continue
+        try:
+            good.append(TimelineStep.model_validate(step.model_dump()))
+        except ValidationError as e:
+            log.warning("Dropping malformed step %s: %s", i, e)
+    if not good:
+        return None
+    return VisualTimeline(concept_title=timeline.concept_title or "Explanation", subject_domain=timeline.subject_domain or "",
+                          visual_type=timeline.visual_type or "2D_CANVAS", steps=good)
+
+
 async def _remember(db: AsyncSession, ctx: Context, entry: VisualCache, q_emb: list[float]) -> None:
     if ctx.user_id:
         await lib.remember(db, institute_id=ctx.institute_id, user_id=ctx.user_id, concept=entry.concept_title,
@@ -205,14 +269,15 @@ async def _remember(db: AsyncSession, ctx: Context, entry: VisualCache, q_emb: l
                            course_id=ctx.course.id if ctx.course else None)
 
 
-def _flush_usage(db: AsyncSession, ctx: Context, *, cache_hit: bool) -> dict:
-    """Records usage and returns {cost_usd, unpriced} for this answer (unpriced = some model had no known price)."""
-    cost = {"cost_usd": round(sum(u.cost_usd or 0 for u in ctx.spent), 6),
+def _summary(ctx: Context) -> dict:
+    """{cost_usd, unpriced} for this answer (unpriced = some model had no known price)."""
+    return {"cost_usd": round(sum(u.cost_usd or 0 for u in ctx.spent), 6),
             "unpriced": any(u.cost_usd is None for u in ctx.spent)}
-    for u in ctx.spent:
-        metering.record(db, institute_id=ctx.institute_id, user_id=ctx.user_id, usage=u)
-    # one "answer" row per explanation: the admin hit rate = cache_hit answers / all answers
-    metering.record(db, institute_id=ctx.institute_id, user_id=ctx.user_id, usage=None, cache_hit=cache_hit,
-                    task="answer", model="cache" if cache_hit else "generated")
+
+
+async def _finish(db: AsyncSession, ctx: Context, entry: VisualCache | None, *, cache_hit: bool) -> dict:
+    metering.record_answer(db, institute_id=ctx.institute_id, user_id=ctx.user_id, cache_hit=cache_hit)
+    await db.commit()
+    out = {"cache_hit": cache_hit, "visual_id": str(entry.id) if entry else None, **_summary(ctx)}
     ctx.spent.clear()
-    return cost
+    return out

@@ -9,18 +9,38 @@ Every answer is saved, so the next similar question replays for ₹0.
 
 ```
 backend/   FastAPI + PostgreSQL/pgvector: model router, visual cache, RAG librarian, course builder, admin
-desktop/   Electron + React + TypeScript overlay: OverlayCanvas2D (tldraw + perfect-freehand + KaTeX),
-           Floating3DViewer (React Three Fiber + Bloom), TutorHUD, TeacherWorkbench, AdminDashboard
+desktop/   Electron + React + TypeScript overlay: OverlayCanvas2D (perfect-freehand ink + whiteboard + KaTeX),
+           Floating3DViewer (React Three Fiber + Bloom), TutorHUD, TeacherWorkbench, StudentPanel, AdminDashboard
 ```
+
+## Three panels: admin, teacher, student
+
+- **Admin**: institutes, monthly AI budgets (in each institute's time zone), usage and cache hit rate, model routing.
+- **Teacher (Workbench)**: upload lectures; the course and its topics come from what the lectures actually taught,
+  marked *in depth* or *mentioned*. Then:
+  - **I teach**: tick only the topics you teach (in-depth ones start ticked).
+  - **Open**: students see and can ask about open topics only. **Set today's class** opens the picked topics.
+  - **Lesson**: every taught topic gets full study material with worked examples, practice with answers,
+    and a step-by-step presenter for teaching live. Draw over it with the whiteboard (✎ or Alt+D).
+  - **Students**: enrol by email (new students get a first password).
+  - Uploading another lecture rebuilds from all lectures; pins, topic choices and lessons are kept.
+  - Names are removed before anything is stored. This covers speaker labels, enrolled students and the
+    "names to remove" list. A name outside those is not detected.
+- **Student**: only enrolled courses and open topics. The server never sends future or excluded topics.
+  - The tutor is gated on the server: a question nearer a locked topic gets "comes later", and one outside the
+    course gets a pointer to the open topics. Both cost no model call beyond the question's embedding.
 
 ## How an answer is made
 
-1. **Embed the question.** If a saved visual from the same institute is ≥ 0.92 similar, replay it (no model cost).
+1. **Embed the question.** Students: check it against the open topics first.
+   - If a saved visual from the same course and learning phase is ≥ 0.92 similar, replay it (no model cost).
+   - Answers about a screenshot are never cached or replayed.
 2. **Screen question?** The vision model returns boxes `[ymin, xmin, ymax, xmax]` on a 0–1000 scale. These are mapped to window and physical pixels using the display's DPI scale.
 3. **Plan.** The tutor model plans the steps with a prompt-cached system prompt (syllabus + ingredients + phase). It uses the course RAG and the student's memory ("the architecture we drew last week").
 4. **Draw.** The visual model streams `canvas_actions` / `scene3d` as strict JSON, and each step is sent as soon as it's complete.
 5. **Narrate.** Narration MP3s are content-addressed (SHA-256), so identical sentences are synthesised once.
-6. **Save.** The answer goes to the visual cache, the asset vault and the student's memory. Cost is metered per institute against its monthly budget.
+6. **Save.** The answer goes to the visual cache, the asset vault and the student's memory.
+   - Every paid call is billed the moment it returns, so a cancelled or failed answer still counts against the budget.
 
 All models are configurable per task (`TUTOR_MODELS` or Admin → Model routing). "Live check" tests each id against your keys.
 
@@ -33,6 +53,14 @@ POSTGRES_PASSWORD=change-me docker compose up -d --build
 
 Development without Docker: Postgres with pgvector, then
 `cd backend && pip install -r requirements-dev.txt && uvicorn app.main:app --reload`.
+
+- **Schema:** the schema is managed by Alembic. Startup runs `alembic upgrade head`.
+  - After changing `app/models.py`, run `alembic revision --autogenerate -m "what changed"` and review the file.
+  - A test fails if models and migrations drift apart.
+- **Pricing:** production refuses to start if a routed model has no known price, because its cost would bypass
+  the budgets. Today that is `deepseek/deepseek-v4.1-flash`. Add it to `TUTOR_PRICE_OVERRIDES`.
+- **Rate limits:** set `FORWARDED_ALLOW_IPS` to your reverse proxy's IP. Only that proxy may set the client IP
+  that rate limits use.
 
 Tests use a real Postgres. Paid model calls are faked.
 
@@ -49,14 +77,13 @@ npm run typecheck && npm run build
 npm run dist:win      # NSIS installer in desktop/release (run on Windows)
 ```
 
-- Set `VITE_TLDRAW_LICENSE_KEY` at build time for production. Without it, tldraw shows its watermark.
 - The server URL is set on the sign-in screen.
 - The JWT is stored with Windows DPAPI (`safeStorage`). If no OS key store exists, the app asks you to sign in on each launch.
 
 | Hotkey | Action |
 |---|---|
 | Alt+Space | Capture the screen and ask about it |
-| Alt+D | Toggle freehand annotation (teacher whiteboard over any app) |
+| Alt+D (or ✎) | Whiteboard over any app: colours, pen sizes, stylus pressure, Ctrl+Z undo |
 | Alt+C | Clear ink and stop the current answer |
 
 ## Learning phases

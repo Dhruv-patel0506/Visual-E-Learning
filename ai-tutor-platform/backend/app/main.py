@@ -10,13 +10,14 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .config import get_settings
 from .database import SessionLocal, get_db, init_db
-from .models import User
-from .routers import admin, workbench, ws_tutor
+from .models import Course, User
+from .routers import admin, learn, workbench, ws_tutor
+from .services.model_router import unpriced_models
 from .security import Principal, client_key, current, hash_password, issue_token, limiter, verify_password
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -31,9 +32,23 @@ async def bootstrap_admin() -> None:
             await db.commit()
 
 
+async def fail_interrupted_builds() -> None:
+    """Course builds run inside the API process; after a restart any build still marked "generating" is dead.
+    shortcut: correct for one API process (the Docker image runs one). With several, a stale build is still
+    replaced after an hour by the upload endpoint's STALE_BUILD check."""
+    async with SessionLocal() as db:
+        await db.execute(update(Course).where(Course.status == "generating").values(
+            status="failed", error="Interrupted by a server restart; upload again to rebuild", build_started_at=None))
+        await db.commit()
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    if settings.env == "production" and (missing := unpriced_models()):
+        raise RuntimeError("No price known for " + ", ".join(missing) + ": their cost would bypass institute budgets. "
+                           "Add them to TUTOR_PRICE_OVERRIDES (USD per 1M tokens, or per_call for audio).")
     await init_db()
+    await fail_interrupted_builds()
     await bootstrap_admin()
     yield
 
@@ -45,7 +60,7 @@ app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins, allow_or
 
 @app.middleware("http")
 async def rate_limit(request: Request, call_next):
-    if request.url.path not in ("/health",) and not await limiter.allow(client_key(request)):
+    if request.url.path != "/health" and not await limiter.allow(*client_key(request)):
         return JSONResponse({"detail": "Too many requests"}, status_code=429)
     resp = await call_next(request)
     resp.headers.setdefault("X-Content-Type-Options", "nosniff")
@@ -57,6 +72,7 @@ app.mount("/media", StaticFiles(directory=settings.media_dir), name="media")
 app.include_router(ws_tutor.router)
 app.include_router(workbench.router)
 app.include_router(admin.router)
+app.include_router(learn.router)
 
 
 class LoginIn(BaseModel):
@@ -66,6 +82,8 @@ class LoginIn(BaseModel):
 
 @app.post("/auth/login")
 async def login(body: LoginIn, db: AsyncSession = Depends(get_db)) -> dict:
+    if not await limiter.allow(f"login:{body.email.strip().lower()}", settings.login_limit_per_minute):
+        raise HTTPException(429, "Too many sign-in attempts for this account; wait a minute")
     user = (await db.execute(select(User).where(func.lower(User.email) == body.email.strip().lower()))).scalar_one_or_none()
     if not user or not user.active or not verify_password(body.password, user.password_hash):
         raise HTTPException(401, "Invalid email or password")

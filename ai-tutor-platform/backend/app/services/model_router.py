@@ -9,11 +9,11 @@
 """
 from __future__ import annotations
 
+import asyncio
 import base64
-import json
 import logging
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any, TypeVar
 
@@ -57,6 +57,8 @@ class Usage:
 def price_of(model: str, inp: int, cached: int, out: int) -> float | None:
     s = get_settings()
     p = s.price_overrides.get(model)
+    if p and "per_call" in p:  # audio models priced per request
+        return p["per_call"]
     if p:
         return ((inp - cached) * p.get("input", 0) + cached * p.get("cached_input", p.get("input", 0) * 0.1)
                 + out * p.get("output", 0)) / 1_000_000
@@ -110,7 +112,8 @@ class Router:
         return obj, usage.price()
 
     async def stream_structured(self, task: str, schema: type[T], messages: list[dict], *,
-                                system: list[dict] | None = None, max_tokens: int = 12000) -> AsyncIterator[T | Usage]:
+                                system: list[dict] | None = None, max_tokens: int = 12000,
+                                on_abort: Callable[[Usage], Awaitable[None]] | None = None) -> AsyncIterator[T | Usage]:
         """Yields progressively more complete partial objects, then a final Usage (estimated from token counts:
         streaming responses do not report exact usage through instructor)."""
         model = self.model_for(task)
@@ -122,16 +125,16 @@ class Router:
         msgs = ([{"role": "system", "content": "\n\n".join(b["text"] for b in system)}] if system else []) + messages
         client = instructor.from_litellm(litellm.acompletion)
         last: T | None = None
-        async for partial in client.create_partial(model=model, response_model=schema, messages=msgs,
-                                                   max_tokens=max_tokens, max_retries=1):
-            last = partial
-            yield partial
         try:
-            inp = litellm.token_counter(model=model, messages=msgs)
-            out = litellm.token_counter(model=model, text=last.model_dump_json() if last else "")
-        except Exception:  # noqa: BLE001
-            inp = out = 0
-        yield Usage(task, model, inp, 0, out, estimated=True).price()
+            async for partial in client.create_partial(model=model, response_model=schema, messages=msgs,
+                                                       max_tokens=max_tokens, max_retries=1):
+                last = partial
+                yield partial
+        except BaseException:  # cancelled or failed half-way: the provider still bills what it generated
+            if on_abort:
+                await asyncio.shield(on_abort(estimate_stream_usage(task, model, msgs, last)))
+            raise
+        yield estimate_stream_usage(task, model, msgs, last)
 
     async def _anthropic_structured(self, task: str, model: str, schema: type[T], messages: list[dict],
                                     system: list[dict], max_tokens: int) -> tuple[T, Usage]:
@@ -165,6 +168,9 @@ class Router:
         audio = resp.content if hasattr(resp, "content") else resp.read()
         # TTS is billed per character / audio; LiteLLM price table covers known models, otherwise unpriced.
         usage = Usage("tts", model, len(text), 0, 0, estimated=True)
+        if model in get_settings().price_overrides:
+            usage.cost_usd = price_of(model, len(text), 0, 0)
+            return audio, usage
         try:
             usage.cost_usd = litellm.completion_cost(model=model, prompt=text, call_type="speech")
         except Exception:  # noqa: BLE001
@@ -174,7 +180,14 @@ class Router:
     async def transcribe(self, audio: bytes, filename: str = "question.webm") -> tuple[str, Usage]:
         model = self.model_for("stt")
         resp = await litellm.atranscription(model=model, file=(filename, audio))
-        return resp.text, Usage("stt", model, 0, 0, 0, cost_usd=None, estimated=True)
+        usage = Usage("stt", model, 0, 0, 0, estimated=True)
+        usage.cost_usd = price_of(model, 0, 0, 0) if model in get_settings().price_overrides else None
+        if usage.cost_usd is None:
+            try:
+                usage.cost_usd = litellm.completion_cost(completion_response=resp, model=model, call_type="atranscription")
+            except Exception:  # noqa: BLE001
+                usage.cost_usd = None
+        return resp.text, usage
 
     async def locate(self, question: str, screenshot_webp_b64: str) -> tuple[Any, Usage]:
         from ..schemas import ScreenLocate
@@ -193,5 +206,29 @@ class Router:
 router = Router()
 
 
-def dumps(obj: BaseModel) -> str:
-    return json.dumps(obj.model_dump(mode="json"), ensure_ascii=False)
+def estimate_stream_usage(task: str, model: str, msgs: list[dict], last: BaseModel | None) -> Usage:
+    """Streaming responses don't report usage through instructor; count tokens of what was sent and received.
+    Also used when a stream is cancelled half-way, so the tokens already generated are still billed."""
+    try:
+        inp = litellm.token_counter(model=model, messages=msgs)
+        out = litellm.token_counter(model=model, text=last.model_dump_json() if last else "")
+    except Exception:  # noqa: BLE001
+        inp = out = 0
+    return Usage(task, model, inp, 0, out, estimated=True).price()
+
+
+def is_priced(model: str) -> bool:
+    """True when we can compute this model's cost (override or LiteLLM's price table)."""
+    if model in get_settings().price_overrides:
+        return True
+    try:
+        info = litellm.get_model_info(model)
+    except Exception:  # noqa: BLE001
+        return False
+    return any(info.get(k) for k in ("input_cost_per_token", "output_cost_per_token", "input_cost_per_second",
+                                     "input_cost_per_character", "output_cost_per_second"))
+
+
+def unpriced_models() -> list[str]:
+    """Routed models whose cost we can't compute. In production these would bypass the budget, so startup refuses."""
+    return [f"{task}={model}" for task, model in get_settings().models.items() if not is_priced(model)]

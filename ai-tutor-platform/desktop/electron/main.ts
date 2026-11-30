@@ -64,6 +64,10 @@ async function capturePrimary(): Promise<string> {
 }
 
 function sendHotkey(name: "ask" | "draw" | "clear"): void {
+  if (name === "ask" && win) { // the student wants to type: take keyboard focus only now, never on mere hover
+    win.setIgnoreMouseEvents(false);
+    win.focus();
+  }
   win?.webContents.send("hotkey", name);
 }
 
@@ -80,8 +84,7 @@ function readJson<T>(name: string, fallback: T): T {
 
 ipcMain.handle("overlay:set-interactive", (_e, interactive: boolean) => {
   if (!win) return;
-  win.setIgnoreMouseEvents(!interactive, { forward: true });
-  if (interactive) win.focus();
+  win.setIgnoreMouseEvents(!interactive, { forward: true }); // no focus(): hovering must not steal typing
 });
 ipcMain.handle("display:info", () => primaryDisplay());
 ipcMain.handle("screen:capture", () => capturePrimary());

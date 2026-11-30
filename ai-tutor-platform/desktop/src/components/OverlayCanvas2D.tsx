@@ -1,17 +1,11 @@
 // Transparent full-screen canvas. Two layers:
 //  1. AI layer (SVG + KaTeX): streamed canvas_actions drawn as natural ink strokes (perfect-freehand) that
 //     "write themselves" in sync with the narration clock (elapsed ms from useAudioSync).
-//  2. Teacher layer (tldraw): free annotation/sketching on top of any app when draw mode is on (Alt+D).
+//  2. Whiteboard: the teacher's own pen (pressure-aware, perfect-freehand) over any app when draw mode is on (Alt+D).
 import katex from "katex";
 import "katex/dist/katex.min.css";
 import { getStroke } from "perfect-freehand";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { getAssetUrlsByImport } from "@tldraw/assets/imports.vite";
-import { Editor, Tldraw } from "tldraw";
-
-// Bundled fonts/icons (offline + CSP-safe). Resolve against the page so app:// URLs stay intact.
-const TLDRAW_ASSETS = getAssetUrlsByImport((u) => new URL(u, document.baseURI).href);
-import "tldraw/tldraw.css";
+import { useEffect, useMemo, useState, type PointerEvent as ReactPointerEvent } from "react";
 import type { LocatedTarget } from "../hooks/useWebSocketTutor";
 import type { TimelineStep } from "../types/visualSchema";
 
@@ -66,7 +60,10 @@ function arrowHead(from: Pt, to: Pt): Pt[][] {
 
 function strokePath(points: Pt[], progress: number, size = 5): string {
   const n = Math.max(2, Math.ceil(points.length * Math.min(1, progress)));
-  const outline = getStroke(points.slice(0, n), { size, thinning: 0.45, smoothing: 0.6, streamline: 0.4, last: progress >= 1 });
+  return outlinePath(getStroke(points.slice(0, n), { size, thinning: 0.45, smoothing: 0.6, streamline: 0.4, last: progress >= 1 }));
+}
+
+function outlinePath(outline: number[][]): string {
   if (!outline.length) return "";
   const d = outline.reduce((acc, [x0, y0], i, arr) => {
     const [x1, y1] = arr[(i + 1) % arr.length];
@@ -93,21 +90,66 @@ interface Props {
   targets: LocatedTarget[];
   drawMode: boolean;
   clearToken: number;
+  onDrawDone: () => void;
 }
 
-export default function OverlayCanvas2D({ steps, current, elapsed, targets, drawMode, clearToken }: Props) {
+const PENS = ["#ffe066", "#ff5a6e", "#5aa9ff", "#3ddc97", "#ffffff"];
+interface Stroke { color: string; size: number; pts: number[][]; pen: boolean }
+
+/** The teacher's whiteboard over any app: draw with mouse, touch or pen (real pressure on a stylus). */
+function Whiteboard({ active, clearToken, onDone }: { active: boolean; clearToken: number; onDone: () => void }) {
+  const [strokes, setStrokes] = useState<Stroke[]>([]);
+  const [live, setLive] = useState<Stroke | null>(null);
+  const [color, setColor] = useState(PENS[0]);
+  const [width, setWidth] = useState(6);
+  useEffect(() => { if (clearToken) setStrokes([]); }, [clearToken]);
+  useEffect(() => {
+    if (!active) return;
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") setStrokes((s) => s.slice(0, -1));
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [active]);
+  const point = (e: ReactPointerEvent) => [e.clientX, e.clientY, e.pressure || 0.5];
+  const path = (s: Stroke, last: boolean) => outlinePath(getStroke(s.pts, {
+    size: s.size, thinning: 0.55, smoothing: 0.5, streamline: 0.45, simulatePressure: !s.pen, last }));
+  return (
+    <>
+      <svg className={`annotate ${active ? "on" : ""}`} width="100%" height="100%"
+        onPointerDown={(e) => {
+          if (!active || e.button !== 0) return;
+          e.currentTarget.setPointerCapture(e.pointerId);
+          setLive({ color, size: width, pts: [point(e)], pen: e.pointerType === "pen" });
+        }}
+        onPointerMove={(e) => live && setLive({ ...live, pts: [...live.pts, point(e)] })}
+        onPointerUp={() => { if (live) setStrokes((s) => [...s, live]); setLive(null); }}>
+        {strokes.map((s, i) => <path key={i} d={path(s, true)} fill={s.color} />)}
+        {live && <path d={path(live, false)} fill={live.color} />}
+      </svg>
+      {active && (
+        <div className="pen-bar panel" role="toolbar" aria-label="Whiteboard">
+          {PENS.map((c) => <button key={c} className={`swatch ${c === color ? "on" : ""}`} style={{ background: c }}
+            onClick={() => setColor(c)} aria-label={`Pen colour ${c}`} />)}
+          <select value={width} onChange={(e) => setWidth(Number(e.target.value))} aria-label="Pen size">
+            <option value={3}>Fine</option><option value={6}>Medium</option><option value={12}>Marker</option>
+          </select>
+          <button className="icon" onClick={() => setStrokes((s) => s.slice(0, -1))} title="Undo (Ctrl+Z)">↶</button>
+          <button className="icon" onClick={() => setStrokes([])} title="Clear (Alt+C)">🗑</button>
+          <button className="btn" onClick={onDone}>Done (Alt+D)</button>
+        </div>
+      )}
+    </>
+  );
+}
+
+export default function OverlayCanvas2D({ steps, current, elapsed, targets, drawMode, clearToken, onDrawDone }: Props) {
   const [size, setSize] = useState({ w: window.innerWidth, h: window.innerHeight });
-  const editor = useRef<Editor | null>(null);
   useEffect(() => {
     const on = () => setSize({ w: window.innerWidth, h: window.innerHeight });
     window.addEventListener("resize", on);
     return () => window.removeEventListener("resize", on);
   }, []);
-  useEffect(() => { if (drawMode) editor.current?.setCurrentTool("draw"); }, [drawMode]);
-  useEffect(() => {
-    const e = editor.current;
-    if (e && clearToken) e.deleteShapes([...e.getCurrentPageShapeIds()]);
-  }, [clearToken]);
 
   const px = (p: number[]): Pt => [(p[0] / 1000) * size.w, (p[1] / 1000) * size.h];
   const boxPx = (b: number[]) => { // [ymin, xmin, ymax, xmax]
@@ -195,10 +237,7 @@ export default function OverlayCanvas2D({ steps, current, elapsed, targets, draw
         <div key={l.key} className={`latex latex-${l.size}`} style={{ left: l.at[0], top: l.at[1], color: l.color, opacity: l.opacity }}
           dangerouslySetInnerHTML={{ __html: l.html }} />
       ))}
-      <div className={`annotate ${drawMode ? "on" : ""}`}>
-        <Tldraw hideUi assetUrls={TLDRAW_ASSETS} licenseKey={import.meta.env.VITE_TLDRAW_LICENSE_KEY || undefined}
-          onMount={(e) => { editor.current = e; e.setCameraOptions({ isLocked: true }); if (drawMode) e.setCurrentTool("draw"); }} />
-      </div>
+      <Whiteboard active={drawMode} clearToken={clearToken} onDone={onDrawDone} />
     </div>
   );
 }

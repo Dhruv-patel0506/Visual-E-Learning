@@ -583,6 +583,43 @@
       "title": "LatexEquation",
       "type": "object"
     },
+    "LessonSection": {
+      "additionalProperties": false,
+      "properties": {
+        "heading": {
+          "maxLength": 200,
+          "title": "Heading",
+          "type": "string"
+        },
+        "explanation": {
+          "description": "Full, in-depth explanation a learner can study from",
+          "maxLength": 6000,
+          "title": "Explanation",
+          "type": "string"
+        },
+        "worked_example": {
+          "default": "",
+          "description": "A complete worked example, step by step",
+          "maxLength": 4000,
+          "title": "Worked Example",
+          "type": "string"
+        },
+        "common_mistakes": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 6,
+          "title": "Common Mistakes",
+          "type": "array"
+        }
+      },
+      "required": [
+        "heading",
+        "explanation"
+      ],
+      "title": "LessonSection",
+      "type": "object"
+    },
     "ModuleOutline": {
       "additionalProperties": false,
       "properties": {
@@ -660,6 +697,16 @@
           "maxItems": 10,
           "title": "Transcript Refs",
           "type": "array"
+        },
+        "topics": {
+          "description": "Teachable topics, in teaching order",
+          "items": {
+            "$ref": "#/$defs/TopicOutline"
+          },
+          "maxItems": 12,
+          "minItems": 1,
+          "title": "Topics",
+          "type": "array"
         }
       },
       "required": [
@@ -669,7 +716,8 @@
         "project",
         "deliverables",
         "concepts",
-        "visual_brief"
+        "visual_brief",
+        "topics"
       ],
       "title": "ModuleOutline",
       "type": "object"
@@ -694,6 +742,28 @@
         "visual_intent"
       ],
       "title": "PlannedStep",
+      "type": "object"
+    },
+    "PracticeItem": {
+      "additionalProperties": false,
+      "properties": {
+        "question": {
+          "maxLength": 1000,
+          "title": "Question",
+          "type": "string"
+        },
+        "answer": {
+          "description": "Full worked answer",
+          "maxLength": 3000,
+          "title": "Answer",
+          "type": "string"
+        }
+      },
+      "required": [
+        "question",
+        "answer"
+      ],
+      "title": "PracticeItem",
       "type": "object"
     },
     "Primitive3D": {
@@ -882,6 +952,37 @@
       "title": "Scene3D",
       "type": "object"
     },
+    "ScreenInfo": {
+      "additionalProperties": false,
+      "description": "The captured display in DIPs.",
+      "properties": {
+        "width": {
+          "exclusiveMinimum": 0,
+          "maximum": 20000,
+          "title": "Width",
+          "type": "number"
+        },
+        "height": {
+          "exclusiveMinimum": 0,
+          "maximum": 20000,
+          "title": "Height",
+          "type": "number"
+        },
+        "scaleFactor": {
+          "default": 1.0,
+          "maximum": 5,
+          "minimum": 0.5,
+          "title": "Scalefactor",
+          "type": "number"
+        }
+      },
+      "required": [
+        "width",
+        "height"
+      ],
+      "title": "ScreenInfo",
+      "type": "object"
+    },
     "ScreenLocate": {
       "additionalProperties": false,
       "properties": {
@@ -1029,6 +1130,104 @@
       "title": "TimelineStep",
       "type": "object"
     },
+    "TopicLesson": {
+      "additionalProperties": false,
+      "description": "In-depth, step-by-step material for one topic (not an overview).",
+      "properties": {
+        "objectives": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 8,
+          "minItems": 1,
+          "title": "Objectives",
+          "type": "array"
+        },
+        "prerequisites": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 8,
+          "title": "Prerequisites",
+          "type": "array"
+        },
+        "sections": {
+          "items": {
+            "$ref": "#/$defs/LessonSection"
+          },
+          "maxItems": 10,
+          "minItems": 2,
+          "title": "Sections",
+          "type": "array"
+        },
+        "teaching_steps": {
+          "description": "How the teacher presents it, in order",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 15,
+          "minItems": 3,
+          "title": "Teaching Steps",
+          "type": "array"
+        },
+        "practice": {
+          "items": {
+            "$ref": "#/$defs/PracticeItem"
+          },
+          "maxItems": 10,
+          "minItems": 2,
+          "title": "Practice",
+          "type": "array"
+        },
+        "visual_brief": {
+          "description": "The one concept to draw (2D) or build (3D) and how",
+          "maxLength": 800,
+          "title": "Visual Brief",
+          "type": "string"
+        }
+      },
+      "required": [
+        "objectives",
+        "sections",
+        "teaching_steps",
+        "practice",
+        "visual_brief"
+      ],
+      "title": "TopicLesson",
+      "type": "object"
+    },
+    "TopicOutline": {
+      "additionalProperties": false,
+      "properties": {
+        "title": {
+          "maxLength": 200,
+          "title": "Title",
+          "type": "string"
+        },
+        "depth": {
+          "description": "in_depth = the teacher explained it thoroughly in the lecture",
+          "enum": [
+            "in_depth",
+            "overview"
+          ],
+          "title": "Depth",
+          "type": "string"
+        },
+        "summary": {
+          "description": "What the lecture actually covered on this topic",
+          "maxLength": 600,
+          "title": "Summary",
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "depth",
+        "summary"
+      ],
+      "title": "TopicOutline",
+      "type": "object"
+    },
     "TutorPlan": {
       "additionalProperties": false,
       "properties": {
@@ -1146,6 +1345,7 @@
         "course_id": {
           "anyOf": [
             {
+              "format": "uuid",
               "type": "string"
             },
             {
@@ -1171,16 +1371,13 @@
         "screen": {
           "anyOf": [
             {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/$defs/ScreenInfo"
             },
             {
               "type": "null"
             }
           ],
-          "default": null,
-          "description": "{width, height, scaleFactor} of the captured display (DIP)",
-          "title": "Screen"
+          "default": null
         }
       },
       "required": [

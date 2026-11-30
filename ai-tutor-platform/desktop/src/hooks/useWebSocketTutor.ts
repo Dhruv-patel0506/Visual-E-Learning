@@ -21,12 +21,14 @@ export interface TutorRun {
   recall: string;
   done: boolean;
   error: string;
+  offTopic: string;          // set when a student asks outside the topics their teacher opened
+  openTopics: string[];
   costUsd: number | null;
 }
 
 const emptyRun = (requestId: string, question: string): TutorRun => ({
   requestId, question, stage: "sending", conceptTitle: "", steps: [], audio: {}, targets: [], screenSummary: "",
-  socraticQuestion: "", cacheHit: null, recall: "", done: false, error: "", costUsd: null,
+  socraticQuestion: "", cacheHit: null, recall: "", done: false, error: "", offTopic: "", openTopics: [], costUsd: null,
 });
 
 export function useWebSocketTutor(wsUrl: string | null, token: string | null) {
@@ -63,7 +65,7 @@ export function useWebSocketTutor(wsUrl: string | null, token: string | null) {
     return () => { closed = true; clearInterval(ping); clearTimeout(timer); ws.current?.close(); };
   }, [wsUrl, token]);
 
-  const ask = useCallback((text: string, opts: { courseId?: string; screenshotWebpB64?: string;
+  const ask = useCallback((text: string, opts: { courseId?: string | null; screenshotWebpB64?: string;
     screen?: { width: number; height: number; scaleFactor: number } } = {}) => {
     const requestId = crypto.randomUUID();
     active.current = requestId;
@@ -104,7 +106,8 @@ function reduce(r: TutorRun, ev: Record<string, any>): TutorRun {
       return { ...r, steps };
     }
     case "audio": return { ...r, audio: { ...r.audio, [ev.index]: ev.url } };
-    case "done": return { ...r, done: true, stage: "done", cacheHit: ev.cache_hit, costUsd: ev.cost_usd ?? null };
+    case "off_topic": return { ...r, offTopic: ev.message, openTopics: ev.open_topics ?? [], stage: "off_topic" };
+    case "done": return { ...r, done: true, stage: r.offTopic ? "off_topic" : "done", cacheHit: ev.cache_hit, costUsd: ev.cost_usd ?? null };
     case "error": return { ...r, done: true, stage: "error", error: ev.message };
     default: return r;
   }

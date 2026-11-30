@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Task -> default LiteLLM model id. "anthropic/..." models are called through the official Anthropic SDK so prompt
@@ -40,6 +40,9 @@ class Settings(BaseSettings):
     price_overrides: dict[str, dict[str, float]] = Field(default_factory=dict)
 
     cache_similarity: float = 0.92
+    # Students may only ask about unlocked topics: a question must be closer to an unlocked topic than to any
+    # locked one, and at least this similar to it.
+    topic_gate_min_similarity: float = 0.25
     embedding_dims: int = 1536
     rag_top_k: int = 6
     tutor_effort: str = "low"  # Claude effort for the live tutor (latency first)
@@ -55,10 +58,21 @@ class Settings(BaseSettings):
     public_base_url: str = "http://localhost:8000"
 
     rate_limit_per_minute: int = 60
+    login_limit_per_minute: int = 10  # password guesses per account
+    login_ip_limit_per_minute: int = 300  # all logins from one IP (a school behind one router)
     ws_max_message_bytes: int = 4 * 1024 * 1024  # screenshots are resized to 1280px WebP on the client
 
     bootstrap_admin_email: str = "admin@example.com"
     bootstrap_admin_password: str = "change-me-now-please"
+
+    @field_validator("models")
+    @classmethod
+    def _merge_models(cls, v: dict[str, str]) -> dict[str, str]:
+        """A partial TUTOR_MODELS overrides only the tasks it names."""
+        unknown = set(v) - set(DEFAULT_MODELS)
+        if unknown:
+            raise ValueError(f"Unknown model tasks: {sorted(unknown)}; known: {sorted(DEFAULT_MODELS)}")
+        return {**DEFAULT_MODELS, **v}
 
 
 @lru_cache

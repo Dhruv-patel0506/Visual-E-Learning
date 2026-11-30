@@ -76,6 +76,22 @@ export type VisualBrief = string;
  * @maxItems 10
  */
 export type TranscriptRefs = string[];
+/**
+ * Teachable topics, in teaching order
+ *
+ * @minItems 1
+ * @maxItems 12
+ */
+export type Topics = [TopicOutline, ...TopicOutline[]];
+export type Title2 = string;
+/**
+ * in_depth = the teacher explained it thoroughly in the lecture
+ */
+export type Depth = "in_depth" | "overview";
+/**
+ * What the lecture actually covered on this topic
+ */
+export type Summary = string;
 export type Id1 = string;
 /**
  * When this action starts, relative to the step start
@@ -173,11 +189,29 @@ export type Type5 = "latex_equation";
 export type At1 = [number, number, ...number[]];
 export type Latex = string;
 export type Size = "s" | "m" | "l" | "xl";
+export type Heading = string;
+/**
+ * Full, in-depth explanation a learner can study from
+ */
+export type Explanation = string;
+/**
+ * A complete worked example, step by step
+ */
+export type WorkedExample = string;
+/**
+ * @maxItems 6
+ */
+export type CommonMistakes = string[];
 export type Narration = string;
 /**
  * What to draw/show while this is spoken
  */
 export type VisualIntent = string;
+export type Question = string;
+/**
+ * Full worked answer
+ */
+export type Answer = string;
 export type Id6 = string;
 export type Shape1 = "box" | "sphere" | "cylinder" | "cone" | "torus" | "plane" | "arrow" | "line" | "label";
 /**
@@ -233,10 +267,13 @@ export type CameraPosition = [number, number, number, ...number[]];
 export type CameraTarget = [number, number, number, ...number[]];
 export type Bloom = boolean;
 export type AutoRotate = boolean;
+export type Width = number;
+export type Height = number;
+export type Scalefactor = number;
 /**
  * What is on screen relevant to the question
  */
-export type Summary = string;
+export type Summary1 = string;
 export type Label3 = string;
 /**
  * [ymin, xmin, ymax, xmax] in 0..1000
@@ -263,6 +300,36 @@ export type CanvasActions = (
   DrawArrow | CircleRegion | HighlightBox | FreehandStroke | LatexEquation | FlowchartNode
 )[];
 export type DurationMs1 = number;
+/**
+ * @minItems 1
+ * @maxItems 8
+ */
+export type Objectives = [string, ...string[]];
+/**
+ * @maxItems 8
+ */
+export type Prerequisites = string[];
+/**
+ * @minItems 2
+ * @maxItems 10
+ */
+export type Sections = [LessonSection, LessonSection, ...LessonSection[]];
+/**
+ * How the teacher presents it, in order
+ *
+ * @minItems 3
+ * @maxItems 15
+ */
+export type TeachingSteps = [string, string, string, ...string[]];
+/**
+ * @minItems 2
+ * @maxItems 10
+ */
+export type Practice = [PracticeItem, PracticeItem, ...PracticeItem[]];
+/**
+ * The one concept to draw (2D) or build (3D) and how
+ */
+export type VisualBrief1 = string;
 export type ConceptTitle = string;
 export type SubjectDomain1 = string;
 export type VisualType = "2D_CANVAS" | "3D_SCENE" | "HYBRID";
@@ -292,12 +359,6 @@ export type RequestId = string;
 export type Text2 = string;
 export type CourseId = string | null;
 export type ScreenshotWebpB64 = string | null;
-/**
- * {width, height, scaleFactor} of the captured display (DIP)
- */
-export type Screen = {
-  [k: string]: unknown | undefined;
-} | null;
 export type Type7 = "cancel";
 export type RequestId1 = string;
 export type Type8 = "ping";
@@ -312,13 +373,18 @@ export interface TutorContracts {
   HighlightBox?: HighlightBox;
   Ingredients?: Ingredients;
   LatexEquation?: LatexEquation;
+  LessonSection?: LessonSection;
   ModuleOutline?: ModuleOutline;
   PlannedStep?: PlannedStep;
+  PracticeItem?: PracticeItem;
   Primitive3D?: Primitive3D;
   Scene3D?: Scene3D;
+  ScreenInfo?: ScreenInfo;
   ScreenLocate?: ScreenLocate;
   ScreenTarget?: ScreenTarget;
   TimelineStep?: TimelineStep;
+  TopicLesson?: TopicLesson;
+  TopicOutline?: TopicOutline;
   TutorPlan?: TutorPlan;
   VisualTimeline?: VisualTimeline;
   WsAsk?: WsAsk;
@@ -376,6 +442,16 @@ export interface ModuleOutline {
   concepts: Concepts;
   visual_brief: VisualBrief;
   transcript_refs?: TranscriptRefs;
+  topics: Topics;
+}
+/**
+ * This interface was referenced by `TutorContracts`'s JSON-Schema
+ * via the `definition` "TopicOutline".
+ */
+export interface TopicOutline {
+  title: Title2;
+  depth: Depth;
+  summary: Summary;
 }
 /**
  * This interface was referenced by `TutorContracts`'s JSON-Schema
@@ -458,11 +534,29 @@ export interface LatexEquation {
 }
 /**
  * This interface was referenced by `TutorContracts`'s JSON-Schema
+ * via the `definition` "LessonSection".
+ */
+export interface LessonSection {
+  heading: Heading;
+  explanation: Explanation;
+  worked_example?: WorkedExample;
+  common_mistakes?: CommonMistakes;
+}
+/**
+ * This interface was referenced by `TutorContracts`'s JSON-Schema
  * via the `definition` "PlannedStep".
  */
 export interface PlannedStep {
   narration: Narration;
   visual_intent: VisualIntent;
+}
+/**
+ * This interface was referenced by `TutorContracts`'s JSON-Schema
+ * via the `definition` "PracticeItem".
+ */
+export interface PracticeItem {
+  question: Question;
+  answer: Answer;
 }
 /**
  * This interface was referenced by `TutorContracts`'s JSON-Schema
@@ -494,11 +588,22 @@ export interface Scene3D {
   auto_rotate?: AutoRotate;
 }
 /**
+ * The captured display in DIPs.
+ *
+ * This interface was referenced by `TutorContracts`'s JSON-Schema
+ * via the `definition` "ScreenInfo".
+ */
+export interface ScreenInfo {
+  width: Width;
+  height: Height;
+  scaleFactor?: Scalefactor;
+}
+/**
  * This interface was referenced by `TutorContracts`'s JSON-Schema
  * via the `definition` "ScreenLocate".
  */
 export interface ScreenLocate {
-  summary: Summary;
+  summary: Summary1;
   targets?: Targets;
 }
 /**
@@ -521,6 +626,20 @@ export interface TimelineStep {
   canvas_actions?: CanvasActions;
   scene3d?: Scene3D | null;
   duration_ms?: DurationMs1;
+}
+/**
+ * In-depth, step-by-step material for one topic (not an overview).
+ *
+ * This interface was referenced by `TutorContracts`'s JSON-Schema
+ * via the `definition` "TopicLesson".
+ */
+export interface TopicLesson {
+  objectives: Objectives;
+  prerequisites?: Prerequisites;
+  sections: Sections;
+  teaching_steps: TeachingSteps;
+  practice: Practice;
+  visual_brief: VisualBrief1;
 }
 /**
  * This interface was referenced by `TutorContracts`'s JSON-Schema
@@ -554,7 +673,7 @@ export interface WsAsk {
   text: Text2;
   course_id?: CourseId;
   screenshot_webp_b64?: ScreenshotWebpB64;
-  screen?: Screen;
+  screen?: ScreenInfo | null;
 }
 /**
  * This interface was referenced by `TutorContracts`'s JSON-Schema
