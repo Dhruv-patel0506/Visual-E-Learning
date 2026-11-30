@@ -25,7 +25,8 @@ settings = get_settings()
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    await ensure_started()
+    if not settings.serverless:  # a server refuses to start broken; serverless starts lazily (see rate_limit)
+        await ensure_started()
     yield
 
 
@@ -37,7 +38,11 @@ app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins, allow_or
 @app.middleware("http")
 async def rate_limit(request: Request, call_next):
     if request.url.path != "/health":
-        await ensure_started()  # serverless: the lifespan may not have run in this instance
+        try:
+            await ensure_started()  # serverless: the lifespan may not have run in this instance
+        except Exception as e:  # noqa: BLE001 - e.g. no database configured yet; /health keeps answering
+            logging.getLogger(__name__).exception("Startup failed")
+            return JSONResponse({"detail": f"Server isn't ready: {type(e).__name__}: {str(e)[:200]}"}, status_code=503)
     if request.url.path != "/health" and not await limiter.allow(*client_key(request)):
         return JSONResponse({"detail": "Too many requests"}, status_code=429)
     resp = await call_next(request)
