@@ -31,6 +31,12 @@ const emptyRun = (requestId: string, question: string): TutorRun => ({
   socraticQuestion: "", cacheHit: null, recall: "", done: false, error: "", offTopic: "", openTopics: [], costUsd: null,
 });
 
+/** Narration links come server-relative ("/media/..."); resolve them against the connected server. */
+function absolute(url: string, wsUrl: string | null): string {
+  if (!url || !wsUrl) return url;
+  return new URL(url, wsUrl.replace(/^ws/, "http")).href;
+}
+
 export function useWebSocketTutor(wsUrl: string | null, token: string | null) {
   const [connected, setConnected] = useState(false);
   const [run, setRun] = useState<TutorRun | null>(null);
@@ -53,6 +59,7 @@ export function useWebSocketTutor(wsUrl: string | null, token: string | null) {
         if (ev.type === "ready") { setConnected(true); retry = 0; return; }
         if (ev.type === "pong") return;
         if (ev.request_id && ev.request_id !== active.current) return; // stale request
+        if (ev.type === "audio") ev.url = absolute(ev.url, wsUrl);
         setRun((r) => (r ? reduce(r, ev) : r));
       };
       sock.onclose = (e) => {
@@ -88,8 +95,8 @@ export function useWebSocketTutor(wsUrl: string | null, token: string | null) {
     active.current = "";
     const r = emptyRun("saved", title);
     setRun({ ...r, conceptTitle: title, steps, stage: "done", done: true, cacheHit: true,
-      audio: Object.fromEntries(audioUrls.map((u, i) => [steps[i]?.index ?? i, u]).filter(([, u]) => u)) });
-  }, []);
+      audio: Object.fromEntries(audioUrls.map((u, i) => [steps[i]?.index ?? i, absolute(u, wsUrl)]).filter(([, u]) => u)) });
+  }, [wsUrl]);
 
   return { connected, run, ask, cancel, playSaved };
 }

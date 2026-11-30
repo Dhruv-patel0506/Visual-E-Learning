@@ -30,7 +30,7 @@ class AudioStore:
     def url(self, key: str) -> str:
         if self._s3:
             return f"{self.s.r2_public_base_url.rstrip('/')}/{key}"
-        return f"{self.s.public_base_url.rstrip('/')}/media/{key}"
+        return f"{self.s.public_base_url.rstrip('/')}/media/{key}"  # relative when public_base_url is empty
 
     async def exists(self, key: str) -> bool:
         if not self._s3:

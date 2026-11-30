@@ -28,6 +28,15 @@ services:
       db: { condition: service_healthy }
       redis: { condition: service_started }
     restart: unless-stopped
+  # Optional public HTTPS address for this machine via a free Cloudflare quick tunnel (no account, no domain):
+  #   docker compose --profile tunnel up -d     then find the address with: docker compose logs tunnel
+  # The address changes each time the tunnel restarts. The laptop must stay on and awake.
+  tunnel:
+    image: cloudflare/cloudflared:2026.11.0
+    command: tunnel --no-autoupdate --url http://api:8000
+    depends_on: [api]
+    profiles: ["tunnel"]
+    restart: unless-stopped
 volumes:
   pgdata:
   media:

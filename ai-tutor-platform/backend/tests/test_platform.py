@@ -91,7 +91,8 @@ def test_miss_generates_streams_and_caches_then_hit_replays_free(client, fake_ro
     assert "plan" in types and types.count("step") == 2 and types.count("audio") == 2 and "saved" in types
     steps = [e["step"] for e in ev if e["type"] == "step"]
     assert steps[1]["scene3d"]["primitives"][0]["shape"] == "box"
-    assert all(e["url"].startswith("http") and e["url"].endswith(".wav") for e in ev if e["type"] == "audio")
+    # server-relative, so links survive a changing server address (tunnel, new domain); the app resolves them
+    assert all(e["url"].startswith("/media/tts/") and e["url"].endswith(".wav") for e in ev if e["type"] == "audio")
     assert "tts:wav:Kore" in fake_router.calls  # Gemini voices: WAV (it can't make MP3) and a Gemini voice name
     paid_calls = list(fake_router.calls)
 

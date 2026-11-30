@@ -58,7 +58,10 @@ class Settings(BaseSettings):
     r2_bucket: str = "tutor-audio"
     r2_public_base_url: str = ""  # e.g. https://audio.example.com
     media_dir: str = "media"
-    public_base_url: str = "http://localhost:8000"
+    # Empty: narration links are server-relative (/media/...) and the app resolves them against the server it is
+    # connected to, so they survive a changing address (Cloudflare quick tunnel, new domain). Set only to serve
+    # local media from a different host.
+    public_base_url: str = ""
 
     rate_limit_per_minute: int = 60
     login_limit_per_minute: int = 10  # password guesses per account

@@ -35,7 +35,23 @@ You need Docker Desktop running ("Engine running" at the bottom left of its wind
    The first run downloads and builds for a few minutes. It finishes with **Ready**.
 5. Install the app (see Part 3). On its sign-in screen, use server `http://localhost:8000`.
 
-To stop the server, run `docker compose down` in the same folder. Your data is kept.
+To stop the server, run `docker compose --profile tunnel down` in the same folder. Your data is kept.
+
+### Let other computers use your laptop's server (free, no Hostinger)
+
+Run the script with `-Tunnel`:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File deploy\run-local.ps1 -Tunnel
+```
+
+It prints a free public address like `https://quiet-river-1234.trycloudflare.com`, from a Cloudflare tunnel.
+Teachers and students anywhere can type it into the app's Server field.
+
+- **Your laptop must stay on and awake** while people use it.
+- **The address changes every time the tunnel restarts.** Saved lessons still work, because their audio links
+  aren't tied to the address.
+- **This is for pilots and demos.** For real institutes, use Part 2.
 
 ---
 

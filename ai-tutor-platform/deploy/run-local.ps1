@@ -1,7 +1,10 @@
-# Run the AI Tutor server on this Windows PC with Docker Desktop (for trying it out before Hostinger).
+# Run the AI Tutor server on this Windows PC with Docker Desktop.
 # In PowerShell, from the ai-tutor-platform folder:
-#   powershell -ExecutionPolicy Bypass -File deploy\run-local.ps1
+#   powershell -ExecutionPolicy Bypass -File deploy\run-local.ps1           only this PC (http://localhost:8000)
+#   powershell -ExecutionPolicy Bypass -File deploy\run-local.ps1 -Tunnel   plus a free public https:// address
+#                                                                         (Cloudflare quick tunnel) for other PCs
 # Safe to run again: secrets already created are kept. Docker Desktop must be running.
+param([switch]$Tunnel)
 $ErrorActionPreference = "Stop"
 Set-Location (Split-Path -Parent $PSScriptRoot)          # ai-tutor-platform\
 
@@ -46,18 +49,31 @@ if (-not (Test-Path "backend\.env")) {
 if (-not (Test-Path ".env")) { Write-NoBom ".env" "POSTGRES_PASSWORD=$(New-Secret 32)`n" }
 
 Write-Host "`nStarting the server (the first time downloads and builds for a few minutes)..."
-docker compose up -d --build
+if ($Tunnel) { docker compose --profile tunnel up -d --build } else { docker compose up -d --build }
 if ($LASTEXITCODE -ne 0) { throw "docker compose failed; see the messages above." }
 
 Write-Host "Waiting for http://localhost:8000 ..."
 for ($i = 0; $i -lt 60; $i++) {
   try {
     if ((Invoke-RestMethod -Uri "http://localhost:8000/health" -TimeoutSec 5).ok) {
+      $server = "http://localhost:8000"
+      if ($Tunnel) {
+        Write-Host "Getting the public address from Cloudflare..."
+        for ($j = 0; $j -lt 30 -and $server -notlike "https://*"; $j++) {
+          $ErrorActionPreference = "Continue"
+          $logs = (docker compose logs tunnel 2>&1) -join "`n"
+          $ErrorActionPreference = "Stop"
+          $m = [regex]::Match($logs, "https://[a-z0-9-]+\.trycloudflare\.com")
+          if ($m.Success) { $server = $m.Value } else { Start-Sleep -Seconds 2 }
+        }
+        if ($server -notlike "https://*") { Write-Host "No tunnel address yet: run  docker compose logs tunnel  in a minute." -ForegroundColor Yellow }
+      }
       Write-Host "`nReady. In the AI Tutor app, sign in with:" -ForegroundColor Green
-      Write-Host "  Server:  http://localhost:8000"
+      Write-Host "  Server:  $server"
       $adminEmail = (Get-Content backend\.env | Where-Object { $_ -like 'TUTOR_BOOTSTRAP_ADMIN_EMAIL=*' }) -replace '^[^=]*=', ''
       Write-Host "  Email:   $adminEmail"
-      Write-Host "  Stop it: docker compose down      (your data is kept)"
+      if ($Tunnel) { Write-Host "  Anyone with this address can reach your sign-in page; it changes each time the tunnel restarts." }
+      Write-Host "  Stop it: docker compose --profile tunnel down      (your data is kept)"
       exit 0
     }
   } catch { Start-Sleep -Seconds 5 }
