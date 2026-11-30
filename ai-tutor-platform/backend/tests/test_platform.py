@@ -354,6 +354,27 @@ def test_admin_usage_models_and_cache_clone(client, fake_router):
     assert ev[0]["type"] == "cache_hit"  # cloned library serves the other institute for free
 
 
+def test_admin_manages_people(client):
+    h = {"Authorization": f"Bearer {token(client, 'owner@test.dev', 'owner-password-123')}"}
+    alpha = str(client.ids["alpha"])
+    r = client.post("/admin/users", headers=h, json={"email": "New.Teacher@alpha.dev", "password": "first-pass-123",
+                                                     "role": "teacher", "institute_id": alpha})
+    assert r.status_code == 201
+    people = client.get("/admin/users", headers=h, params={"institute_id": alpha}).json()
+    new = next(u for u in people if u["email"] == "new.teacher@alpha.dev")
+    assert new["role"] == "teacher" and new["active"] and "password_hash" not in json.dumps(people)
+    assert {u["email"] for u in client.get("/admin/users", headers=h).json()} == {"owner@test.dev"}  # platform admins
+    tok = token(client, "new.teacher@alpha.dev", "first-pass-123")
+    client.patch(f"/admin/users/{new['id']}", headers=h, json={"password": "second-pass-456"})
+    assert client.post("/auth/login", json={"email": "new.teacher@alpha.dev", "password": "first-pass-123"}).status_code == 401
+    assert client.patch(f"/admin/users/{new['id']}", headers=h, json={"active": False}).json()["active"] is False
+    assert client.get("/me", headers={"Authorization": f"Bearer {tok}"}).status_code == 401  # locked out at once
+    me = client.get("/admin/users", headers=h).json()[0]["id"]
+    assert client.patch(f"/admin/users/{me}", headers=h, json={"active": False}).status_code == 422
+    teacher = {"Authorization": f"Bearer {token(client, 't@alpha.dev')}"}
+    assert client.get("/admin/users", headers=teacher).status_code == 403
+
+
 def test_admin_saves_provider_keys_encrypted_and_routes_models(client):
     from app.models import ModelSetting, ProviderKey
     from app.services.model_router import router as real_router, unpriced_models

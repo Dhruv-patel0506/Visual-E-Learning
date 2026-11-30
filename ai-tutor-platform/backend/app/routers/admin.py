@@ -114,6 +114,45 @@ async def create_user(body: UserIn, p: Principal = Depends(_admin), db: AsyncSes
     return {"id": str(u.id), "email": u.email, "role": u.role}
 
 
+def _user_out(u: User) -> dict:
+    return {"id": str(u.id), "email": u.email, "role": u.role, "active": u.active,
+            "institute_id": str(u.institute_id) if u.institute_id else None}
+
+
+@router.get("/users")
+async def list_users(institute_id: uuid.UUID | None = None, p: Principal = Depends(_admin),
+                     db: AsyncSession = Depends(get_db)) -> list[dict]:
+    """Everyone in one institute, or the platform admins when no institute is given."""
+    q = select(User).where(User.institute_id == institute_id if institute_id else User.institute_id.is_(None))
+    return [_user_out(u) for u in (await db.execute(q.order_by(User.role, User.email))).scalars()]
+
+
+class UserPatch(BaseModel):
+    active: bool | None = None
+    role: str | None = Field(None, pattern="^(teacher|student)$")
+    password: str | None = Field(None, min_length=10, max_length=200)
+
+
+@router.patch("/users/{user_id}")
+async def patch_user(user_id: uuid.UUID, body: UserPatch, p: Principal = Depends(_admin),
+                     db: AsyncSession = Depends(get_db)) -> dict:
+    u = await db.get(User, user_id)
+    if not u:
+        raise HTTPException(404, "User not found")
+    if u.id == p.user.id and body.active is False:
+        raise HTTPException(422, "You can't deactivate your own account")
+    if body.role is not None:
+        if u.role == "admin":
+            raise HTTPException(422, "Platform admins have no institute; create a teacher account instead")
+        u.role = body.role
+    if body.active is not None:
+        u.active = body.active  # takes effect on the next request: every token is checked against this flag
+    if body.password is not None:
+        u.password_hash = hash_password(body.password)
+    await db.commit()
+    return _user_out(u)
+
+
 @router.get("/usage")
 async def usage(institute_id: uuid.UUID | None = None, days: int = Query(30, ge=1, le=366),
                 p: Principal = Depends(_admin), db: AsyncSession = Depends(get_db)) -> dict:

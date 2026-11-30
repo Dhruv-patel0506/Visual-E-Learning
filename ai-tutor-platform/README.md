@@ -71,6 +71,12 @@ All models are configurable per task (Admin → Model routing, or `TUTOR_MODELS`
   `https://aiplatform.googleapis.com/v1/publishers/google` on the `gemini` provider. **Live check** shows whether
   your key needs it.
 
+## Going live
+
+**[deploy/HOSTINGER.md](deploy/HOSTINGER.md)** covers the laptop trial (`deploy/run-local.ps1`), a Hostinger
+VPS with automatic HTTPS (`deploy/setup.sh`), downloading the Windows installer built by GitHub Actions, and the
+first steps in the Admin panel.
+
 ## Run the backend
 
 ```bash

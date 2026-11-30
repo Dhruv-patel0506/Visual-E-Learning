@@ -5,3 +5,5 @@ desktop/release/
 backend/.venv/
 backend/media/
 backend/.env
+deploy/.env
+.env

@@ -12,7 +12,7 @@
     "build": "npm run build:electron && npm run build:renderer",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.electron.json --noEmit",
     "dev": "npm run build:electron && vite build && electron .",
-    "dist:win": "npm run build && electron-builder --win --x64 --config electron-builder.yml"
+    "dist:win": "npm run build && electron-builder --win --x64 --config electron-builder.yml --publish never"
   },
   "dependencies": {
     "@react-three/drei": "10.7.9",

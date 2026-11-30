@@ -94,7 +94,8 @@ export default function App() {
   // Restore config + token; validate the token with /me.
   useEffect(() => {
     void (async () => {
-      const { serverUrl } = await window.tutor.getConfig();
+      // The server this build was made for (GitHub variable TUTOR_SERVER_URL), unless the user picked another.
+      const serverUrl = (await window.tutor.getConfig()).serverUrl || import.meta.env.VITE_DEFAULT_SERVER || "http://localhost:8000";
       setServer(serverUrl);
       const token = await window.tutor.getToken();
       if (token) {

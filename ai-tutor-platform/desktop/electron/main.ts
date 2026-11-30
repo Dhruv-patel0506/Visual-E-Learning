@@ -99,7 +99,7 @@ ipcMain.handle("token:set", (_e, token: string | null) => {
   if (!safeStorage.isEncryptionAvailable()) throw new Error("OS encryption unavailable; refusing to store the token");
   fs.writeFileSync(userFile("session.bin"), safeStorage.encryptString(token), { mode: 0o600 });
 });
-ipcMain.handle("config:get", () => readJson("config.json", { serverUrl: "http://localhost:8000" }));
+ipcMain.handle("config:get", () => readJson("config.json", { serverUrl: "" })); // "" = the build's default server
 ipcMain.handle("config:set", (_e, cfg: { serverUrl: string }) => {
   const u = new URL(cfg.serverUrl);
   if (u.protocol !== "http:" && u.protocol !== "https:") throw new Error("Server URL must be http(s)");

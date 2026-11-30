@@ -11,6 +11,7 @@ interface Usage {
 interface ModelRow { task: string; model: string; default: string; enabled: boolean; priced: boolean; key_present: boolean;
   price_input: number | null; price_output: number | null; price_cached_input: number | null; price_per_call: number | null }
 interface Verify { task: string; model: string; priced: boolean; key_present: boolean; live: boolean | null; error: string }
+interface Person { id: string; email: string; role: string; active: boolean }
 interface ProviderRow { name: string; kind: string; api_base: string; has_key: boolean; key_hint: string; updated_at: string | null }
 const TASK_LABEL: Record<string, string> = {
   tutor: "Live tutor (teaching)", visual: "2D/3D overlay drawing", vision: "Screen understanding", course: "Course builder",
@@ -30,6 +31,9 @@ export default function AdminDashboard({ api, onClose }: Props) {
   const [newName, setNewName] = useState("");
   const [provs, setProvs] = useState<{ kinds: string[]; providers: ProviderRow[] }>({ kinds: [], providers: [] });
   const [pdraft, setPdraft] = useState({ name: "", kind: "anthropic", api_key: "", api_base: "" });
+  const [people, setPeople] = useState<Person[]>([]);
+  const [pform, setPform] = useState({ email: "", role: "teacher", password: "" });
+  const [reset, setReset] = useState<{ id: string; pw: string } | null>(null);
   const [prices, setPrices] = useState<Record<string, { in: string; out: string; call: string }>>({});
 
   const run = useCallback(async (fn: () => Promise<void>) => {
@@ -41,6 +45,7 @@ export default function AdminDashboard({ api, onClose }: Props) {
     setModels(await api.get<ModelRow[]>("/admin/models"));
     setProvs(await api.get<{ kinds: string[]; providers: ProviderRow[] }>("/admin/providers"));
     setUsage(await api.get<Usage>(`/admin/usage${inst ? `?institute_id=${inst}` : ""}`));
+    setPeople(inst ? await api.get<Person[]>(`/admin/users?institute_id=${inst}`) : []);
   }), [api, inst, run]);
   useEffect(() => { void refresh(); }, [refresh]);
 
@@ -96,6 +101,39 @@ export default function AdminDashboard({ api, onClose }: Props) {
         </tbody></table>
         <div className="row"><input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="New institute name" />
           <button className="btn" onClick={() => void run(async () => { await api.post("/admin/institutes", { name: newName }); setNewName(""); await refresh(); })}>Add</button></div>
+
+        <h3>People {inst ? `— ${insts.find((i) => i.id === inst)?.name ?? ""}` : ""}</h3>
+        {!inst ? <p className="muted">Click an institute's name above to add its teachers and students.</p> : <>
+          <table><thead><tr><th>Email</th><th>Role</th><th>Status</th><th /></tr></thead><tbody>
+            {people.map((u) => <tr key={u.id}><td>{u.email}</td>
+              <td><select value={u.role} aria-label={`Role of ${u.email}`}
+                onChange={(e) => void run(async () => { await api.patch(`/admin/users/${u.id}`, { role: e.target.value }); await refresh(); })}>
+                <option value="teacher">teacher</option><option value="student">student</option></select></td>
+              <td>{u.active ? "active" : "disabled"}</td>
+              <td><button className="btn ghost" onClick={() => void run(async () => {
+                  await api.patch(`/admin/users/${u.id}`, { active: !u.active }); await refresh(); })}>{u.active ? "Disable" : "Enable"}</button>
+                {reset?.id === u.id ? <>
+                  <input type="password" autoComplete="new-password" value={reset.pw} placeholder="new password (10+)"
+                    aria-label={`New password for ${u.email}`} onChange={(e) => setReset({ id: u.id, pw: e.target.value })} />
+                  <button className="btn" disabled={reset.pw.length < 10} onClick={() => void run(async () => {
+                    await api.patch(`/admin/users/${u.id}`, { password: reset.pw }); setReset(null); setMsg(`Password changed for ${u.email}`);
+                  })}>Save</button>
+                </> : <button className="btn ghost" onClick={() => setReset({ id: u.id, pw: "" })}>Reset password</button>}</td></tr>)}
+          </tbody></table>
+          <div className="row">
+            <input type="email" value={pform.email} onChange={(e) => setPform({ ...pform, email: e.target.value })} placeholder="email" aria-label="New person's email" />
+            <select value={pform.role} onChange={(e) => setPform({ ...pform, role: e.target.value })} aria-label="New person's role">
+              <option value="teacher">teacher</option><option value="student">student</option></select>
+            <input type="password" autoComplete="new-password" value={pform.password} onChange={(e) => setPform({ ...pform, password: e.target.value })}
+              placeholder="first password (10+ characters)" aria-label="First password" />
+            <button className="btn" disabled={!pform.email || pform.password.length < 10} onClick={() => void run(async () => {
+              await api.post("/admin/users", { ...pform, institute_id: inst });
+              setMsg(`Added ${pform.email}. Give them the server address, their email and this password.`);
+              setPform({ email: "", role: pform.role, password: "" });
+              await refresh();
+            })}>Add</button>
+          </div>
+        </>}
 
         <h3>Usage {inst ? `— ${insts.find((i) => i.id === inst)?.name ?? ""}` : "— all institutes"} (30 days)</h3>
         {usage && <>
