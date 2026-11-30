@@ -1068,18 +1068,7 @@
         },
         "canvas_actions": {
           "items": {
-            "discriminator": {
-              "mapping": {
-                "circle_region": "#/$defs/CircleRegion",
-                "draw_arrow": "#/$defs/DrawArrow",
-                "flowchart_node": "#/$defs/FlowchartNode",
-                "freehand_stroke": "#/$defs/FreehandStroke",
-                "highlight_box": "#/$defs/HighlightBox",
-                "latex_equation": "#/$defs/LatexEquation"
-              },
-              "propertyName": "type"
-            },
-            "oneOf": [
+            "anyOf": [
               {
                 "$ref": "#/$defs/DrawArrow"
               },

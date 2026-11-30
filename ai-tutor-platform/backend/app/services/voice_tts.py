@@ -1,4 +1,5 @@
-"""Narration MP3s, content-addressed: sha256(model|voice|text) -> one file, generated once, replayed forever.
+"""Narration audio, content-addressed: sha256(model|voice|text) -> one file, generated once, replayed forever.
+MP3 from OpenAI voices; WAV from Gemini voices (Gemini TTS only produces raw PCM, wrapped as WAV).
 
 Storage: Cloudflare R2 (S3 API) when TUTOR_R2_ACCOUNT_ID is set, otherwise the local media dir (development),
 served by FastAPI at /media.
@@ -53,7 +54,8 @@ class AudioStore:
             await asyncio.to_thread(path.write_bytes, data)
             return
         await asyncio.to_thread(self._s3.put_object, Bucket=self.s.r2_bucket, Key=key, Body=data,
-                                ContentType="audio/mpeg", CacheControl="public, max-age=31536000, immutable")
+                                ContentType=CONTENT_TYPES[key.rsplit(".", 1)[-1]],
+                                CacheControl="public, max-age=31536000, immutable")
 
 
 _store: AudioStore | None = None
@@ -66,19 +68,23 @@ def store() -> AudioStore:
     return _store
 
 
-def audio_key(model: str, voice: str, text: str) -> str:
+CONTENT_TYPES = {"mp3": "audio/mpeg", "wav": "audio/wav"}
+
+
+def audio_key(model: str, voice: str, text: str, fmt: str = "mp3") -> str:
     digest = hashlib.sha256(f"{model}|{voice}|{text.strip()}".encode()).hexdigest()
-    return f"tts/{digest[:2]}/{digest}.mp3"
+    return f"tts/{digest[:2]}/{digest}.{fmt}"
 
 
 async def narrate(router: Router, text: str, voice: str | None = None) -> tuple[str, Usage | None]:
     """Returns (public URL, usage or None when served from storage at no cost)."""
-    voice = voice or get_settings().tts_voice
     model = router.model_for("tts")
-    key = audio_key(model, voice, text)
+    fmt = router.audio_format(model)
+    voice = voice or get_settings().tts_voice or ("Kore" if fmt == "wav" else "alloy")
+    key = audio_key(model, voice, text, fmt)
     st = store()
     if await st.exists(key):
         return st.url(key), None
-    audio, usage = await router.speak(text, voice)
+    audio, usage = await router.speak(text, voice, fmt)
     await st.put(key, audio)
     return st.url(key), usage

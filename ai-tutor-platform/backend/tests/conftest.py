@@ -159,9 +159,12 @@ class FakeRouter:
                                  visual_type=plan.visual_type, steps=list(steps))
         yield Usage(task, DEFAULT_MODELS[task], 1500, 0, 900, cost_usd=0.01, estimated=True)
 
-    async def speak(self, text_, voice):
-        self.calls.append("tts")
-        return b"ID3fake-mp3-" + text_.encode(), Usage("tts", DEFAULT_MODELS["tts"], len(text_), 0, 0, cost_usd=0.0003)
+    def audio_format(self, model):
+        return "wav" if model.startswith("gemini/") else "mp3"
+
+    async def speak(self, text_, voice, fmt="mp3"):
+        self.calls.append(f"tts:{fmt}:{voice}")
+        return b"RIFFfake-wav-" + text_.encode(), Usage("tts", DEFAULT_MODELS["tts"], len(text_), 0, 0, cost_usd=0.0003)
 
     async def transcribe(self, audio, filename="q.webm"):
         self.calls.append("stt")

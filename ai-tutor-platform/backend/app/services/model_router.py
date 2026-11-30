@@ -13,11 +13,14 @@ import asyncio
 import base64
 import logging
 import os
+import re
+import struct
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any, TypeVar
 
+import httpx
 import instructor
 import litellm
 from pydantic import BaseModel
@@ -79,6 +82,19 @@ def price_of(model: str, inp: int, cached: int, out: int) -> float | None:
         return None
     cp = info.get("cache_read_input_token_cost") or ip
     return (inp - cached) * ip + cached * cp + out * op
+
+
+LIVE_TASKS = {"tutor", "visual", "vision"}  # a learner is waiting: keep thinking short
+
+
+def _mode(call_model: str) -> instructor.Mode:
+    """OpenAI models take our nested schemas as tool calls; others (Gemini rejects parts of the 2D/3D schema as
+    function declarations) get JSON mode: the schema goes in the prompt and instructor validates and retries."""
+    return instructor.Mode.TOOLS if call_model.startswith(("openai/", "azure/")) else instructor.Mode.JSON
+
+
+def _effort(task: str) -> dict[str, str]:
+    return {"reasoning_effort": get_settings().tutor_effort} if task in LIVE_TASKS else {}
 
 
 @dataclass(frozen=True)
@@ -152,9 +168,10 @@ class Router:
         if call_model.startswith("anthropic/"):
             return await self._anthropic_structured(task, model, call_model, kw, schema, messages, system or [], max_tokens)
         msgs = ([{"role": "system", "content": "\n\n".join(b["text"] for b in system)}] if system else []) + messages
-        client = instructor.from_litellm(litellm.acompletion)
+        client = instructor.from_litellm(litellm.acompletion, mode=_mode(call_model))
         obj, completion = await client.create_with_completion(
-            model=call_model, response_model=schema, messages=msgs, max_tokens=max_tokens, max_retries=2, **kw)
+            model=call_model, response_model=schema, messages=msgs, max_tokens=max_tokens, max_retries=2, **kw,
+            **_effort(task))
         u = getattr(completion, "usage", None)
         cached = getattr(getattr(u, "prompt_tokens_details", None), "cached_tokens", 0) or 0
         usage = Usage(task, model, getattr(u, "prompt_tokens", 0) or 0, cached, getattr(u, "completion_tokens", 0) or 0)
@@ -174,11 +191,11 @@ class Router:
             yield usage
             return
         msgs = ([{"role": "system", "content": "\n\n".join(b["text"] for b in system)}] if system else []) + messages
-        client = instructor.from_litellm(litellm.acompletion)
+        client = instructor.from_litellm(litellm.acompletion, mode=_mode(call_model))
         last: T | None = None
         try:
             async for partial in client.create_partial(model=call_model, response_model=schema, messages=msgs,
-                                                       max_tokens=max_tokens, max_retries=1, **kw):
+                                                       max_tokens=max_tokens, max_retries=1, **kw, **_effort(task)):
                 last = partial
                 yield partial
         except BaseException:  # cancelled or failed half-way: the provider still bills what it generated
@@ -214,10 +231,16 @@ class Router:
         tokens = getattr(getattr(resp, "usage", None), "prompt_tokens", 0) or 0
         return vecs, Usage("embed", model, tokens, 0, 0).price()
 
-    async def speak(self, text: str, voice: str) -> tuple[bytes, Usage]:
+    def audio_format(self, model: str) -> str:
+        """Gemini voices only produce PCM (returned as WAV); OpenAI-style voices give MP3."""
+        return "wav" if self.target(model)[0].startswith(("gemini/", "vertex_ai/")) else "mp3"
+
+    async def speak(self, text: str, voice: str, fmt: str = "mp3") -> tuple[bytes, Usage]:
         model = self.model_for("tts")
         call_model, kw = self.target(model)
-        resp = await litellm.aspeech(model=call_model, input=text, voice=voice, response_format="mp3", **kw)
+        if call_model.startswith("gemini/"):
+            return await self._gemini_speak(model, call_model, kw, text, voice)
+        resp = await litellm.aspeech(model=call_model, input=text, voice=voice, response_format=fmt, **kw)
         audio = resp.content if hasattr(resp, "content") else resp.read()
         # TTS is billed per character / audio; LiteLLM price table covers known models, otherwise unpriced.
         usage = Usage("tts", model, len(text), 0, 0, estimated=True)
@@ -230,9 +253,50 @@ class Router:
             usage.cost_usd = None
         return audio, usage
 
+    @staticmethod
+    async def _gemini_generate(call_model: str, kw: dict[str, str], body: dict) -> dict:
+        """Plain generateContent call for audio in/out. LiteLLM's Gemini speech and transcription paths ignore
+        api_base (breaking Vertex express keys) or use APIs Vertex lacks, so these two go direct."""
+        base = kw.get("api_base") or "https://generativelanguage.googleapis.com/v1beta"
+        key = kw.get("api_key") or os.environ.get("GEMINI_API_KEY", "")
+        async with httpx.AsyncClient(timeout=60) as client:
+            r = await client.post(f"{base}/models/{call_model.removeprefix('gemini/')}:generateContent",
+                                  headers={"x-goog-api-key": key}, json=body)
+        if r.status_code >= 400:
+            text = r.text[:300].replace(key, "***") if key else r.text[:300]
+            raise ModelError(f"Gemini request failed ({r.status_code}): {text}")
+        return r.json()
+
+    async def _gemini_speak(self, model: str, call_model: str, kw: dict[str, str], text: str,
+                            voice: str) -> tuple[bytes, Usage]:
+        """Gemini returns 24 kHz mono PCM16; we wrap it as WAV so browsers play it."""
+        data = await self._gemini_generate(call_model, kw, {
+            "contents": [{"role": "user", "parts": [{"text": text}]}],
+            "generationConfig": {"responseModalities": ["AUDIO"], "speechConfig": {
+                "voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice}}}}})
+        part = next((p for p in data["candidates"][0]["content"]["parts"] if "inlineData" in p), None)
+        if not part:
+            raise ModelError("Gemini returned no audio")
+        pcm = base64.b64decode(part["inlineData"]["data"])
+        rate = int(re.search(r"rate=(\d+)", part["inlineData"].get("mimeType", "")).group(1)) \
+            if "rate=" in part["inlineData"].get("mimeType", "") else 24000
+        meta = data.get("usageMetadata", {})
+        usage = Usage("tts", model, meta.get("promptTokenCount", 0), 0, meta.get("candidatesTokenCount", 0), estimated=False)
+        return _wav(pcm, rate), usage.price()
+
     async def transcribe(self, audio: bytes, filename: str = "question.webm") -> tuple[str, Usage]:
         model = self.model_for("stt")
         call_model, kw = self.target(model)
+        if call_model.startswith("gemini/"):
+            mime = {"webm": "audio/webm", "wav": "audio/wav", "mp3": "audio/mpeg", "ogg": "audio/ogg",
+                    "m4a": "audio/mp4"}.get(filename.rsplit(".", 1)[-1].lower(), "audio/webm")
+            data = await self._gemini_generate(call_model, kw, {"contents": [{"role": "user", "parts": [
+                {"inlineData": {"mimeType": mime, "data": base64.b64encode(audio).decode()}},
+                {"text": "Transcribe this spoken question exactly, in the language spoken. Reply with the transcript only."}]}],
+                "generationConfig": {"temperature": 0}})
+            text = "".join(p.get("text", "") for p in data["candidates"][0]["content"].get("parts", [])).strip()
+            meta = data.get("usageMetadata", {})
+            return text, Usage("stt", model, meta.get("promptTokenCount", 0), 0, meta.get("candidatesTokenCount", 0)).price()
         resp = await litellm.atranscription(model=call_model, file=(filename, audio), **kw)
         usage = Usage("stt", model, 0, 0, 0, estimated=True)
         usage.cost_usd = price_of(model, 0, 0, 0) if model in _price_table() else None
@@ -262,6 +326,13 @@ PROVIDER_ENV = {"openai": "OPENAI_API_KEY", "anthropic": "ANTHROPIC_API_KEY", "g
                 "mistral": "MISTRAL_API_KEY", "groq": "GROQ_API_KEY", "xai": "XAI_API_KEY", "together_ai": "TOGETHERAI_API_KEY"}
 
 router = Router()
+
+
+def _wav(pcm: bytes, rate: int, channels: int = 1, bits: int = 16) -> bytes:
+    """PCM16 -> WAV container (44-byte RIFF header)."""
+    block = channels * bits // 8
+    return (b"RIFF" + struct.pack("<I", 36 + len(pcm)) + b"WAVEfmt " + struct.pack("<IHHIIHH", 16, 1, channels, rate,
+            rate * block, block, bits) + b"data" + struct.pack("<I", len(pcm)) + pcm)
 
 
 def estimate_stream_usage(task: str, model: str, msgs: list[dict], last: BaseModel | None) -> Usage:

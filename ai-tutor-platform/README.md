@@ -52,7 +52,24 @@ desktop/   Electron + React + TypeScript overlay: OverlayCanvas2D (perfect-freeh
 6. **Save.** The answer goes to the visual cache, the asset vault and the student's memory.
    - Every paid call is billed the moment it returns, so a cancelled or failed answer still counts against the budget.
 
-All models are configurable per task (`TUTOR_MODELS` or Admin → Model routing). "Live check" tests each id against your keys.
+All models are configurable per task (Admin → Model routing, or `TUTOR_MODELS`). The defaults run everything on
+**one Gemini key**:
+
+| Task | Model |
+|---|---|
+| Tutor | `gemini-3.8-flash` |
+| 2D/3D overlay | `gemini-3.8-flash` |
+| Course builder and lessons | `gemini-3.8-flash` |
+| Screen understanding | `gemini-3.5-flash-lite` |
+| Embeddings | `gemini-embedding-2` |
+| Voice | `gemini-3.8-flash-tts` |
+| Speech-to-text | `gemini-3.5-flash-lite` (audio in, transcript out) |
+
+- **Live answers:** the tutor, overlay and screen tasks use low thinking, to keep answers fast.
+- **Structured output:** Gemini returns it in JSON mode, validated against our schemas with automatic retries.
+- **Vertex AI keys:** a Vertex AI express key (`AQ.…`) needs the base URL
+  `https://aiplatform.googleapis.com/v1/publishers/google` on the `gemini` provider. **Live check** shows whether
+  your key needs it.
 
 ## Run the backend
 
@@ -68,7 +85,7 @@ Development without Docker: Postgres with pgvector, then
   - After changing `app/models.py`, run `alembic revision --autogenerate -m "what changed"` and review the file.
   - A test fails if models and migrations drift apart.
 - **Pricing:** production refuses to start if a routed model has no known price, because its cost would bypass
-  the budgets. Today that is `deepseek/deepseek-v4.1-flash`. Add it to `TUTOR_PRICE_OVERRIDES`.
+  the budgets. All Gemini defaults are priced. For others, such as DeepSeek, enter the price in Admin → Model routing.
 - **Rate limits:** set `FORWARDED_ALLOW_IPS` to your reverse proxy's IP. Only that proxy may set the client IP
   that rate limits use.
 

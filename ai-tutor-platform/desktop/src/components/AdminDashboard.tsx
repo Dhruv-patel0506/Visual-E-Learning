@@ -116,6 +116,9 @@ export default function AdminDashboard({ api, onClose }: Props) {
         <p className="muted">Keys are encrypted on the server and never shown again (only their last 4 characters). A model id
           <code> name/model</code> is called with the key saved under <code>name</code>. For any OpenAI-compatible API (for
           example a 3D generation service) choose kind <b>openai</b> and set its base URL.</p>
+        <p className="muted"><b>Gemini (default for every task):</b> name <code>gemini</code>, kind <b>gemini</b>, paste the key.
+          If <b>Live check</b> fails with a Vertex AI key (starts with <code>AQ.</code>), set the base URL to
+          <code> https://aiplatform.googleapis.com/v1/publishers/google</code>.</p>
         <table><thead><tr><th>Name</th><th>Kind</th><th>Key</th><th>Base URL</th><th /></tr></thead><tbody>
           {provs.providers.map((pv) => <tr key={pv.name}><td>{pv.name}</td><td>{pv.kind}</td>
             <td>{pv.has_key ? `••••${pv.key_hint}` : "none"}</td><td>{pv.api_base || "default"}</td>

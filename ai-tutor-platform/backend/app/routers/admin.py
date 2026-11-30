@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..config import DEFAULT_MODELS, get_settings
 from ..database import get_db
-from ..models import Course, Institute, ModelSetting, ProviderKey, UsageEvent, User, VisualCache
+from ..models import Course, Institute, ModelSetting, ProviderKey, RagChunk, UsageEvent, User, VisualCache
 from ..security import Principal, current, hash_password
 from ..services import cache_librarian as lib
 from ..services.metering import month_spend
@@ -179,10 +179,19 @@ class ModelIn(BaseModel):
 
 
 @router.put("/models/{task}")
-async def set_model(task: str, body: ModelIn, p: Principal = Depends(_admin), db: AsyncSession = Depends(get_db)) -> dict:
+async def set_model(task: str, body: ModelIn, reembed: bool = False, p: Principal = Depends(_admin),
+                    db: AsyncSession = Depends(get_db)) -> dict:
     if task not in DEFAULT_MODELS:
         raise HTTPException(404, f"Unknown task; one of {sorted(DEFAULT_MODELS)}")
-    row = await db.get(ModelSetting, task) or ModelSetting(task=task, model=body.model)
+    saved = await db.get(ModelSetting, task)
+    in_use = saved.model if saved else get_settings().models[task]
+    row = saved or ModelSetting(task=task, model=body.model)
+    if task == "embed" and body.model != in_use and not reembed:
+        stored = (await db.execute(select(func.count()).select_from(VisualCache))).scalar() + \
+            (await db.execute(select(func.count()).select_from(RagChunk))).scalar()
+        if stored:
+            raise HTTPException(409, f"{stored} saved visuals/passages were embedded with the current model and would "
+                                     "stop matching. Keep it, or confirm the change (then re-upload lectures).")
     row.model, row.enabled = body.model, body.enabled
     row.price_input, row.price_output = body.price_input, body.price_output
     row.price_cached_input, row.price_per_call = body.price_cached_input, body.price_per_call

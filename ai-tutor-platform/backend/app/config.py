@@ -13,13 +13,13 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 # Task -> default LiteLLM model id. "anthropic/..." models are called through the official Anthropic SDK so prompt
 # caching and adaptive thinking work natively; everything else goes through LiteLLM.
 DEFAULT_MODELS = {
-    "course": "deepseek/deepseek-v4.1-flash",       # transcript -> project-first course
-    "tutor": "anthropic/claude-haiku-5-5",          # live Socratic tutor (prompt-cached)
-    "visual": "openai/gpt-6.1-sol",                 # 2D canvas actions + 3D scenes (streamed JSON)
+    "course": "gemini/gemini-3.8-flash",            # transcript -> project-first course + in-depth lessons
+    "tutor": "gemini/gemini-3.8-flash",             # live Socratic tutor (answers questions)
+    "visual": "gemini/gemini-3.8-flash",            # 2D canvas actions + 3D scenes (streamed JSON)
     "vision": "gemini/gemini-3.5-flash-lite",       # screenshot -> normalized boxes
-    "tts": "openai/gpt-4o-mini-tts",                # narration MP3
-    "stt": "openai/gpt-4o-mini-transcribe",         # push-to-talk questions
-    "embed": "openai/text-embedding-3-small",       # 1536-d embeddings for cache + RAG
+    "tts": "gemini/gemini-3.8-flash-tts",           # narration
+    "stt": "gemini/gemini-3.5-flash-lite",          # push-to-talk questions (audio in, transcript out)
+    "embed": "gemini/gemini-embedding-2",           # 1536-d embeddings (cache + RAG); changing it means re-indexing
 }
 
 
@@ -48,8 +48,8 @@ class Settings(BaseSettings):
     topic_gate_min_similarity: float = 0.25
     embedding_dims: int = 1536
     rag_top_k: int = 6
-    tutor_effort: str = "low"  # Claude effort for the live tutor (latency first)
-    tts_voice: str = "alloy"
+    tutor_effort: str = "low"  # reasoning effort for live answers (tutor, overlay, screen): latency first
+    tts_voice: str = ""  # empty: the provider's default voice (Gemini "Kore", OpenAI "alloy")
 
     # Cloudflare R2 (S3-compatible). Empty account id => MP3s are stored locally under media_dir (development).
     r2_account_id: str = ""

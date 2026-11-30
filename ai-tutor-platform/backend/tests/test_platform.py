@@ -91,7 +91,8 @@ def test_miss_generates_streams_and_caches_then_hit_replays_free(client, fake_ro
     assert "plan" in types and types.count("step") == 2 and types.count("audio") == 2 and "saved" in types
     steps = [e["step"] for e in ev if e["type"] == "step"]
     assert steps[1]["scene3d"]["primitives"][0]["shape"] == "box"
-    assert all(e["url"].startswith("http") for e in ev if e["type"] == "audio")
+    assert all(e["url"].startswith("http") and e["url"].endswith(".wav") for e in ev if e["type"] == "audio")
+    assert "tts:wav:Kore" in fake_router.calls  # Gemini voices: WAV (it can't make MP3) and a Gemini voice name
     paid_calls = list(fake_router.calls)
 
     fake_router.calls.clear()
@@ -100,7 +101,7 @@ def test_miss_generates_streams_and_caches_then_hit_replays_free(client, fake_ro
     assert [e["type"] for e in again].count("step") == 2 and [e["type"] for e in again].count("audio") == 2
     assert again[-1]["cache_hit"] is True and again[-1]["cost_usd"] < 0.0001
     assert fake_router.calls == ["embed"]  # only the cheap embedding; no tutor/visual/tts calls
-    assert {"tutor", "visual", "tts"} <= set(paid_calls)
+    assert {"tutor", "visual", "tts:wav:Kore"} <= set(paid_calls)
 
     async def check():
         async with SessionLocal() as db:
@@ -131,7 +132,7 @@ def test_memory_recall_reuses_saved_visual(client, fake_router):
     ev = ask(client, tok, "RECALL the nested loop star pyramid python")
     types = [e["type"] for e in ev]
     assert "recall" in types and ev[-1]["cache_hit"] is True
-    assert "visual" not in fake_router.calls and "tts" not in fake_router.calls
+    assert "visual" not in fake_router.calls and not any(c.startswith("tts") for c in fake_router.calls)
 
 
 def test_screen_help_maps_boxes_to_display(client, fake_router):
@@ -387,9 +388,16 @@ def test_admin_saves_provider_keys_encrypted_and_routes_models(client):
     client.put("/admin/providers/studio3d", headers=h, json={"kind": "openai", "api_base": "https://3d2.example.com/v1"})
     assert run(stored()) and client.get("/admin/providers", headers=h).json()["providers"][0]["key_hint"] == "9876"
 
+    # changing the embedding model while vectors exist would silently break search and the cache
+    clash = client.put("/admin/models/embed", headers=h, json={"model": "openai/text-embedding-3-small"})
+    assert clash.status_code == 409 and "stop matching" in clash.json()["detail"]
+    assert client.put("/admin/models/embed", headers=h, params={"reembed": "true"},
+                      json={"model": "openai/text-embedding-3-small"}).status_code == 200
+
     async def reset():
         async with SessionLocal() as db:
             await db.delete(await db.get(ModelSetting, "visual"))
+            await db.delete(await db.get(ModelSetting, "embed"))
             await db.commit()
     run(reset())
     assert client.delete("/admin/providers/studio3d", headers=h).json()["deleted"] is True
@@ -437,7 +445,7 @@ def test_partial_model_override_keeps_other_tasks(monkeypatch):
     from app.config import Settings
     monkeypatch.setenv("TUTOR_MODELS", '{"tutor": "anthropic/other"}')
     m = Settings().models
-    assert m["tutor"] == "anthropic/other" and m["embed"] == "openai/text-embedding-3-small"
+    assert m["tutor"] == "anthropic/other" and m["embed"] == "gemini/gemini-embedding-2"
     monkeypatch.setenv("TUTOR_MODELS", '{"tutr": "x/y"}')
     with pytest.raises(ValidationError):
         Settings()
@@ -466,7 +474,9 @@ def test_migrations_match_models():
 def test_unpriced_models_are_reported(monkeypatch):
     from app.config import get_settings
     from app.services.model_router import unpriced_models
+    monkeypatch.setitem(get_settings().models, "course", "deepseek/deepseek-v4.1-flash")
     assert "course=deepseek/deepseek-v4.1-flash" in unpriced_models()  # not in LiteLLM's price table
+    assert unpriced_models() == ["course=deepseek/deepseek-v4.1-flash"]  # every Gemini default is priced
     monkeypatch.setitem(get_settings().price_overrides, "deepseek/deepseek-v4.1-flash", {"input": 0.1, "output": 0.4})
     assert not any(m.startswith("course=") for m in unpriced_models())
 

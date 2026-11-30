@@ -70,10 +70,9 @@ class FlowchartNode(_Action):
     connects_to: list[str] = Field(default_factory=list, max_length=6)
 
 
-CanvasAction = Annotated[
-    Union[DrawArrow, CircleRegion, HighlightBox, FreehandStroke, LatexEquation, FlowchartNode],
-    Field(discriminator="type"),
-]
+# A plain union, not a pydantic discriminated one: each member's Literal `type` still selects it, and instructor's
+# streaming partials (every field optional) can't carry a discriminator. Also renders as anyOf, which Gemini accepts.
+CanvasAction = Union[DrawArrow, CircleRegion, HighlightBox, FreehandStroke, LatexEquation, FlowchartNode]
 
 
 # ------------------------------------------------------------------------------ 3D scenes
