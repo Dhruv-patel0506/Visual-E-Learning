@@ -133,10 +133,11 @@ interface Props {
   scene: Scene3D | null;
   elapsed: number;
   title: string;
-  onClose: () => void;
+  onClose?: () => void;
+  docked?: boolean; // website: fills its panel; desktop overlay: a window you can drag and resize
 }
 
-export default function Floating3DViewer({ scene, elapsed, title, onClose }: Props) {
+export default function Floating3DViewer({ scene, elapsed, title, onClose, docked }: Props) {
   const [box, setBox] = useState({ x: window.innerWidth - 620, y: 90, w: 560, h: 420 });
   const drag = useRef<{ kind: "move" | "resize"; sx: number; sy: number; b: typeof box } | null>(null);
   const labels = useRef<Labels>(new Map());
@@ -153,12 +154,13 @@ export default function Floating3DViewer({ scene, elapsed, title, onClose }: Pro
       : { ...d.b, w: Math.max(320, d.b.w + dx), h: Math.max(240, d.b.h + dy) });
   };
   return (
-    <div className="viewer3d panel" style={{ left: box.x, top: box.y, width: box.w, height: box.h }} onPointerMove={move}
-      onPointerUp={() => { drag.current = null; }}>
-      <div className="viewer3d-head" onPointerDown={start("move")}>
+    <div className={docked ? "viewer3d docked" : "viewer3d panel"}
+      style={docked ? undefined : { left: box.x, top: box.y, width: box.w, height: box.h }}
+      onPointerMove={docked ? undefined : move} onPointerUp={() => { drag.current = null; }}>
+      {!docked && <div className="viewer3d-head" onPointerDown={start("move")}>
         <span>◆ {title || "3D view"}</span>
-        <button className="icon" onClick={onClose} aria-label="Close 3D view">✕</button>
-      </div>
+        {onClose && <button className="icon" onClick={onClose} aria-label="Close 3D view">✕</button>}
+      </div>}
       <Canvas shadows dpr={[1, 2]} gl={{ alpha: true, antialias: true }}
         camera={{ position: scene.camera_position as V3, fov: 45 }} style={{ background: "transparent" }}>
         <Scene scene={scene} elapsed={elapsed} labels={labels.current} />
@@ -171,7 +173,7 @@ export default function Floating3DViewer({ scene, elapsed, title, onClose }: Pro
           </div>
         ))}
       </div>
-      <div className="resize" onPointerDown={start("resize")} aria-label="Resize" />
+      {!docked && <div className="resize" onPointerDown={start("resize")} aria-label="Resize" />}
     </div>
   );
 }

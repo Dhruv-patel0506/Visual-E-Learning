@@ -3,7 +3,7 @@
 // lives in Whiteboard.tsx, above this layer and the 3D view.
 import katex from "katex";
 import "katex/dist/katex.min.css";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { arrowHead, diamond, ellipse, line, rect, seeded, strokePath, type Pt } from "../ink";
 import type { LocatedTarget } from "../hooks/useWebSocketTutor";
 import type { TimelineStep } from "../types/visualSchema";
@@ -34,11 +34,15 @@ interface Props {
 }
 
 export default function OverlayCanvas2D({ steps, current, elapsed, targets }: Props) {
+  // Sized by its box: the whole screen in the desktop overlay, the visual panel on the website.
+  const root = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: window.innerWidth, h: window.innerHeight });
   useEffect(() => {
-    const on = () => setSize({ w: window.innerWidth, h: window.innerHeight });
-    window.addEventListener("resize", on);
-    return () => window.removeEventListener("resize", on);
+    const el = root.current;
+    if (!el) return;
+    const ro = new ResizeObserver(([e]) => setSize({ w: e.contentRect.width, h: e.contentRect.height }));
+    ro.observe(el);
+    return () => ro.disconnect();
   }, []);
 
   const px = (p: number[]): Pt => [(p[0] / 1000) * size.w, (p[1] / 1000) * size.h];
@@ -115,7 +119,7 @@ export default function OverlayCanvas2D({ steps, current, elapsed, targets }: Pr
   });
 
   return (
-    <div className="overlay-root">
+    <div className="overlay-root" ref={root}>
       <svg className="ai-layer" width={size.w} height={size.h} aria-hidden="true">
         <defs><filter id="halo"><feDropShadow dx="0" dy="0" stdDeviation="2.2" floodColor="#000" floodOpacity="0.75" /></filter></defs>
         <g filter="url(#halo)">

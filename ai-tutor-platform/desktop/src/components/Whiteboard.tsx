@@ -55,17 +55,23 @@ function hits(it: Item, p: Pt, r = 12): boolean {
   return inside && !deep; // the outline, not the empty middle
 }
 
-interface Props { active: boolean; clearToken: number; onDone: () => void }
+interface Props {
+  active: boolean;
+  clearToken: number;
+  onDone?: () => void;      // desktop overlay: "Done" leaves draw mode (the website's whiteboard page has none)
+  contained?: boolean;      // website: fill the parent box instead of the whole screen
+  defaultBoard?: Board;
+}
 
-export default function Whiteboard({ active, clearToken, onDone }: Props) {
+export default function Whiteboard({ active, clearToken, onDone, contained, defaultBoard = "none" }: Props) {
   const [items, setItems] = useState<Item[]>([]);
   const [past, setPast] = useState<Item[][]>([]);
   const [future, setFuture] = useState<Item[][]>([]);
   const [live, setLive] = useState<Item | null>(null);
   const [tool, setTool] = useState<Tool>("pen");
-  const [color, setColor] = useState(COLORS[0]);
+  const [color, setColor] = useState(defaultBoard === "white" ? COLORS[5] : COLORS[0]); // dark ink on a white board
   const [size, setSize] = useState(6);
-  const [board, setBoard] = useState<Board>("none");
+  const [board, setBoard] = useState<Board>(defaultBoard);
   const [typing, setTyping] = useState<{ at: Pt; text: string } | null>(null);
   const erasing = useRef(false);
   const text = useRef<HTMLInputElement>(null);
@@ -103,7 +109,9 @@ export default function Whiteboard({ active, clearToken, onDone }: Props) {
     return () => window.removeEventListener("keydown", onKey);
   });
 
-  const at = (e: ReactPointerEvent): Pt => [e.clientX, e.clientY];
+  // Coordinates relative to the drawing box (equal to screen coordinates in the full-screen overlay).
+  const box = (e: ReactPointerEvent) => (e.currentTarget as Element).getBoundingClientRect();
+  const at = (e: ReactPointerEvent): Pt => { const r = box(e); return [e.clientX - r.left, e.clientY - r.top]; };
   const erase = (p: Pt) => {
     const keep = items.filter((it) => !hits(it, p));
     if (keep.length !== items.length) {
@@ -130,7 +138,7 @@ export default function Whiteboard({ active, clearToken, onDone }: Props) {
   const move = (e: ReactPointerEvent<SVGSVGElement>) => {
     if (tool === "eraser" && e.buttons === 1) { erase(at(e)); return; }
     if (!live) return;
-    if (live.kind === "ink") setLive({ ...live, pts: [...live.pts, [e.clientX, e.clientY, e.pressure || 0.5]] });
+    if (live.kind === "ink") setLive({ ...live, pts: [...live.pts, [...at(e), e.pressure || 0.5]] });
     else if (live.kind !== "text") setLive({ ...live, b: at(e) });
   };
   const up = () => {
@@ -151,9 +159,10 @@ export default function Whiteboard({ active, clearToken, onDone }: Props) {
     return <g key={i} fill={it.color}>{shapePath(it).map((d, j) => <path key={j} d={d} />)}</g>;
   };
 
+  const Wrap = contained ? "div" : "span";
   return (
-    <>
-      {active && board !== "none" && <div className={`wb-board ${board}`} aria-hidden="true" />}
+    <Wrap className={contained ? "wb-contained" : "wb-overlay"}>
+      {(active || contained) && board !== "none" && <div className={`wb-board ${board}`} aria-hidden="true" />}
       <svg className={`wb-ink ${active && tool !== "hand" ? "on" : ""} tool-${tool}`} width="100%" height="100%"
         onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}>
         {items.map((it, i) => render(it, i))}
@@ -185,9 +194,9 @@ export default function Whiteboard({ active, clearToken, onDone }: Props) {
           <button className="icon" onClick={undo} disabled={!past.length} title="Undo (Ctrl+Z)">↶</button>
           <button className="icon" onClick={redo} disabled={!future.length} title="Redo (Ctrl+Shift+Z)">↷</button>
           <button className="icon" onClick={clear} title="Clear (Alt+C)">🗑</button>
-          <button className="btn" onClick={() => { finishText(); onDone(); }}>Done (Alt+D)</button>
+          {onDone && <button className="btn" onClick={() => { finishText(); onDone(); }}>Done (Alt+D)</button>}
         </div>
       )}
-    </>
+    </Wrap>
   );
 }
