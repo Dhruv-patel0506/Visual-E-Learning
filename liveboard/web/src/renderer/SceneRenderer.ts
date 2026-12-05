@@ -130,7 +130,7 @@ export class SceneRenderer {
       case "text":
         Object.assign(geo, { x: s.x, y: s.y });
         set("fill", color); set("font-size", String(s.px)); set("text-anchor", s.anchor ?? "middle");
-        set("font-weight", s.bold ? "700" : "500"); set("class", "board-text");
+        set("font-weight", s.bold ? "700" : "500"); set("class", s.mono ? "board-text mono" : "board-text");
         if (node.textContent !== s.text) node.textContent = s.text; // textContent only: never parsed as markup
         break;
     }

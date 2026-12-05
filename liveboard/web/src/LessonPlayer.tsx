@@ -1,0 +1,55 @@
+// Teach from a premade course: pick a lesson, move beat by beat. Each beat shows its visual on the board (live:
+// every student sees it), gives the teacher their talking points, and can launch a quiz. Talking points are
+// teacher-only; they never reach the students' screens.
+import { useEffect } from "react";
+import type { Check, Course, Lesson, Visual } from "../../courses/kit.ts";
+
+export const allLessons = (c: Course) => c.modules.flatMap((m) => m.lessons.map((l) => ({ module: m, lesson: l })));
+export const planOf = (v: Visual) => ({ schemaVersion: "1", decision: "new", topic: v.topic, caption: v.caption ?? "", ops: v.ops });
+
+interface Props {
+  course: Course; lesson: Lesson; beat: number;
+  onLesson(id: string): void; onBeat(i: number): void; onVisual(v: Visual): void;
+  onQuiz?(c: Check): void; onTerm?(t: string): void;
+}
+
+export function LessonPlayer({ course, lesson, beat, onLesson, onBeat, onVisual, onQuiz, onTerm }: Props) {
+  const b = lesson.beats[beat], list = allLessons(course), at = list.findIndex((x) => x.lesson.id === lesson.id);
+  useEffect(() => { if (b?.visual) onVisual(b.visual); }, [lesson.id, beat]); // eslint-disable-line react-hooks/exhaustive-deps
+  const go = (i: number) => {
+    if (i >= 0 && i < lesson.beats.length) return onBeat(i);
+    const next = list[at + (i < 0 ? -1 : 1)];
+    if (next) onLesson(next.lesson.id);
+  };
+  return (
+    <section className="card player">
+      <div className="row player-head">
+        <select value={lesson.id} onChange={(e) => onLesson(e.target.value)} aria-label="Lesson">
+          {course.modules.map((m, mi) => <optgroup key={m.id} label={`${mi + 1}. ${m.title}`}>
+            {m.lessons.map((l, li) => <option key={l.id} value={l.id}>{mi + 1}.{li + 1} {l.title} ({l.minutes} min)</option>)}
+          </optgroup>)}
+        </select>
+      </div>
+      <details className="goals"><summary>Lesson goals ({lesson.goals.length})</summary><ul>{lesson.goals.map((g, i) => <li key={i}>{g}</li>)}</ul></details>
+      <ol className="beats" aria-label="Beats">
+        {lesson.beats.map((x, i) => <li key={i}><button className={i === beat ? "on" : ""} onClick={() => onBeat(i)} title={x.title}>{i + 1}</button></li>)}
+      </ol>
+      {b && <>
+        <h3>{beat + 1}. {b.title}</h3>
+        <ol className="say">{b.say.map((s, i) => <li key={i}>{s}</li>)}</ol>
+        {b.terms && b.terms.length > 0 && <div className="chips">{b.terms.map((t) => <button key={t} type="button" onClick={() => onTerm?.(t)} title="Add to my word bank">＋ {t}</button>)}</div>}
+        <div className="row">
+          <button onClick={() => go(beat - 1)} disabled={at === 0 && beat === 0}>◀ Back</button>
+          {b.visual && <button onClick={() => onVisual(b.visual!)}>Show visual again</button>}
+          {b.check && onQuiz && <button onClick={() => onQuiz(b.check!)}>❓ Ask the class</button>}
+          <span className="grow" />
+          <button className="primary" onClick={() => go(beat + 1)} disabled={at === list.length - 1 && beat === lesson.beats.length - 1}>
+            {beat < lesson.beats.length - 1 ? "Next ▶" : "Next lesson ▶"}</button>
+        </div>
+        {b.check && !onQuiz && <details className="small"><summary>Quiz: {b.check.question}</summary>
+          <ol type="A">{b.check.options.map((o, i) => <li key={i} className={i === b.check!.answer ? "good" : ""}>{o}</li>)}</ol><p>{b.check.why}</p></details>}
+      </>}
+      <p className="muted small">{course.title} · lesson {at + 1} of {list.length}</p>
+    </section>
+  );
+}

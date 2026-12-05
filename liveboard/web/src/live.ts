@@ -7,8 +7,15 @@ import type { Op } from "../../shared/schema.ts";
 export interface SessionInfo { id: string; subject: string; status: "live" | "ended"; createdAt: number; endsAt: number; endedAt: number; students: number }
 export interface Status { ai: "idle" | "thinking" | "unavailable"; note: string; capturing: boolean; students: number; aiCalls: number; endsAt: number }
 export interface Summary { id: string; subject: string; minutes: number; lessonSummary: string; visuals: { at: number; topic: string; source: string }[];
-  aiCalls: number; reason?: string; finalScene: SceneState; transcript?: string[] }
+  aiCalls: number; reason?: string; finalScene: SceneState; transcript?: string[]; quizzes?: { question: string; answered: number; correct: number }[] }
 export interface SceneEvent { ops: Op[]; seq: number }
+export interface Poll { id: string; question: string; options: string[] }
+export interface Reveal { id: string; answer: number; why: string; counts: number[]; total: number }
+/** A random id this tab uses for quiz votes, so reconnecting doesn't count twice. Anonymous: never tied to a name. */
+function voterId(): string {
+  const make = () => crypto.randomUUID();
+  try { const v = sessionStorage.getItem("lb-voter") ?? make(); sessionStorage.setItem("lb-voter", v); return v; } catch { return make(); }
+}
 type Conn = "connecting" | "live" | "reconnecting" | "polling" | "closed";
 
 export function useLive(sessionId: string, role: "teacher" | "student", teacherKey?: string) {
@@ -21,6 +28,9 @@ export function useLive(sessionId: string, role: "teacher" | "student", teacherK
   const [notes, setNotes] = useState<string[]>([]);
   const [summary, setSummary] = useState<Summary | null>(null);
   const [error, setError] = useState("");
+  const [poll, setPoll] = useState<Poll | null>(null);
+  const [tally, setTally] = useState<{ counts: number[]; total: number } | null>(null);
+  const [reveal, setReveal] = useState<Reveal | null>(null);
   const ws = useRef<WebSocket | null>(null);
   const sceneRef = useRef<SceneState>(emptyScene());
   const seq = useRef(0);
@@ -40,7 +50,9 @@ export function useLive(sessionId: string, role: "teacher" | "student", teacherK
         try {
           const r = await fetch(`/api/sessions/${sessionId}/scene`);
           if (r.status === 404) { setConn("closed"); setError("This session doesn't exist or has closed."); clearInterval(poll); return; }
-          const d = await r.json() as { session: SessionInfo; scene: SceneState };
+          const d = await r.json() as { session: SessionInfo; scene: SceneState; quiz: { poll: Poll; reveal: Reveal | null } | null };
+          setPoll((p) => (p?.id === d.quiz?.poll.id ? p : d.quiz?.poll ?? null));
+          setReveal(d.quiz?.reveal ?? null);
           setInfo(d.session);
           if (d.scene.version !== sceneRef.current.version) show(d.scene, []);
           if (d.session.status === "ended") clearInterval(poll);
@@ -71,6 +83,9 @@ export function useLive(sessionId: string, role: "teacher" | "student", teacherK
           case "note": note(m.text); break;
           case "warn": note(m.text); break;
           case "error": note(m.text); break;
+          case "poll": setPoll(m.poll); setTally(null); setReveal(null); break;
+          case "tally": setTally({ counts: m.counts, total: m.total }); break;
+          case "reveal": setReveal(m); break;
           case "ended": setSummary(m.summary); setInfo((i) => (i ? { ...i, status: "ended" } : i)); break;
         }
       };
@@ -89,5 +104,13 @@ export function useLive(sessionId: string, role: "teacher" | "student", teacherK
     return () => { closed = true; clearTimeout(timer); clearInterval(poll); clearInterval(keepAlive); ws.current?.close(); };
   }, [sessionId, role, teacherKey, send]);
 
-  return { conn, info, scene, event, status, lines, notes, summary, error, send };
+  const voter = useRef("");
+  const vote = useCallback((id: string, choice: number) => {
+    voter.current ||= voterId();
+    const m = { id, choice, voter: voter.current };
+    if (ws.current?.readyState === WebSocket.OPEN) ws.current.send(JSON.stringify({ t: "vote", ...m }));
+    else void fetch(`/api/sessions/${sessionId}/vote`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(m) }).catch(() => {});
+  }, [sessionId]);
+
+  return { conn, info, scene, event, status, lines, notes, summary, error, send, vote, poll, tally, reveal };
 }

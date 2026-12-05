@@ -25,14 +25,17 @@ student sees in real time. It does not generate video and never runs model-writt
 | Typed transcript fallback | ✅ |
 | Trigger detection: voice commands, filler/admin/repeat skipping, visual-cue score, min interval, pending buffer | ✅ tested |
 | Multi-provider router: order, per-provider cooldowns (Retry-After, auth, transient back-off), daily budgets, bad-output fallback | ✅ tested with mocked HTTP |
-| Scene schema v1: 7 primitives + 18 templates, 6 ops, 9 effects; lenient validation (bad ops dropped, rest kept) | ✅ tested |
+| Scene schema v1: 7 primitives + 22 templates, 6 ops, 9 effects; lenient validation (bad ops dropped, rest kept) | ✅ tested |
 | SVG + GSAP renderer: in-place updates, tweened changes, line drawing, flow animation, reduced-motion support | ✅ e2e-tested in Chromium |
 | Teacher controls: pause/resume listening, simplify, redraw, clear, step ◀ ▶, "ask for a visual", manual templates, end | ✅ |
 | Student view, live via WebSocket; reconnect with resync; polling fallback | ✅ |
 | Rolling lesson summary + compact board state in every prompt | ✅ |
 | Lesson ends at the time limit (5-minute warning) or by the teacher; summary page + JSON download | ✅ tested (simulated 60-minute lesson) |
 | Crash recovery: snapshots every 20 s, sessions restored after a restart | ✅ tested |
-| Works with **no AI at all** (templates + 5 ready-made example scenes) | ✅ |
+| Works with **no AI at all** (templates + 5 ready-made example scenes + the whole course library) | ✅ |
+| **Course library**: 9 premade courses, taught beat by beat from the teacher view, or rehearsed alone | ✅ tested (structure, visuals, quizzes, code outputs) |
+| **Live quizzes**: anonymous student answers, teacher-only tally, reveal with explanation, results in the summary | ✅ tested (unit + e2e) |
+| **Word bank**: the teacher's own topics, dragged onto the board (AI draws it, or it becomes the board title) | ✅ e2e-tested |
 | Real AI calls | ⚠️ Not tested here: no provider keys were available. The adapters are tested against mocked responses in each provider's documented format. Try it with your keys before a real class. |
 
 ## Quick start
@@ -55,11 +58,56 @@ for browser speech recognition; any modern browser for students.
 ```bash
 npm test            # unit + integration (node:test): schema, renderer maths, router, planner, triggers, sessions
 npm run typecheck
-npm run build && npm run e2e   # real browser: teacher + student, templates, steps, clear, end (needs Playwright)
+npm run build && npm run e2e   # real browser: templates, steps, a course beat, live quiz, word bank, library, end
 ```
 
 The session test simulates a full 60-minute lesson with fake timers: speech every 8 s, AI calls rate-limited to one
 per 15 s and capped per session, 5-minute warning, automatic end with a summary, and no unsaved speech left on disk.
+
+## Course library, word bank and live quizzes
+
+Teachers have two ways to teach, and can switch at any moment:
+
+- **Custom (workbench):** speak or type and the AI draws; or drag a topic from **My word bank** onto the board. The
+  word bank holds the teacher's own topics on their device (browser storage, up to 200). With AI available a dropped
+  topic is explained visually; without AI it becomes the board title so the teacher can talk over it and add templates.
+- **Premade course:** pick a course in the teacher view. Each lesson is a sequence of *beats*: a board visual (shown
+  to students automatically), the teacher's talking points (teacher only), key terms (one click adds them to the word
+  bank) and often a **❓ Ask the class** quiz. Students answer anonymously on their own screens; the teacher sees the
+  running tally and reveals the answer with an explanation.
+
+Browse at `/courses`; rehearse any lesson alone at `/courses/<course>/<lesson>` (step through code, see quiz answers).
+Start a live lesson straight into a course with `/?course=<id>&lesson=<lesson-id>`.
+
+| Course | Modules | Lessons | Beats | Quizzes | Runnable programs |
+|---|---|---|---|---|---|
+| Freelancing | 5 | 11 | 29 | 11 | 2 |
+| Content creation | 5 | 12 | 29 | 12 | 1 |
+| Digital marketing (SEO, PPC, social, influencer, email, content, affiliate, CRO, analytics) | 7 | 16 | 35 | 16 | 5 |
+| Marketing fundamentals (4Ps/7Ps, STP, pricing, brand, B2B/B2C, traditional/guerrilla, growth) | 6 | 16 | 37 | 16 | 2 |
+| Data analytics (spreadsheets, SQL, pandas, statistics, storytelling) | 6 | 17 | 39 | 17 | 18 |
+| Data science and machine learning | 8 | 15 | 33 | 15 | 17 |
+| Front-end web development | 8 | 17 | 37 | 18 | 13 |
+| Back-end development | 7 | 11 | 25 | 11 | 9 |
+| Full-stack web development | 6 | 11 | 25 | 11 | 6 |
+| **Total** | **58** | **126** | **289** | **127** | **73** |
+
+**Code walkthroughs are real.** A `code` visual shows the whole program, then highlights one line per step with a
+note on what it does, then the output. Every runnable program (Python, JavaScript, SQL, HTML) is executed by
+`npm run courses:run`, which stores its actual output and a hash of the source in `courses/outputs.json`; the course
+test fails if any code changed without re-running. Snippets that can't run alone (CSS, JSX, shell, YAML) are marked
+and shown without output. Python examples need `pandas`, `numpy` and `scikit-learn` installed when you re-run them.
+
+**Content honesty.** Examples use sample data labelled as such; tax, legal, platform and privacy rules are described
+as country- and platform-specific rather than quoted as numbers. The courses were written for this release and
+checked automatically (structure, nothing truncated, nothing off the board, valid quizzes, real outputs), but not yet
+reviewed by subject experts. Have a specialist review a course before selling it.
+
+### Adding or editing a course
+
+Courses are TypeScript files in `courses/` built with the helpers in `courses/kit.ts` (`board`, `process`, `table`,
+`code`, `quiz`…). After editing code examples run `npm run courses:run`, check the outputs still match your notes,
+then `npm test`.
 
 ## Deploying
 
@@ -143,7 +191,8 @@ Primitives: `text`, `rect`, `circle`, `polygon`, `line`, `arrow` (between object
 
 Templates: `process`, `timeline`, `flowchart`, `concept_map`, `function_graph`, `number_line`, `bar_chart`, `sorting`
 (bubble/selection/insertion, steppable), `linked_list`, `stack_queue`, `tree`, `circuit`, `forces`, `wave`,
-`photosynthesis`, `cell` (plant/animal), `circulation`, `food_chain`.
+`photosynthesis`, `cell` (plant/animal), `circulation`, `food_chain`, `code` (line-by-line walkthrough + output,
+steppable), `table` (row highlight, steppable), `funnel` (steppable), `compare` (two columns).
 
 Operations: `add`, `update`, `remove`, `clear`, `step`, `animate` with `draw`, `fade_in`, `fade_out`, `pulse`,
 `highlight`, `move`, `grow`, `shake`, `flow`.
@@ -162,7 +211,10 @@ Example plans: [`examples/`](examples) (photosynthesis, circuit, function graph,
 ```
 shared/   schema.ts (scene schema + validation)  scene.ts (apply ops)  draw.ts (objects → shapes)  expr.ts (math parser)
 server/   index.ts (HTTP + WebSocket)  sessions.ts  triggers.ts  planner.ts  router.ts  stt.ts  config.ts
-web/src/  pages/ (Home, Teacher, Student, Summary)  renderer/SceneRenderer.ts  live.ts  speech.ts  TemplatePicker.tsx
+web/src/  pages/ (Home, Teacher, Student, Summary, Courses)  renderer/SceneRenderer.ts  live.ts  speech.ts
+          TemplatePicker.tsx  LessonPlayer.tsx  WordBank.tsx  Quiz.tsx
+courses/  one file per course  kit.ts (builders)  index.ts (catalogue)  outputs.json (real program outputs)
+scripts/  run-course-code.ts (runs every course program)  shoot-course.mjs (screenshots a lesson)
 tests/    *.test.ts (node:test)  e2e/smoke.mjs (Playwright)
 examples/ ready-made scene plans
 ```
@@ -174,3 +226,6 @@ examples/ ready-made scene plans
 - Single-process state; horizontal scaling needs sticky routing by session id.
 - No teacher accounts or history browser yet; summaries are JSON files in `data/summaries`.
 - Multilingual speech works where the speech engine supports the language; the planner prompt is English.
+- Courses are in English and not yet expert-reviewed. CSS, JSX, shell and YAML snippets are shown but not executed.
+- AI keys are configured once on the server (`.env`); per-teacher "bring your own key" is not built yet.
+- The word bank lives in one browser; it is not synced across a teacher's devices (no teacher accounts yet).

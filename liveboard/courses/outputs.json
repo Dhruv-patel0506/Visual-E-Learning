@@ -1,0 +1,650 @@
+{
+ "be/config": {
+  "hash": "8f5261533a862",
+  "output": [
+   "startup refused: missing config: SESSION_SECRET",
+   "8080"
+  ]
+ },
+ "be/crud": {
+  "hash": "1d87983a54756d",
+  "output": [
+   "id  email             title           done",
+   "--  ----------------  --------------  ----",
+   "1   asha@example.com  Write API docs  1",
+   "2   asha@example.com  Fix login bug   1",
+   "3   ben@example.com   Plan sprint     0",
+   "5   ben@example.com   Book venue      0"
+  ]
+ },
+ "be/hash-password": {
+  "hash": "1a087b1e306fe9",
+  "output": [
+   "same hash? false | stored length 97",
+   "true false"
+  ]
+ },
+ "be/hello-server": {
+  "hash": "1b97595cf949ac",
+  "output": [
+   "200 application/json",
+   "{ message: 'hello', path: '/tasks?done=1' }"
+  ]
+ },
+ "be/index": {
+  "hash": "109f54c65d68e6",
+  "output": [
+   "id  parent  notused  detail",
+   "--  ------  -------  ----------",
+   "2   0       216      SCAN tasks",
+   "id  parent  notused  detail",
+   "--  ------  -------  ---------------------------------------------------",
+   "3   0       61       SEARCH tasks USING INDEX idx_tasks_user (user_id=?)"
+  ]
+ },
+ "be/observe": {
+  "hash": "15167ec202d882",
+  "output": [
+   "{\"level\":\"info\",\"msg\":\"request\",\"reqId\":\"r-7f3a\",\"route\":\"/tasks\",\"status\":200,\"ms\":12}",
+   "{\"level\":\"error\",\"msg\":\"db timeout\",\"reqId\":\"r-7f3b\",\"route\":\"/tasks\",\"status\":500,\"ms\":3004}",
+   "avg 121.0 | p50 15 | p95 950 | p99 1200"
+  ]
+ },
+ "be/router": {
+  "hash": "1e7b3b8c3db911",
+  "output": [
+   "201",
+   "400",
+   "2 tasks"
+  ]
+ },
+ "be/sql-injection": {
+  "hash": "b9181ef171678",
+  "output": [
+   "SELECT email, role FROM users WHERE email = 'nobody' OR '1'='1'",
+   "unsafe: [('asha@x.com', 'admin'), ('ben@x.com', 'user')]",
+   "safe:   []"
+  ]
+ },
+ "be/unit-test": {
+  "hash": "14ff3bcb58a639",
+  "output": [
+   "all 6 checks passed"
+  ]
+ },
+ "cc/metrics": {
+  "hash": "103dae5eafd0e4",
+  "output": [
+   "Budget in 3 steps  CTR  7.0%  kept  50%  engaged 6.8%",
+   "My money mistakes  CTR  2.5%  kept  62%  engaged 13.3%",
+   "Salary explained   CTR  6.0%  kept  13%  engaged 2.0%"
+  ]
+ },
+ "da/ab-test": {
+  "hash": "8713a2817d9ff",
+  "output": [
+   "A 8.0%  B 9.2%  lift 15.0%",
+   "z = 2.14, p = 0.032"
+  ]
+ },
+ "da/and-in": {
+  "hash": "5a578879ea925",
+  "output": [
+   "id   product       category    ordered",
+   "---  ------------  ----------  ----------",
+   "101  Laptop stand  Office      2024-04-02",
+   "103  Desk lamp     Office      2024-04-11",
+   "105  Notebook      Stationery  2024-05-03"
+  ]
+ },
+ "da/clean": {
+  "hash": "cf74a7b916a1a",
+  "output": [
+   "missing amounts: 1",
+   "city",
+   "Leeds     30.0",
+   "Pune     165.0",
+   "Name: amount, dtype: float64"
+  ]
+ },
+ "da/corr": {
+  "hash": "e4a02928a902f",
+  "output": [
+   "r = 0.992"
+  ]
+ },
+ "da/cte": {
+  "hash": "eb4bbf5f7e6e7",
+  "output": [
+   "customer_id  spent",
+   "-----------  -----",
+   "4            210.0",
+   "1            135.0",
+   "3            126.5"
+  ]
+ },
+ "da/df-filter": {
+  "hash": "12cb1eff814d4e",
+  "output": [
+   "  product  amount  with_tax",
+   "3  Phones   120.0     141.6",
+   "0   Stand    45.0      53.1",
+   "1     Hub    30.0      35.4"
+  ]
+ },
+ "da/df-first": {
+  "hash": "168bb3d4d42fcc",
+  "output": [
+   "(5, 3)",
+   "product         str",
+   "category        str",
+   "amount      float64",
+   "dtype: object",
+   "  product     category  amount",
+   "0   Stand       Office    45.0",
+   "1     Hub  Electronics    30.0",
+   "2    Lamp       Office    25.0"
+  ]
+ },
+ "da/group-by": {
+  "hash": "46ac873bcc16f",
+  "output": [
+   "category     orders  revenue  avg_order",
+   "-----------  ------  -------  ---------",
+   "Electronics  4       420.0    105.0",
+   "Office       2       70.0     35.0",
+   "Stationery   2       10.5     5.25"
+  ]
+ },
+ "da/groupby": {
+  "hash": "13c067bcce3c05",
+  "output": [
+   "             orders  revenue  avg_order",
+   "category",
+   "Electronics       4    420.0     105.00",
+   "Office            2     70.0      35.00",
+   "Stationery        2     10.5       5.25"
+  ]
+ },
+ "da/having": {
+  "hash": "fd7181ca5dba0",
+  "output": [
+   "customer_id  orders  spent",
+   "-----------  ------  -----",
+   "4            1       210.0",
+   "1            3       135.0",
+   "3            2       126.5"
+  ]
+ },
+ "da/inner-join": {
+  "hash": "f4195ffce04fc",
+  "output": [
+   "city    orders  revenue",
+   "------  ------  -------",
+   "Pune    5       261.5",
+   "Austin  1       210.0",
+   "Leeds   2       29.0"
+  ]
+ },
+ "da/left-join": {
+  "hash": "32dad7e7c2b8f",
+  "output": [
+   "name  orders",
+   "----  ------",
+   "Asha  3",
+   "Ben   2",
+   "Chen  2",
+   "Dana  1",
+   "Eli   0"
+  ]
+ },
+ "da/mean-median": {
+  "hash": "bfef77a87ab99",
+  "output": [
+   "mean 38 median 30",
+   "mean 365 median 37.5"
+  ]
+ },
+ "da/merge": {
+  "hash": "1fa33fbcfa290a",
+  "output": [
+   "   id    city  orders",
+   "0   1    Pune       3",
+   "1   2   Leeds       2",
+   "2   3    Pune       2",
+   "3   4  Austin       1",
+   "4   5   Leeds       0"
+  ]
+ },
+ "da/pivot": {
+  "hash": "a9bb96c741d4",
+  "output": [
+   "month  Feb  Jan",
+   "store",
+   "North  135  120",
+   "South  110   90",
+   "store month  sales",
+   "North   Feb    135",
+   "North   Jan    120",
+   "South   Feb    110",
+   "South   Jan     90"
+  ]
+ },
+ "da/select-where": {
+  "hash": "192dbac2f9e6fe",
+  "output": [
+   "product     amount",
+   "----------  ------",
+   "Monitor     210.0",
+   "Headphones  120.0",
+   "Webcam      60.0"
+  ]
+ },
+ "da/spread": {
+  "hash": "177ca60afd562c",
+  "output": [
+   "Q1=30.0 Q3=56.25 IQR=26.25 upper fence=95.625",
+   "outliers: [2000]",
+   "std with / without outlier: 801.1 14.4"
+  ]
+ },
+ "da/window": {
+  "hash": "16fe0d380c9eac",
+  "output": [
+   "customer_id  ordered     amount  running_total",
+   "-----------  ----------  ------  -------------",
+   "1            2024-04-02  45.0    45.0",
+   "1            2024-04-10  30.0    75.0",
+   "1            2024-06-15  60.0    135.0",
+   "3            2024-05-01  120.0   120.0",
+   "3            2024-05-03  6.5     126.5"
+  ]
+ },
+ "dm/abtest": {
+  "hash": "1eac4173275e72",
+  "output": [
+   "A 4.00%  B 5.12%  relative lift +28.1%",
+   "z = 2.41, p = 0.016",
+   "significant at 5%"
+  ]
+ },
+ "dm/ads": {
+  "hash": "b3a1feb6f48c1",
+  "output": [
+   "campaign              CTR    CPC    CVR     CPA  ROAS",
+   "Search: brand       12.0%   0.52   7.5%    6.94  10.8",
+   "Search: generic      3.0%   1.11   3.0%   37.04   2.4",
+   "Social: lookalike    1.0%   0.60   1.2%   50.00   1.4",
+   "break-even ROAS at 40% margin: 2.5"
+  ]
+ },
+ "dm/attribution": {
+  "hash": "26bf6b9c24c5c",
+  "output": [
+   "social  first 3  last 0  linear 1.08",
+   "search  first 2  last 1  linear 2.33",
+   "email   first 0  last 4  linear 1.58"
+  ]
+ },
+ "dm/ltv": {
+  "hash": "1c8d6646258349",
+  "output": [
+   "LTV 144  CAC 40  LTV:CAC 3.6",
+   "payback: 6.7 months"
+  ]
+ },
+ "dm/utm": {
+  "hash": "a67bb6ba4d0e6",
+  "output": [
+   "https://shop.example/sale?utm_source=newsletter&utm_medium=email&utm_campaign=spring24&utm_content=hero",
+   "utm_source    newsletter",
+   "utm_medium    email",
+   "utm_campaign  spring24",
+   "utm_content   hero"
+  ]
+ },
+ "ds/baseline": {
+  "hash": "1626e22746bb59",
+  "output": [
+   "(426, 30) (143, 30)",
+   "baseline accuracy: 0.629"
+  ]
+ },
+ "ds/bootstrap": {
+  "hash": "17e637e737e9f8",
+  "output": [
+   "mean 23.9, 95% CI 17.3 to 31.8"
+  ]
+ },
+ "ds/clt": {
+  "hash": "15deff7cba5871",
+  "output": [
+   "data mean 10.03 median 6.95",
+   "5 mean of means 9.96 spread 4.45",
+   "50 mean of means 10.02 spread 1.39",
+   "500 mean of means 10.03 spread 0.46"
+  ]
+ },
+ "ds/confusion": {
+  "hash": "12549502a16081",
+  "output": [
+   "[[50  3]",
+   " [ 3 87]]",
+   "              precision    recall  f1-score   support",
+   "",
+   "   malignant      0.943     0.943     0.943        53",
+   "      benign      0.967     0.967     0.967        90"
+  ]
+ },
+ "ds/cv": {
+  "hash": "ccdd5263fec2d",
+  "output": [
+   "[0.982 0.982 0.974 0.974 0.991]",
+   "mean 0.981 ± 0.007"
+  ]
+ },
+ "ds/forest": {
+  "hash": "b0a0aed9ae707",
+  "output": [
+   "test accuracy 0.944",
+   "worst perimeter        0.144",
+   "worst radius           0.136",
+   "worst concave points   0.131",
+   "worst area             0.103"
+  ]
+ },
+ "ds/gradient-descent": {
+  "hash": "19779685076c98",
+  "output": [
+   "1 w = 0.9 loss = 33.075",
+   "5 w = 2.4958 loss = 1.9067",
+   "10 w = 2.9153 loss = 0.0539",
+   "20 w = 2.9976 loss = 0.0",
+   "40 w = 3.0 loss = 0.0"
+  ]
+ },
+ "ds/kmeans": {
+  "hash": "1e62809dd4ba5",
+  "output": [
+   "labels [2 2 2 0 0 0 1 1 1]",
+   "0 [1600.    5.]",
+   "1 [310.  20.]",
+   "2 [223.3   2.3]"
+  ]
+ },
+ "ds/linreg": {
+  "hash": "2aec475a57368",
+  "output": [
+   "slope 2.49 intercept 51.9",
+   "R² 0.998",
+   "70 m² → [226.]"
+  ]
+ },
+ "ds/logreg": {
+  "hash": "12d48cac41413a",
+  "output": [
+   "test accuracy 0.958",
+   "[[0.004 0.996]",
+   " [1.    0.   ]",
+   " [1.    0.   ]]"
+  ]
+ },
+ "ds/mlp": {
+  "hash": "1645257cc2f731",
+  "output": [
+   "test accuracy 0.964",
+   "predicted [2 0 4 9 4 1 2 4 6 7]",
+   "actual    [2 0 4 9 4 1 2 4 6 7]"
+  ]
+ },
+ "ds/numpy-axes": {
+  "hash": "1b17d27eafdaf9",
+  "output": [
+   "[73.3 78.3 86.7]",
+   "[82.3 64.3 91.7]",
+   "7 scores above 70",
+   "[72 85 90 75 88 92 95]"
+  ]
+ },
+ "ds/numpy-basics": {
+  "hash": "8cabcd108c5ba",
+  "output": [
+   "(4,) float64",
+   "[240. 400. 455. 300.]",
+   "1395.0 348.75",
+   "[132.    88.    50.05 330.  ]"
+  ]
+ },
+ "ds/overfit": {
+  "hash": "6fe571431663d",
+  "output": [
+   "depth    1: train 0.930  test 0.888",
+   "depth    2: train 0.932  test 0.888",
+   "depth    4: train 0.986  test 0.909",
+   "depth    8: train 1.000  test 0.902",
+   "depth None: train 1.000  test 0.902"
+  ]
+ },
+ "ds/pca": {
+  "hash": "456022c693528",
+  "output": [
+   "[0.443 0.19  0.094 0.066 0.055]",
+   "first 2 together: 0.632",
+   "first 5 together: 0.847"
+  ]
+ },
+ "ds/pca-2d": {
+  "hash": "345e3e867c4a2",
+  "output": [
+   "setosa     PC1 -2.22  PC2 +0.29",
+   "versicolor PC1 +0.50  PC2 -0.55",
+   "virginica  PC1 +1.73  PC2 +0.26"
+  ]
+ },
+ "ds/reg-metrics": {
+  "hash": "177d632d213a04",
+  "output": [
+   "MAE  42.0",
+   "RMSE 53.9",
+   "R²   0.444",
+   "target mean 152.1"
+  ]
+ },
+ "fe/array-methods": {
+  "hash": "9488b300104f3",
+  "output": [
+   "[ 'Pen x3', 'Book x1' ]",
+   "total 280",
+   "Bag",
+   "3"
+  ]
+ },
+ "fe/async": {
+  "hash": "1cee1d851b6a1e",
+  "output": [
+   "1. start",
+   "2. main() is waiting, the rest of the program keeps going",
+   "3. got user Chen",
+   "4. orders 4 messages 2 ~parallel: true"
+  ]
+ },
+ "fe/control": {
+  "hash": "12c31be55ccad0",
+  "output": [
+   "92 A",
+   "67 C",
+   "45 retake",
+   "78 B",
+   "Could not read the data: SyntaxError"
+  ]
+ },
+ "fe/control-2": {
+  "hash": "15fbeffff6b386",
+  "output": [
+   "1 ship it",
+   "2 no action",
+   "3 wait for payment",
+   "smallest n with 2^n >= 1000: 10",
+   "RangeError: divide by zero",
+   "done"
+  ]
+ },
+ "fe/dom-list": {
+  "hash": "ab2ff584e6a6c",
+  "output": [
+   "Menu (2 items)",
+   "Sourdough — £6.00",
+   "Bagel — £2.50"
+  ]
+ },
+ "fe/events": {
+  "hash": "fe84906a1cc9d",
+  "output": [
+   "♥ Like 3"
+  ]
+ },
+ "fe/first-page": {
+  "hash": "f335682518213",
+  "output": [
+   "Fresh bread daily",
+   "",
+   "Open 7am–2pm, Monday to Saturday.",
+   "",
+   "Sourdough",
+   "Croissants",
+   "See the full menu"
+  ]
+ },
+ "fe/form": {
+  "hash": "13aa970d258bfa",
+  "output": [
+   "Email  Age",
+   "Plan",
+   " Free  Pro",
+   "Create account"
+  ]
+ },
+ "fe/formdata": {
+  "hash": "72c0d4266b4b4",
+  "output": [
+   "email=asha%40example.com&age=15&plan=pro",
+   "[ 'you must be 16 or over' ]"
+  ]
+ },
+ "fe/functions": {
+  "hash": "27e1f091fa7c4",
+  "output": [
+   "118",
+   "105",
+   "177"
+  ]
+ },
+ "fe/json": {
+  "hash": "13ac4f7656b7f7",
+  "output": [
+   "{\"id\":104,\"items\":[\"Headphones\"],\"total\":120,\"paid\":true,\"note\":null}",
+   "string 69",
+   "Headphones 240"
+  ]
+ },
+ "fe/spread": {
+  "hash": "cbe664ff47be9",
+  "output": [
+   "Ben free",
+   "free pro",
+   "3 [ 1, 4, 1, 5 ]",
+   "[ 1, 4, 1, 5, 9 ]"
+  ]
+ },
+ "fe/types": {
+  "hash": "1470bbae4b6b07",
+  "output": [
+   "string number boolean",
+   "object undefined object",
+   "Asha has visited 4 times",
+   "true false"
+  ]
+ },
+ "fl/cashflow": {
+  "hash": "1d894edae3236",
+  "output": [
+   "Jan: in     0  balance    800",
+   "Feb: in  3000  balance    600",
+   "Mar: in  5000  balance   2400",
+   "Apr: in     0  balance   -800  <-- below zero",
+   "May: in  2000  balance  -2000  <-- below zero",
+   "Jun: in  4500  balance   -700  <-- below zero"
+  ]
+ },
+ "fl/rate": {
+  "hash": "3ab0382b2d42e",
+  "output": [
+   "billable hours per year: 1104",
+   "minimum hourly rate: 62.50",
+   "minimum day rate (8 h): 500"
+  ]
+ },
+ "fs/api-client": {
+  "hash": "f3f74ff9914e1",
+  "output": [
+   "{ id: 42, due: '2024-06-20' }",
+   "show to user: no such task"
+  ]
+ },
+ "fs/auth-flow": {
+  "hash": "569624088e4ab",
+  "output": [
+   "no cookie: 401",
+   "asha → [{\"owner\":\"asha\",\"title\":\"Asha task\"}]",
+   "ben → [{\"owner\":\"ben\",\"title\":\"Ben task\"}]"
+  ]
+ },
+ "fs/escape": {
+  "hash": "13d0cfed0e1657",
+  "output": [
+   "unsafe: <p><img src=x onerror=\"alert(document.cookie)\"></p>",
+   "safe:   <p>&lt;img src=x onerror=&quot;alert(document.cookie)&quot;&gt;</p>",
+   "https://app.example.com → Access-Control-Allow-Origin: https://app.example.com",
+   "https://evil.example → Access-Control-Allow-Origin: (none: browser blocks reading)"
+  ]
+ },
+ "fs/integration": {
+  "hash": "1541b35d7acc5f",
+  "output": [
+   "3 integration checks passed"
+  ]
+ },
+ "fs/n-plus-one": {
+  "hash": "4f2e14b307456",
+  "output": [
+   "N+1 approach: 31 queries",
+   "batched approach: 2 queries; Ben owns task 5"
+  ]
+ },
+ "fs/sort-due": {
+  "hash": "f59f15e80cf7",
+  "output": [
+   "2024-06-01         Fix login",
+   "2024-06-10 OVERDUE Write docs",
+   "2024-06-12         Plan sprint",
+   "—                  Review PR"
+  ]
+ },
+ "mf/breakeven": {
+  "hash": "916195a54eef5",
+  "output": [
+   "price 15: per unit  5  margin 33%  units 6,000",
+   "price 20: per unit 10  margin 50%  units 3,000",
+   "price 25: per unit 15  margin 60%  units 2,000",
+   "price 30: per unit 20  margin 67%  units 1,500"
+  ]
+ },
+ "mf/roi": {
+  "hash": "10868038581f0d",
+  "output": [
+   "Radio       revenue  15000  profit    6750  ROI +12%",
+   "Flyers      revenue   3200  profit    1440  ROI +80%",
+   "Search ads  revenue   9000  profit    4050  ROI +62%"
+  ]
+ }
+}

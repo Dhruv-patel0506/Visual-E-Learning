@@ -14,7 +14,7 @@ export type Shape =
   | { k: "circle"; id: string; cx: number; cy: number; r: number; color: Color; fill?: boolean; soft?: boolean }
   | { k: "ellipse"; id: string; cx: number; cy: number; rx: number; ry: number; color: Color; fill?: boolean; soft?: boolean }
   | { k: "path"; id: string; d: string; color: Color; width?: number; dashed?: boolean; arrow?: "end" | "both"; fill?: boolean; soft?: boolean; flow?: boolean }
-  | { k: "text"; id: string; x: number; y: number; text: string; px: number; color: Color; anchor?: "start" | "middle" | "end"; bold?: boolean };
+  | { k: "text"; id: string; x: number; y: number; text: string; px: number; color: Color; anchor?: "start" | "middle" | "end"; bold?: boolean; mono?: boolean };
 
 export interface Box { x: number; y: number; w: number; h: number }
 const r1 = (n: number) => Math.round(n * 10) / 10;
@@ -38,6 +38,17 @@ export function connect(a: Box, b: Box): [[number, number], [number, number]] {
   const ca: [number, number] = [a.x + a.w / 2, a.y + a.h / 2], cb: [number, number] = [b.x + b.w / 2, b.y + b.h / 2];
   return [edgePoint(a, cb), edgePoint(b, ca)];
 }
+/** Greedy word wrap into at most `max` lines of about `chars` characters. */
+export function wrap(text: string, chars: number, max: number): string[] {
+  const lines: string[] = [];
+  for (const word of text.split(" ")) {
+    const last = lines.length - 1;
+    if (last >= 0 && (lines[last] + " " + word).length <= chars) lines[last] += " " + word;
+    else lines.push(word);
+  }
+  if (lines.length > max) { lines.length = max; lines[max - 1] = lines[max - 1].replace(/.{0,2}$/, "…"); }
+  return lines;
+}
 const fit = (text: string, width: number, px: number) => Math.max(11, Math.min(px, (width / Math.max(4, text.length)) * 1.8));
 
 /** Bounding box of a set of shapes (text width is estimated). */
@@ -49,7 +60,7 @@ export function bounds(shapes: Shape[]): Box | null {
     else if (s.k === "circle") { add(s.cx - s.r, s.cy - s.r); add(s.cx + s.r, s.cy + s.r); }
     else if (s.k === "ellipse") { add(s.cx - s.rx, s.cy - s.ry); add(s.cx + s.rx, s.cy + s.ry); }
     else if (s.k === "text") {
-      const w = s.text.length * s.px * 0.55, x = s.anchor === "start" ? s.x : s.anchor === "end" ? s.x - w : s.x - w / 2;
+      const w = s.text.length * s.px * (s.mono ? 0.6 : 0.55), x = s.anchor === "start" ? s.x : s.anchor === "end" ? s.x - w : s.x - w / 2;
       add(x, s.y - s.px); add(x + w, s.y + s.px * 0.3);
     } else for (const m of s.d.matchAll(/(-?[\d.]+),(-?[\d.]+)/g)) add(Number(m[1]), Number(m[2]));
   }
@@ -445,6 +456,7 @@ const EXPANDERS: { [T in SceneObject["type"]]: Expander<T> } = {
       { k: "path", id: sid("a4"), d: arrowPath([cx - 120, bot - 5], [cx - 145, mid + 50], -30), color: "blue", arrow: "end", width: 4, flow: true },
       { k: "text", id: sid("a4l"), x: cx - 200, y: bot - 25, text: "back from the body", px: 15, color: "blue", anchor: "end" }];
   },
+  code, table, funnel, compare,
   food_chain: (o, sid) => {
     const b = inner(o), n = o.chain.length, gap = 46, w = (b.w - gap * (n - 1)) / n, h = 80, y = b.y + (b.h - h) / 2;
     const out: Shape[] = title(o, sid), roles = ["producer", "primary consumer", "secondary consumer", "tertiary consumer", "apex", "decomposer"];
@@ -458,6 +470,83 @@ const EXPANDERS: { [T in SceneObject["type"]]: Expander<T> } = {
     return out;
   },
 };
+
+// ------------------------------------------------------------------------------------------------ teaching templates
+function code(o: Obj<"code">, sid: (n: string | number) => string): Shape[] {
+  const b = inner(o), n = o.lines.length, out: Shape[] = title(o, sid);
+  const bottomH = Math.max(120, Math.min(10, o.output.length) * 19 + 40), codeH = b.h - bottomH - 12;
+  const longest = Math.max(20, ...o.lines.map((l) => l.code.length));
+  const lh = Math.min(26, (codeH - 16) / n), px = Math.min(17, lh * 0.78, (b.w - 70) / (longest * 0.6));
+  const running = o.step > n, cur = running ? 0 : o.step;
+  out.push({ k: "rect", id: sid("bg"), x: b.x, y: b.y, w: b.w, h: codeH, color: "ink", soft: true, rx: 10 },
+    { k: "text", id: sid("lang"), x: b.x + b.w - 12, y: b.y + 16, text: o.language, px: 13, color: "muted", anchor: "end" });
+  if (cur) out.push({ k: "rect", id: sid("hl"), x: b.x + 4, y: b.y + 8 + (cur - 1) * lh, w: b.w - 8, h: lh, color: "yellow", fill: true, rx: 4 });
+  o.lines.forEach((l, i) => {
+    const y = b.y + 8 + i * lh + lh * 0.72;
+    out.push({ k: "text", id: sid(`no${i}`), x: b.x + 34, y, text: String(i + 1), px: px * 0.85, color: "muted", anchor: "end", mono: true },
+      { k: "text", id: sid(`l${i}`), x: b.x + 48, y, text: l.code || " ", px, color: cur && cur !== i + 1 ? "muted" : "ink", anchor: "start", mono: true, bold: cur === i + 1 });
+  });
+  const y0 = b.y + codeH + 12;
+  if (running) {
+    out.push({ k: "rect", id: sid("panel"), x: b.x, y: y0, w: b.w, h: bottomH, color: "green", soft: true, rx: 10 },
+      { k: "text", id: sid("head"), x: b.x + 14, y: y0 + 22, text: o.output.length ? "▶ Output" : "▶ Runs with no output", px: 15, color: "green", anchor: "start", bold: true });
+    o.output.slice(0, 10).forEach((t, i) => out.push({ k: "text", id: sid(`o${i}`), x: b.x + 14, y: y0 + 44 + i * 19, text: t || " ", px: Math.min(17, (b.w - 28) / (Math.max(30, t.length) * 0.6)), color: "ink", anchor: "start", mono: true }));
+  } else {
+    const note = cur ? o.lines[cur - 1].note || "(no note for this line)" : `Step ▶ to walk through the ${n} lines; the last step runs the program.`;
+    out.push({ k: "rect", id: sid("panel"), x: b.x, y: y0, w: b.w, h: bottomH, color: "blue", soft: true, rx: 10 },
+      { k: "text", id: sid("head"), x: b.x + 14, y: y0 + 22, text: cur ? `Line ${cur}` : "How to read this", px: 15, color: "blue", anchor: "start", bold: true });
+    wrap(note, Math.floor((b.w - 28) / 9.6), Math.floor((bottomH - 34) / 23)).forEach((t, i) =>
+      out.push({ k: "text", id: sid(`n${i}`), x: b.x + 14, y: y0 + 46 + i * 23, text: t, px: 17, color: "ink", anchor: "start" }));
+  }
+  return out;
+}
+
+function table(o: Obj<"table">, sid: (n: string | number) => string): Shape[] {
+  const b = inner(o), c = o.columns.length, rh = Math.min(50, b.h / (o.rows.length + 1)), cw = b.w / c, out: Shape[] = title(o, sid);
+  const h = rh * (o.rows.length + 1), y0 = b.y + (b.h - h) / 2;
+  out.push({ k: "rect", id: sid("head"), x: b.x, y: y0, w: b.w, h: rh, color: o.color, fill: true, rx: 6 });
+  if (o.highlight >= 0 && o.highlight < o.rows.length) out.push({ k: "rect", id: sid("hl"), x: b.x, y: y0 + rh * (o.highlight + 1), w: b.w, h: rh, color: "yellow", fill: true });
+  o.columns.forEach((t, j) => out.push({ k: "text", id: sid(`h${j}`), x: b.x + cw * j + cw / 2, y: y0 + rh * 0.62, text: t, px: fit(t, cw - 8, 17), color: "ink", bold: true }));
+  o.rows.forEach((row, i) => {
+    const y = y0 + rh * (i + 1);
+    out.push({ k: "path", id: sid(`g${i}`), d: `M${r1(b.x)},${r1(y + rh)} L${r1(b.x + b.w)},${r1(y + rh)}`, color: "muted", width: 1 });
+    row.slice(0, c).forEach((t, j) => out.push({ k: "text", id: sid(`c${i}_${j}`), x: b.x + cw * j + cw / 2, y: y + rh * 0.62, text: t, px: fit(t, cw - 8, 17), color: "ink" }));
+  });
+  return out;
+}
+
+function funnel(o: Obj<"funnel">, sid: (n: string | number) => string): Shape[] {
+  const b = inner(o), n = o.stages.length, fw = b.w * 0.58, sh = b.h / n, out: Shape[] = title(o, sid);
+  const widthAt = (i: number) => fw * (1 - (0.62 * i) / n), cx = b.x + fw / 2;
+  o.stages.forEach((s, i) => {
+    const y = b.y + i * sh, w0 = widthAt(i) / 2, w1 = widthAt(i + 1) / 2, active = o.current === i + 1;
+    out.push({ k: "path", id: sid(`s${i}`), d: `M${r1(cx - w0)},${r1(y + 3)} L${r1(cx + w0)},${r1(y + 3)} L${r1(cx + w1)},${r1(y + sh - 3)} L${r1(cx - w1)},${r1(y + sh - 3)} Z`,
+      color: active ? "orange" : o.color, fill: active, soft: !active },
+    { k: "text", id: sid(`t${i}`), x: cx, y: y + sh / 2 + 6, text: s.label, px: fit(s.label, w1 * 2 - 10, 19), color: "ink", bold: active });
+    if (s.note) out.push({ k: "text", id: sid(`n${i}`), x: b.x + fw + 24, y: y + sh / 2 + 6, text: s.note, px: fit(s.note, b.w - fw - 30, 16), color: active ? "ink" : "muted", anchor: "start" });
+  });
+  return out;
+}
+
+function compare(o: Obj<"compare">, sid: (n: string | number) => string): Shape[] {
+  const b = inner(o), gap = 60, w = (b.w - gap) / 2, out: Shape[] = title(o, sid);
+  ([[o.left, "blue", b.x], [o.right, "orange", b.x + w + gap]] as const).forEach(([side, color, x], k) => {
+    out.push({ k: "rect", id: sid(`card${k}`), x, y: b.y, w, h: b.h, color, soft: true, rx: 14 },
+      { k: "text", id: sid(`name${k}`), x: x + w / 2, y: b.y + 34, text: side.name, px: fit(side.name, w - 20, 24), color, bold: true });
+    let y = b.y + 78;
+    side.points.forEach((p, i) => {
+      wrap(p, Math.floor((w - 50) / 9.4), 3).forEach((t, j) => {
+        out.push({ k: "text", id: sid(`p${k}_${i}_${j}`), x: x + 34, y, text: t, px: 17, color: "ink", anchor: "start" });
+        if (!j) out.push({ k: "circle", id: sid(`d${k}_${i}`), cx: x + 20, cy: y - 6, r: 4, color, fill: true });
+        y += 23;
+      });
+      y += 10;
+    });
+  });
+  out.push({ k: "circle", id: sid("vs"), cx: b.x + b.w / 2, cy: b.y + b.h / 2, r: 24, color: "ink", soft: true },
+    { k: "text", id: sid("vst"), x: b.x + b.w / 2, y: b.y + b.h / 2 + 6, text: "vs", px: 18, color: "ink", bold: true });
+  return out;
+}
 
 /** Shapes for one object. Child ids are "<objectId>:<part>", stable across updates so the renderer can animate them. */
 export function expand(o: SceneObject): Shape[] {

@@ -21,13 +21,16 @@ export function Home() {
       const r = await api<{ session: { id: string }; teacherKey: string }>("/api/sessions", {
         method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ subject, minutes, saveTranscript, consent }) });
       saveKey(r.session.id, r.teacherKey);
-      location.assign(`/teach/${r.session.id}#k=${r.teacherKey}`); // key stays in the fragment: never sent to a server
+      const q = new URLSearchParams(location.search), course = q.get("course"), lesson = q.get("lesson");
+      // The key stays in the fragment, which browsers never send to a server.
+      location.assign(`/teach/${r.session.id}#k=${r.teacherKey}${course ? `&c=${encodeURIComponent(course)}&l=${encodeURIComponent(lesson ?? "")}` : ""}`);
     } catch (err) { setError((err as Error).message); setBusy(false); }
   }
 
   return (
     <main className="home">
-      <header><h1>LiveBoard</h1><p className="lead">Teach out loud. The board draws the ideas as you explain them, live, for every student.</p></header>
+      {new URLSearchParams(location.search).get("course") && <p className="notice">You're starting a live lesson from the course library: <strong>{new URLSearchParams(location.search).get("course")}</strong>. It opens on the lesson you picked.</p>}
+      <header><h1>LiveBoard</h1><p><a href="/courses">Browse the course library →</a></p><p className="lead">Teach out loud. The board draws the ideas as you explain them, live, for every student.</p></header>
       <section className="card">
         <h2>Start a live lesson</h2>
         <form onSubmit={start}>

@@ -4,12 +4,34 @@ import { Board } from "../Board.tsx";
 import { TemplatePicker } from "../TemplatePicker.tsx";
 import { SummaryView } from "./SummaryPage.tsx";
 import { api, keyFor, saveKey } from "../api.ts";
+import { COURSES, loadCourse } from "../../../courses/index.ts";
+import type { Check, Course, Visual } from "../../../courses/kit.ts";
+import { LessonPlayer, allLessons, planOf } from "../LessonPlayer.tsx";
+import { TeacherQuiz } from "../Quiz.tsx";
+import { DRAG_TYPE, WordBank, useWordBank } from "../WordBank.tsx";
 import { browserSpeechSupported, startBrowserSpeech, startServerSpeech, type Capture, type Engine } from "../speech.ts";
 
+const HASH = new URLSearchParams(location.hash.slice(1));
 function teacherKey(id: string) {
-  const k = new URLSearchParams(location.hash.slice(1)).get("k");
+  const k = HASH.get("k");
   if (k) { saveKey(id, k); history.replaceState(null, "", location.pathname); } // drop it from the address bar
   return k ?? keyFor(id);
+}
+interface Place { course: string; lesson: string; beat: number }
+const placeKey = (id: string) => `lb-place-${id}`;
+function loadPlace(id: string): Place | null {
+  if (HASH.get("c")) return { course: HASH.get("c")!, lesson: HASH.get("l") ?? "", beat: 0 };
+  try { return JSON.parse(sessionStorage.getItem(placeKey(id)) ?? "null"); } catch { return null; }
+}
+
+/** Where the teacher is in a premade course (kept per session in this tab). */
+function useCourseNav(id: string) {
+  const [place, setPlace] = useState<Place | null>(() => loadPlace(id));
+  const [course, setCourse] = useState<Course | null>(null);
+  useEffect(() => { if (place?.course) loadCourse(place.course).then(setCourse); else setCourse(null); }, [place?.course]);
+  useEffect(() => { try { sessionStorage.setItem(placeKey(id), JSON.stringify(place)); } catch { /* ignore */ } }, [id, place]);
+  const lesson = course ? (allLessons(course).find((x) => x.lesson.id === place?.lesson) ?? allLessons(course)[0]).lesson : null;
+  return { place, course, lesson, set: setPlace };
 }
 const mmss = (ms: number) => { const s = Math.max(0, Math.round(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
 
@@ -26,6 +48,9 @@ export function Teacher({ id }: { id: string }) {
   const [now, setNow] = useState(Date.now());
   const cap = useRef<Capture | null>(null);
   const { send, info, status } = live;
+  const nav = useCourseNav(id), bank = useWordBank();
+  const [over, setOver] = useState(false);
+  const [quizAnswer, setQuizAnswer] = useState<number | undefined>();
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, []);
   useEffect(() => () => cap.current?.stop(), []);
   useEffect(() => { if (info?.status === "ended") stopMic(); }, [info?.status]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -48,6 +73,15 @@ export function Teacher({ id }: { id: string }) {
   }
   function stopMic() { cap.current?.stop(); cap.current = null; send({ t: "capture", on: false }); }
   const control = (action: string, text = "") => send({ t: "control", action, text });
+  const showVisual = (v: Visual) => send({ t: "manual", plan: planOf(v) });
+  const quiz = (c: Check) => { setQuizAnswer(c.answer); send({ t: "poll", poll: c }); };
+  /** A word-bank topic dropped on the board: AI draws it; without AI, the topic becomes the board's title to talk over. */
+  const teachTopic = (topic: string) => {
+    const t = topic.trim().slice(0, 200);
+    if (!t) return;
+    if (status?.ai !== "unavailable") return control("request", `Explain this topic visually for the class: ${t}`);
+    send({ t: "manual", plan: { decision: "new", topic: t, caption: t, ops: [{ op: "add", object: { id: "topic", type: "text", x: 500, y: 300, text: t, size: "xl", bold: true } }] } });
+  };
 
   return (
     <main className="teacher">
@@ -64,7 +98,10 @@ export function Teacher({ id }: { id: string }) {
       {ended && live.summary ? <SummaryView s={live.summary} /> : (
         <div className="layout">
           <section className="stage">
-            <Board scene={live.scene} event={live.event} />
+            <div className={`dropzone ${over ? "over" : ""}`} onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)}
+              onDrop={(e) => { e.preventDefault(); setOver(false); teachTopic(e.dataTransfer.getData(DRAG_TYPE)); }}>
+              <Board scene={live.scene} event={live.event} />
+            </div>
             <div className="row controls">
               <button onClick={() => control("prev")} title="Previous step">◀ Step</button>
               <button onClick={() => control("next")} title="Next step">Step ▶</button>
@@ -77,6 +114,20 @@ export function Teacher({ id }: { id: string }) {
               <button disabled={status?.ai === "unavailable"}>Ask AI</button>
             </form>
             {status?.note && <p className="muted small">{status.note}</p>}
+            {live.poll && <TeacherQuiz poll={live.poll} tally={live.tally} reveal={live.reveal} answer={quizAnswer} students={info?.students ?? 0}
+              onReveal={() => send({ t: "reveal" })} onClose={() => send({ t: "poll_close" })} />}
+            {nav.course && nav.lesson ? (
+              <LessonPlayer course={nav.course} lesson={nav.lesson} beat={nav.place?.beat ?? 0}
+                onLesson={(l) => nav.set({ course: nav.course!.id, lesson: l, beat: 0 })} onBeat={(b) => nav.set({ ...nav.place!, lesson: nav.lesson!.id, beat: b })}
+                onVisual={showVisual} onQuiz={quiz} onTerm={bank.add} />
+            ) : (
+              <section className="card"><h3>Teach from a premade course</h3>
+                <div className="row"><select defaultValue="" onChange={(e) => e.target.value && nav.set({ course: e.target.value, lesson: "", beat: 0 })} aria-label="Course">
+                  <option value="" disabled>Choose a course…</option>{Object.keys(COURSES).map((c) => <option key={c} value={c}>{c.replace(/-/g, " ")}</option>)}
+                </select><a href="/courses" target="_blank" rel="noreferrer">Browse the library</a></div>
+              </section>
+            )}
+            {nav.course && <p className="small"><button onClick={() => nav.set(null)}>Leave the course</button></p>}
           </section>
 
           <aside className="side">
@@ -102,6 +153,10 @@ export function Teacher({ id }: { id: string }) {
                 <input value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="…or type what you're explaining" aria-label="Typed transcript" maxLength={2000} />
                 <button>Send</button>
               </form>
+            </div>
+            <div className="card">
+              <h3>My word bank</h3>
+              <WordBank bank={bank} onUse={teachTopic} />
             </div>
             <div className="card">
               <h3>Templates (no AI needed)</h3>

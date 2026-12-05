@@ -4,7 +4,8 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type Op, parsePlan, type ScenePlan, SCHEMA_VERSION, sanitizeText } from "../shared/schema.ts";
+import { z } from "zod";
+import { Label, type Op, parsePlan, type ScenePlan, SCHEMA_VERSION, sanitizeText } from "../shared/schema.ts";
 import { applyOps, applyPlan, describeScene, emptyScene, type SceneState, steppable } from "../shared/scene.ts";
 import type { Config } from "./config.ts";
 import { keywords, type PlanMode, type Planner } from "./planner.ts";
@@ -22,7 +23,18 @@ export interface Session {
   pending: string; lastPlanAt: number; lastKeywords: string[]; aiCalls: number; ai: AiStatus; aiNote: string;
   planning: boolean; capturing: boolean; clients: Set<Client>; timers: NodeJS.Timeout[];
   holdTimer?: NodeJS.Timeout;                           // a deferred AI call waiting for the rate limit
+  poll?: Poll;                                          // the live quiz question, if any (memory only)
+  quizzes: { question: string; answered: number; correct: number }[]; // anonymous results for the summary
 }
+/** A quick check-for-understanding question. Votes are anonymous: keyed by connection, never by name. */
+interface Poll { id: string; question: string; options: string[]; answer: number; why: string; revealed: boolean; votes: Map<string, number> }
+/** A random id each student tab makes for itself, so a reconnect doesn't count twice. Never linked to a name. */
+const VOTER = /^[\w-]{8,40}$/;
+// shortcut: anyone can mint voter ids, so a determined student could vote more than once (as with opening more tabs).
+// Fine for anonymous classroom checks; the cap only bounds memory.
+const MAX_VOTERS = 1000;
+export const PollInput = z.strictObject({ question: Label(200), options: z.array(Label(100)).min(2).max(6),
+  answer: z.number().int().min(0).max(5), why: Label(300).default("") }).refine((p) => p.answer < p.options.length, "answer must be one of the options");
 
 const MAX_PENDING = 3000, MAX_CONCEPTS = 20, MAX_HISTORY = 100;
 const hash = (s: string) => createHash("sha256").update(s).digest();
@@ -48,7 +60,7 @@ export class Sessions {
     const s: Session = { id, keyHash: hash(teacherKey).toString("hex"), subject: sanitizeText(subject, 80), createdAt: now(),
       endsAt: now() + Math.min(minutes, this.cfg.sessionMaxMinutes) * 60_000, endedAt: 0, status: "live", scene: emptyScene(),
       summary: "", concepts: [], history: [], saveTranscript, transcript: [], pending: "", lastPlanAt: 0, lastKeywords: [],
-      aiCalls: 0, ai: "idle", aiNote: "", planning: false, capturing: false, clients: new Set(), timers: [] };
+      aiCalls: 0, ai: "idle", aiNote: "", planning: false, capturing: false, clients: new Set(), timers: [], quizzes: [] };
     this.map.set(id, s);
     this.arm(s);
     this.snapshot(s);
@@ -77,6 +89,7 @@ export class Sessions {
     s.clients.add(c);
     c.send({ t: "hello", role: c.role, session: this.publicInfo(s), scene: s.scene, summary: c.role === "teacher" ? s.summary : undefined });
     this.broadcast(s, this.status(s));
+    if (s.poll) { c.send(this.pollMsg(s.poll)); if (s.poll.revealed) c.send(this.revealMsg(s.poll)); }
     if (s.status === "ended") c.send({ t: "ended", summary: this.summaryOf(s, c.role === "teacher") });
     return true;
   }
@@ -129,6 +142,43 @@ export class Sessions {
     this.commit(s, plan, "manual");
     return null;
   }
+
+  // -------------------------------------------------------------------------------- quizzes
+  startPoll(s: Session, raw: unknown): string | null {
+    if (s.status !== "live") return "the lesson has ended";
+    const p = PollInput.safeParse(raw);
+    if (!p.success) return p.error.issues[0]?.message ?? "invalid question";
+    s.poll = { ...p.data, id: randomBytes(4).toString("hex"), revealed: false, votes: new Map() };
+    this.broadcast(s, this.pollMsg(s.poll));
+    return null;
+  }
+  /** A student's answer (callers only pass students). Re-voting with the same voter id changes the answer. */
+  vote(s: Session, voter: unknown, id: unknown, choice: unknown) {
+    const p = s.poll;
+    if (!p || p.id !== id || p.revealed || typeof voter !== "string" || !VOTER.test(voter)) return;
+    if (!Number.isInteger(choice) || (choice as number) < 0 || (choice as number) >= p.options.length) return;
+    if (!p.votes.has(voter) && p.votes.size >= MAX_VOTERS) return;
+    p.votes.set(voter, choice as number);
+    this.broadcast(s, { t: "tally", id: p.id, ...this.counts(p) }, "teacher");
+  }
+  reveal(s: Session) {
+    const p = s.poll;
+    if (!p || p.revealed) return;
+    p.revealed = true;
+    const { counts, total } = this.counts(p);
+    s.quizzes = [...s.quizzes, { question: p.question, answered: total, correct: counts[p.answer] }].slice(-50);
+    this.broadcast(s, this.revealMsg(p));
+  }
+  closePoll(s: Session) { s.poll = undefined; this.broadcast(s, { t: "poll", poll: null }); }
+  private counts(p: Poll) {
+    const counts = p.options.map(() => 0);
+    for (const v of p.votes.values()) counts[v]++;
+    return { counts, total: p.votes.size };
+  }
+  /** The live quiz for students on the HTTP polling fallback (no answer until the reveal). */
+  quizFor(s: Session) { return s.poll ? { poll: this.pollMsg(s.poll).poll, reveal: s.poll.revealed ? this.revealMsg(s.poll) : null } : null; }
+  private pollMsg(p: Poll) { return { t: "poll", poll: { id: p.id, question: p.question, options: p.options } }; }
+  private revealMsg(p: Poll) { return { t: "reveal", id: p.id, answer: p.answer, why: p.why, ...this.counts(p) }; }
 
   // -------------------------------------------------------------------------------- transcript pipeline
   async transcript(s: Session, raw: string) {
@@ -211,12 +261,12 @@ export class Sessions {
     return { id: s.id, subject: s.subject, startedAt: s.createdAt, endedAt: s.endedAt || now(),
       minutes: Math.round(((s.endedAt || now()) - s.createdAt) / 60_000), lessonSummary: s.summary,
       visuals: s.history.filter((h) => h.decision !== "none").map((h) => ({ at: h.at, topic: h.topic, source: h.source })),
-      aiCalls: s.aiCalls, finalScene: s.scene, transcript: withTranscript && s.saveTranscript ? s.transcript : undefined };
+      aiCalls: s.aiCalls, quizzes: s.quizzes, finalScene: s.scene, transcript: withTranscript && s.saveTranscript ? s.transcript : undefined };
   }
 
   private snapshot(s: Session) {
     if (s.status !== "live") return;
-    const { clients: _c, timers: _t, planning: _p, holdTimer: _h, ...rest } = s;
+    const { clients: _c, timers: _t, planning: _p, holdTimer: _h, poll: _q, ...rest } = s;
     // Crash recovery only. Speech the teacher didn't opt to keep is not written to disk.
     writeAtomic(join(this.cfg.dataDir, "live", `${s.id}.json`), { ...rest, pending: "", transcript: s.saveTranscript ? s.transcript : [] });
   }
@@ -227,7 +277,7 @@ export class Sessions {
     for (const f of readdirSync(join(this.cfg.dataDir, "live"))) {
       try {
         const s = JSON.parse(readFileSync(join(this.cfg.dataDir, "live", f), "utf8")) as Session;
-        Object.assign(s, { clients: new Set(), timers: [], planning: false, ai: "idle" as AiStatus });
+        Object.assign(s, { clients: new Set(), timers: [], planning: false, ai: "idle" as AiStatus, quizzes: s.quizzes ?? [] });
         this.map.set(s.id, s);
         if (s.endsAt <= now()) this.end(s, "time limit reached (server restarted)"); else this.arm(s);
       } catch (e) { console.error(`could not restore ${f}: ${(e as Error).message}`); }

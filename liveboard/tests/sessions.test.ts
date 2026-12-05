@@ -105,3 +105,27 @@ test("snapshots survive a restart and contain no unsaved speech", () => {
   a.end(session); b.end(restored);
   assert.ok(existsSync(join(c.dataDir, "summaries", `${session.id}.json`)));
 });
+
+test("live quiz: anonymous votes, teacher-only tally, reveal, results in the summary", () => {
+  const s = new Sessions(cfg(), fakePlanner().planner, () => false);
+  const { session } = s.create("web", 60, false);
+  const t = client("teacher"), a = client("student"), b = client("student");
+  [t, a, b].forEach((x) => s.join(session, x.c));
+  assert.match(s.startPoll(session, { question: "Q?", options: ["x"], answer: 0 }) ?? "", /./, "needs 2+ options");
+  assert.match(s.startPoll(session, { question: "Q?", options: ["x", "y"], answer: 3 }) ?? "", /answer/);
+  assert.equal(s.startPoll(session, { question: "Which tag makes a link?", options: ["<a>", "<p>", "<div>"], answer: 0, why: "anchor" }), null);
+  const poll = (a.got.find((m) => m.t === "poll") as unknown as { poll: { id: string; answer?: number } }).poll;
+  assert.equal(poll.answer, undefined, "students don't get the answer before the reveal");
+  const A = "voter-aaaa", B = "voter-bbbb";
+  s.vote(session, A, poll.id, 0); s.vote(session, B, poll.id, 2); s.vote(session, B, poll.id, 1); // B changes their mind
+  s.vote(session, B, poll.id, 1);                                     // B again after a reconnect: still one vote
+  s.vote(session, "x", poll.id, 0); s.vote(session, A, "old", 1); s.vote(session, A, poll.id, 9); // ignored
+  assert.deepEqual(s.quizFor(session)?.reveal, null, "polling students see the question, not the answer");
+  assert.equal((s.quizFor(session)?.poll as { answer?: number }).answer, undefined);
+  assert.ok(!a.got.some((m) => m.t === "tally"), "students don't see the live tally");
+  s.reveal(session);
+  const r = a.got.find((m) => m.t === "reveal") as unknown as { answer: number; counts: number[]; total: number };
+  assert.deepEqual([r.answer, r.counts, r.total], [0, [1, 1, 0], 2]);
+  s.vote(session, B, poll.id, 0); // too late
+  assert.deepEqual(s.end(session).quizzes, [{ question: "Which tag makes a link?", answered: 2, correct: 1 }]);
+});

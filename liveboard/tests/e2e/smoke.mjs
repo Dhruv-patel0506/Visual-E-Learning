@@ -57,6 +57,54 @@ try {
   await teacher.getByRole("button", { name: "Send", exact: true }).click();
   await teacher.locator(".log .lines p", { hasText: "heart pumps" }).waitFor();
 
+  // Premade course: choose one, its first beat's visual reaches the student; walk to a beat with a quiz and run it.
+  await teacher.getByLabel("Course").selectOption("data-analytics");
+  await teacher.getByRole("button", { name: "Show visual again" }).waitFor();
+  await student.waitForFunction(() => document.querySelectorAll("svg g[data-id]").length > 0);
+  for (let i = 0; i < 12 && !(await teacher.getByRole("button", { name: "❓ Ask the class" }).isVisible()); i++)
+    await teacher.locator(".row button.primary", { hasText: "Next" }).click();
+  await teacher.getByRole("button", { name: "❓ Ask the class" }).click();
+  await student.getByText("Quick check").waitFor();
+  await student.locator(".quiz .options button").first().click();
+  await teacher.getByText("Quiz live · 1 of 1 answered").waitFor();
+  // A student on the HTTP polling fallback (WebSockets blocked) sees the question without the answer, and can vote.
+  const { quiz } = await (await fetch(`${BASE}/api/sessions/${id}/scene`)).json();
+  assert.ok(quiz.poll.question && quiz.poll.answer === undefined && quiz.reveal === null);
+  await fetch(`${BASE}/api/sessions/${id}/vote`, { method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ id: quiz.poll.id, choice: 0, voter: "polling-student-1" }) });
+  await teacher.getByText("Quiz live · 2 of 1 answered").waitFor();
+  await teacher.getByRole("button", { name: "Reveal answer" }).click();
+  await student.locator(".quiz .options button.right").waitFor();
+  if (shots) await student.screenshot({ path: `${shots}/student-quiz.png` });
+  await teacher.getByRole("button", { name: "Close quiz" }).click();
+  await student.getByText("Quick check").waitFor({ state: "detached" });
+
+  // Word bank: add topics, drag one onto the board (AI is off, so it becomes the board title the teacher talks over).
+  await teacher.getByLabel("New word bank topics").fill("Osmosis, Diffusion");
+  await teacher.getByRole("button", { name: "Add", exact: true }).click();
+  await teacher.getByRole("button", { name: "Teach Osmosis" }).click();
+  await student.locator("svg text", { hasText: "Osmosis" }).waitFor();
+  // Native HTML5 drag events with a real DataTransfer (Playwright's mouse drag doesn't carry dataTransfer reliably).
+  await teacher.evaluate(() => {
+    const dt = new DataTransfer(), zone = document.querySelector(".dropzone");
+    const chip = [...document.querySelectorAll(".bank li")].find((li) => li.textContent.includes("Diffusion"));
+    chip.dispatchEvent(new DragEvent("dragstart", { bubbles: true, dataTransfer: dt }));
+    for (const t of ["dragenter", "dragover", "drop"]) zone.dispatchEvent(new DragEvent(t, { bubbles: true, cancelable: true, dataTransfer: dt }));
+  });
+  await student.locator("svg text", { hasText: "Diffusion" }).waitFor();
+
+  // Library and rehearsal pages: all courses listed; a code walkthrough renders and steps.
+  const lib = await ctx.newPage(); lib.on("pageerror", (e) => errors.push(e.message));
+  await lib.goto(`${BASE}/courses`);
+  await lib.getByRole("heading", { name: "Course library" }).waitFor();
+  await lib.locator(".course-card h3").nth(8).waitFor();
+  assert.equal(await lib.locator(".course-card h3").count(), 9, "nine courses in the library");
+  await lib.goto(`${BASE}/courses/data-science/ds-3-2`);
+  await lib.locator("svg text", { hasText: "DecisionTreeClassifier" }).first().waitFor();
+  await lib.getByRole("button", { name: "Step ▶" }).click();
+  if (shots) await lib.screenshot({ path: `${shots}/rehearse.png` });
+  await lib.close();
+
   // Clear, then end the lesson: both sides see the end state; the summary has no transcript for students.
   await teacher.getByRole("button", { name: "Clear" }).click();
   await student.waitForFunction(() => document.querySelectorAll("svg g[data-id]").length === 0);

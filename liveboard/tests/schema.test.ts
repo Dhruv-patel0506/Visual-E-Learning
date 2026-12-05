@@ -32,10 +32,11 @@ test("a plan without the required envelope is rejected", () => {
   assert.equal(parsePlan(plan([], { schemaVersion: "2" })).plan, null);
 });
 
-test("text is sanitised: no markup, control chars or overlong labels", () => {
-  const { plan: p } = parsePlan(plan([{ op: "add", object: { id: "t", type: "text", x: 10, y: 10, text: "<script>alert(1)</script>\u0000hi " + "x".repeat(200) } }]));
+test("text is sanitised: no control chars or overlong labels (markup stays inert text)", () => {
+  const { plan: p } = parsePlan(plan([{ op: "add", object: { id: "t", type: "text", x: 10, y: 10, text: "<script>alert(1)</script>\u0000hi\n " + "x".repeat(200) } }]));
   const o = (p!.ops[0] as { object: { text: string } }).object;
-  assert.ok(!/[<>\u0000]/.test(o.text), o.text);
+  assert.ok(!/[\u0000-\u001f]/.test(o.text), o.text);
+  assert.ok(o.text.startsWith("<script>"), "kept verbatim; renderers only ever set it as text");
   assert.ok(o.text.length <= 120);
 });
 
@@ -69,6 +70,9 @@ test("every object type has a drawing and stays roughly on the board", () => {
     stack_queue: { kind: "queue", items: ["a"] }, tree: { nodes: [{ id: "r", text: "root" }, { id: "c", text: "child", parent: "r" }] },
     circuit: { parts: ["battery", "bulb", "switch"], closed: true }, forces: { object: "box", vectors: [{ dir: "up", label: "N" }] },
     wave: { wavelength: 3, amplitude: 2 }, photosynthesis: {}, cell: { kind: "plant" }, circulation: {}, food_chain: { chain: ["grass", "rabbit"] },
+    code: { lines: [{ code: "x = 1", note: "assign" }, { code: "print(x)" }], output: ["1"], step: 3 },
+    table: { columns: ["a", "b"], rows: [["1", "2"]], highlight: 0 }, funnel: { stages: [{ label: "Aware" }, { label: "Buy", note: "n" }], current: 1 },
+    compare: { left: { name: "A", points: ["x"] }, right: { name: "B", points: ["y"] } },
   };
   for (const type of OBJECT_TYPES) {
     if (type === "arrow") continue;
@@ -114,6 +118,7 @@ test("a 'new' plan replaces the board and its caption", () => {
 test("expression parser: maths works, anything else is refused", () => {
   const f = (s: string, x: number) => compile(s)(x);
   assert.equal(f("x^2-3", 2), 1);
+  assert.equal(f("-x^2", 3), -9); assert.equal(f("2^-1", 0), 0.5); assert.equal(f("2^3^2", 0), 512);
   assert.equal(f("2x+1", 3), 7);
   assert.ok(Math.abs(f("sin(pi/2)", 0) - 1) < 1e-9);
   for (const bad of ["alert(1)", "x;process.exit()", "constructor", "x".repeat(200), "((((((((((((((((((((((((((((((((((((((((((x))))))))))))))))))))))))))))))))))))))))))"])

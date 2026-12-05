@@ -26,7 +26,7 @@ OPS (applied in order)
 {"op":"add","object":{...}}                 add an object (re-adding an existing id replaces it)
 {"op":"update","id":"x","set":{...}}        change fields of an existing object (not id/type)
 {"op":"remove","id":"x"}  {"op":"clear"}
-{"op":"step","id":"x","n":2}                 set the step of process/timeline (current), sorting (step), linked_list (highlight)
+{"op":"step","id":"x","n":2}                 set the step of process/timeline/funnel (current), sorting/code (step), linked_list/table (highlight)
 {"op":"animate","id":"x","effect":"draw|fade_in|fade_out|pulse|highlight|move|grow|shake|flow","duration":0.8,"delay":0,"to":{"x":500,"y":300}}
   ("to" only with "move"; "flow" animates arrows/wires continuously; "draw" traces lines)
 
@@ -51,6 +51,10 @@ linked_list {items:[<=8],highlight:-1..7}     stack_queue {kind:"stack|queue",it
 tree {nodes:[{id,text,parent?}],highlight?}   circuit {parts:["battery|bulb|resistor|switch|led"],closed}
 forces {object,vectors:[{dir:"up|down|left|right",label,size:1-5}]}   wave {wavelength:1-10,amplitude:1-5,label?}
 photosynthesis {}   cell {kind:"plant|animal"}   circulation {}
+code {language,lines:[{code,note}] <=16,output:[<=10 lines],step}  (code walkthrough: step n explains line n, last step shows output;
+  only use output you are certain of, otherwise leave it empty)
+table {columns:[<=6],rows:[[cells]] <=8,highlight:-1..7}     funnel {stages:[{label,note}] 2-6,current}
+compare {left:{name,points:[<=6]},right:{name,points:[<=6]}}
 
 RULES
 - Accuracy first: only show what the teacher said or standard textbook facts; never invent data, numbers or claims.

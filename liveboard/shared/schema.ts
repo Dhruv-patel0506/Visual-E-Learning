@@ -11,11 +11,12 @@ export const COLORS = ["ink", "muted", "blue", "green", "red", "orange", "yellow
 export const Color = z.enum(COLORS);
 export type Color = z.infer<typeof Color>;
 
-/** Plain, single-line label text: no control characters or markup-looking brackets, bounded length. */
+/** Plain, single-line label text: no control characters, bounded length. Brackets are kept (web lessons need "<div>"):
+ *  every renderer shows labels as text (SVG textContent, React text), never as markup. */
 export const Label = (max = 80) => z.string().max(max * 4).transform((s) => sanitizeText(s, max));
 export function sanitizeText(s: string, max: number): string {
   // eslint-disable-next-line no-control-regex
-  return s.replace(/[\u0000-\u001f\u007f<>]/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
+  return s.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
 }
 
 const X = z.number().finite().transform((n) => clamp(n, 0, W));
@@ -26,6 +27,11 @@ const Layer = z.number().int().min(-10).max(10).optional();
 const Point = z.tuple([X, Y]);
 const Box = { x: X.default(40), y: Y.default(60), w: Len(W).default(920), h: Len(H).default(500) };
 const Items = (max: number, len = 40) => z.array(Label(len)).min(1).max(max);
+/** Source code / console text: keeps indentation and symbols like < > (it is only ever rendered as text), drops
+ *  control characters, expands tabs, bounded length. */
+export const CodeText = (max: number) => z.string().max(max * 2).transform((s) =>
+  // eslint-disable-next-line no-control-regex
+  s.replace(/\t/g, "  ").replace(/[\u0000-\u001f\u007f]/g, "").replace(/\s+$/, "").slice(0, max));
 export function clamp(n: number, lo: number, hi: number) { return Math.min(hi, Math.max(lo, n)); }
 
 const base = { id: Id, layer: Layer };
@@ -85,6 +91,19 @@ const Templates = [
   tpl("cell", { kind: z.enum(["plant", "animal"]).default("animal") }),
   tpl("circulation", {}),
   tpl("food_chain", { chain: Items(6, 16) }),
+  // ---- teaching templates for courses (code walkthroughs, data, marketing, comparisons)
+  /** Code walkthrough: step 0 = whole program, 1..n = explain line n, n+1 = run it and show the output. */
+  tpl("code", { language: Label(16).default("python"),
+    lines: z.array(z.strictObject({ code: CodeText(96), note: Label(240).default("") })).min(1).max(16),
+    output: z.array(CodeText(110)).max(10).default([]), step: z.number().int().min(0).max(17).default(0) }),
+  /** A small data table (a DataFrame, a query result, a pricing grid). highlight = row index, -1 = none. */
+  tpl("table", { columns: Items(6, 30), rows: z.array(z.array(Label(40)).max(6)).min(1).max(8),
+    highlight: z.number().int().min(-1).max(7).default(-1) }),
+  /** Marketing / sales funnel, widest stage first. current = highlighted stage (1-based, 0 = none). */
+  tpl("funnel", { stages: z.array(z.strictObject({ label: Label(28), note: Label(60).optional() })).min(2).max(6),
+    current: z.number().int().min(0).max(6).default(0) }),
+  /** Two options side by side, a few points each (X vs Y). */
+  tpl("compare", { left: z.strictObject({ name: Label(30), points: Items(6, 60) }), right: z.strictObject({ name: Label(30), points: Items(6, 60) }) }),
 ] as const;
 
 export const TEMPLATE_TYPES = Templates.map((t) => t.shape.type.value);
@@ -93,7 +112,8 @@ export type SceneObject = z.infer<typeof SceneObject>;
 export type ObjectType = SceneObject["type"];
 export const OBJECT_TYPES = SceneObject.options.map((o) => o.shape.type.value);
 /** Templates that have a "step" the teacher (or the AI) can advance: process/timeline highlight, sorting pass. */
-export const STEPPABLE = { process: "current", timeline: "current", sorting: "step", linked_list: "highlight" } as const;
+export const STEPPABLE = { process: "current", timeline: "current", sorting: "step", linked_list: "highlight",
+  code: "step", table: "highlight", funnel: "current" } as const;
 
 // ---------------------------------------------------------------------------------------------- operations
 export const EFFECTS = ["draw", "fade_in", "fade_out", "pulse", "highlight", "move", "grow", "shake", "flow"] as const;

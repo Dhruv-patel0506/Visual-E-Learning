@@ -39,22 +39,23 @@ export function compile(src: string): Node {
     return left;
   };
   const term = (): Node => {
-    let left = power();
+    let left = unary();
     while (peek() === "*" || peek() === "/") {
-      const op = take(), a = left, b = power();
+      const op = take(), a = left, b = unary();
       left = op === "*" ? (x) => a(x) * b(x) : (x) => a(x) / b(x);
     }
     return left;
   };
-  const power = (): Node => {
-    const base = unary();
-    if (peek() === "^") { take(); const exp = power(); return (x) => base(x) ** exp(x); }
-    return base;
-  };
+  // Unary minus binds looser than ^, as in maths: -x^2 = -(x^2), and 2^-1 = 0.5.
   const unary = (): Node => {
     if (peek() === "-") { take(); const v = unary(); return (x) => -v(x); }
     if (peek() === "+") { take(); return unary(); }
-    return atom();
+    return power();
+  };
+  const power = (): Node => {
+    const base = atom();
+    if (peek() === "^") { take(); const exp = unary(); return (x) => base(x) ** exp(x); }
+    return base;
   };
   const atom = (): Node => {
     if (++depth > 40) throw new Error("expression too deep");

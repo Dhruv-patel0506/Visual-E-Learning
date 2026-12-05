@@ -100,7 +100,9 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       return sum ? json(res, 200, { ...sum, transcript: undefined }) : json(res, 404, { error: "No summary for this session (yet)." }); }
     if (!s) return json(res, 404, { error: "Session not found or already closed." });
     if (action === "" && req.method === "GET") return json(res, 200, sessions.publicInfo(s));
-    if (action === "/scene" && req.method === "GET") return json(res, 200, { session: sessions.publicInfo(s), scene: s.scene }); // polling fallback
+    // Polling fallback for students whose network blocks WebSockets: the board, the live quiz, and voting.
+    if (action === "/scene" && req.method === "GET") return json(res, 200, { session: sessions.publicInfo(s), scene: s.scene, quiz: sessions.quizFor(s) });
+    if (action === "/vote" && req.method === "POST") { const b = await jsonBody(req); sessions.vote(s, b.voter, b.id, b.choice); return json(res, 200, { ok: true }); }
     if (!teacherOnly(s, req)) return json(res, 403, { error: "Teacher key required." });
     if (action === "/end" && req.method === "POST") return json(res, 200, sessions.end(s));
     if (action === "/transcribe" && req.method === "POST") {
@@ -179,10 +181,14 @@ function onSocket(ws: WebSocket, sessionId: string, ip: string) {
     }
     if (m.t === "ping") return send({ t: "pong" });
     if (m.t === "sync") return send({ t: "snapshot", scene: s.scene });
-    if (client.role !== "teacher") return; // students are read-only
+    if (m.t === "vote") return client.role === "student" ? sessions.vote(s, m.voter, m.id, m.choice) : undefined;
+    if (client.role !== "teacher") return; // students can only vote
     if (m.t === "transcript" && typeof m.text === "string") return void sessions.transcript(s, m.text);
     if (m.t === "control" && typeof m.action === "string") return void sessions.control(s, m.action, typeof m.text === "string" ? m.text : "");
     if (m.t === "manual") { const err = sessions.manual(s, m.plan); if (err) send({ t: "error", text: `Template not valid: ${err}` }); return; }
+    if (m.t === "poll") { const err = sessions.startPoll(s, m.poll); if (err) send({ t: "error", text: `Quiz not valid: ${err}` }); return; }
+    if (m.t === "reveal") return sessions.reveal(s);
+    if (m.t === "poll_close") return sessions.closePoll(s);
     if (m.t === "capture") return sessions.setCapturing(s, m.on === true);
     if (m.t === "end") return void sessions.end(s);
   };
