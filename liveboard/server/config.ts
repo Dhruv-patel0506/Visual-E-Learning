@@ -1,0 +1,55 @@
+// All configuration comes from environment variables (see .env.example). Secrets never leave the server.
+const env = process.env;
+const int = (k: string, d: number, lo = 0, hi = Number.MAX_SAFE_INTEGER) => {
+  const n = Number(env[k]);
+  return Number.isFinite(n) && env[k] !== "" && env[k] !== undefined ? Math.min(hi, Math.max(lo, Math.trunc(n))) : d;
+};
+const list = (k: string, d: string) => (env[k] ?? d).split(",").map((s) => s.trim()).filter(Boolean);
+
+export interface ProviderConfig {
+  name: string;
+  kind: "gemini" | "openai";
+  apiKey: string;
+  model: string;
+  baseUrl: string;
+  dailyLimit: number;        // our own budget (stay well under the provider's free quota)
+  extraHeaders?: Record<string, string>;
+  jsonMode: boolean;         // ask the provider for a JSON object response
+}
+
+function providers(): ProviderConfig[] {
+  const all: Record<string, ProviderConfig> = {
+    gemini: { name: "gemini", kind: "gemini", apiKey: env.GEMINI_API_KEY ?? "", model: env.GEMINI_MODEL || "gemini-3.5-flash-lite",
+      baseUrl: env.GEMINI_BASE_URL || "https://generativelanguage.googleapis.com/v1beta", dailyLimit: int("GEMINI_DAILY_LIMIT", 400), jsonMode: true },
+    groq: { name: "groq", kind: "openai", apiKey: env.GROQ_API_KEY ?? "", model: env.GROQ_MODEL || "llama-3.3-70b-versatile",
+      baseUrl: "https://api.groq.com/openai/v1", dailyLimit: int("GROQ_DAILY_LIMIT", 800), jsonMode: true },
+    openrouter: { name: "openrouter", kind: "openai", apiKey: env.OPENROUTER_API_KEY ?? "", model: env.OPENROUTER_MODEL || "meta-llama/llama-3.3-70b-instruct:free",
+      baseUrl: "https://openrouter.ai/api/v1", dailyLimit: int("OPENROUTER_DAILY_LIMIT", 45), jsonMode: true,
+      extraHeaders: { "X-Title": "LiveBoard" } },
+    cloudflare: { name: "cloudflare", kind: "openai", apiKey: env.CLOUDFLARE_API_TOKEN ?? "", model: env.CLOUDFLARE_MODEL || "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+      baseUrl: `https://api.cloudflare.com/client/v4/accounts/${env.CLOUDFLARE_ACCOUNT_ID ?? "missing"}/ai/v1`,
+      dailyLimit: int("CLOUDFLARE_DAILY_LIMIT", 150), jsonMode: false },
+  };
+  return list("AI_PROVIDERS", "gemini,groq,openrouter,cloudflare").filter((n) => all[n]).map((n) => all[n]);
+}
+
+export const config = {
+  port: int("PORT", 8080, 1, 65535),
+  host: env.HOST || "0.0.0.0",
+  allowedOrigins: list("ALLOWED_ORIGINS", ""),     // empty: same-origin only (frontend served by this server)
+  dataDir: env.DATA_DIR || "data",
+  adminToken: env.ADMIN_TOKEN || "",               // enables /api/admin/* (provider health, enable/disable)
+  providers: providers(),
+  disabledProviders: new Set(list("AI_DISABLED", "")),
+  aiTimeoutMs: int("AI_TIMEOUT_MS", 20000, 2000, 120000),
+  aiMinIntervalSec: int("AI_MIN_INTERVAL_SEC", 15, 0, 600),   // per session: at most one automatic AI call per N seconds
+  aiMaxCallsPerSession: int("AI_MAX_CALLS_PER_SESSION", 120, 0, 2000),
+  aiMaxOutputTokens: int("AI_MAX_OUTPUT_TOKENS", 2500, 256, 8192),
+  stt: { provider: env.STT_PROVIDER || (env.GROQ_API_KEY ? "groq" : "none"), apiKey: env.GROQ_API_KEY ?? "",
+    model: env.GROQ_STT_MODEL || "whisper-large-v3-turbo", dailyLimit: int("STT_DAILY_LIMIT", 1800) },
+  sessionMaxMinutes: int("SESSION_MAX_MINUTES", 60, 5, 180),
+  maxActiveSessions: int("MAX_ACTIVE_SESSIONS", 25, 1, 1000),
+  maxClientsPerSession: int("MAX_CLIENTS_PER_SESSION", 200, 2, 5000),
+  logTranscripts: env.LOG_TRANSCRIPTS === "true",  // off by default: lesson speech is never written to logs
+};
+export type Config = typeof config;

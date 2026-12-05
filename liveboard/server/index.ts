@@ -1,0 +1,198 @@
+// LiveBoard server: JSON API, WebSocket for live scene updates, and the built frontend (dist/), in one process.
+import { createReadStream, existsSync, statSync } from "node:fs";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { extname, join, normalize, resolve } from "node:path";
+import { WebSocketServer, type WebSocket } from "ws";
+import { config } from "./config.ts";
+import { Planner, PlanCache } from "./planner.ts";
+import { makeProvider, Router } from "./router.ts";
+import { Sessions, type Session } from "./sessions.ts";
+import { SpeechToText } from "./stt.ts";
+
+const router = new Router(config.providers.map((p) => makeProvider(p)), config.disabledProviders);
+const planner = new Planner(router, new PlanCache(), { timeoutMs: config.aiTimeoutMs, maxTokens: config.aiMaxOutputTokens });
+const sessions = new Sessions(config, planner, () => router.anyAvailable);
+const stt = new SpeechToText(config.stt);
+const DIST = resolve(import.meta.dirname, "..", "dist");
+
+// ------------------------------------------------------------------------------------------- rate limiting
+const buckets = new Map<string, number[]>();
+function allow(key: string, limit: number, windowMs: number): boolean {
+  const t = Date.now(), hits = (buckets.get(key) ?? []).filter((h) => t - h < windowMs);
+  if (hits.length >= limit) { buckets.set(key, hits); return false; }
+  hits.push(t); buckets.set(key, hits); return true;
+}
+setInterval(() => { const t = Date.now(); for (const [k, h] of buckets) if (!h.some((x) => t - x < 600_000)) buckets.delete(k); }, 60_000).unref();
+const ipOf = (req: IncomingMessage) =>
+  (process.env.TRUST_PROXY === "true" ? String(req.headers["x-forwarded-for"] ?? "").split(",")[0].trim() : "") || req.socket.remoteAddress || "?";
+
+// ------------------------------------------------------------------------------------------- helpers
+const SECURITY_HEADERS = {
+  "x-content-type-options": "nosniff", "referrer-policy": "no-referrer", "x-frame-options": "DENY",
+  "permissions-policy": "microphone=(self), camera=(), geolocation=()",
+};
+function cors(req: IncomingMessage, res: ServerResponse) {
+  const origin = req.headers.origin;
+  if (origin && config.allowedOrigins.includes(origin)) {
+    res.setHeader("access-control-allow-origin", origin);
+    res.setHeader("vary", "Origin");
+    res.setHeader("access-control-allow-headers", "content-type, x-teacher-key");
+    res.setHeader("access-control-allow-methods", "GET, POST, PUT, OPTIONS");
+  }
+}
+function json(res: ServerResponse, status: number, body: unknown) {
+  res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...SECURITY_HEADERS });
+  res.end(JSON.stringify(body));
+}
+async function body(req: IncomingMessage, max: number): Promise<Buffer> {
+  const chunks: Buffer[] = []; let size = 0;
+  for await (const c of req) { size += c.length; if (size > max) throw Object.assign(new Error("request too large"), { status: 413 }); chunks.push(c as Buffer); }
+  return Buffer.concat(chunks);
+}
+async function jsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
+  try { const v = JSON.parse((await body(req, 64_000)).toString("utf8") || "{}"); return v && typeof v === "object" ? v : {}; }
+  catch (e) { throw Object.assign(new Error((e as { status?: number }).status ? (e as Error).message : "invalid JSON"), { status: (e as { status?: number }).status ?? 400 }); }
+}
+const teacherOnly = (s: Session, req: IncomingMessage) => sessions.isTeacher(s, req.headers["x-teacher-key"]);
+
+const MIME: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml",
+  ".json": "application/json", ".png": "image/png", ".ico": "image/x-icon", ".woff2": "font/woff2", ".txt": "text/plain" };
+function serveStatic(req: IncomingMessage, res: ServerResponse, path: string) {
+  if (!existsSync(DIST)) return json(res, 404, { error: "Frontend not built. Run: npm run build (or use npm run dev)." });
+  let file = normalize(join(DIST, decodeURIComponent(path)));
+  if (!file.startsWith(DIST) || !existsSync(file) || statSync(file).isDirectory()) file = join(DIST, "index.html"); // SPA routes
+  const ext = extname(file), html = ext === ".html";
+  res.writeHead(200, { "content-type": MIME[ext] ?? "application/octet-stream", ...SECURITY_HEADERS,
+    "cache-control": html ? "no-cache" : "public, max-age=31536000, immutable",
+    ...(html ? { "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ws: wss:; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'" } : {}) });
+  createReadStream(file).pipe(res);
+}
+
+// ------------------------------------------------------------------------------------------- HTTP API
+async function handle(req: IncomingMessage, res: ServerResponse) {
+  cors(req, res);
+  if (req.method === "OPTIONS") { res.writeHead(204); return res.end(); }
+  const url = new URL(req.url ?? "/", "http://x"), path = url.pathname, ip = ipOf(req);
+  if (!path.startsWith("/api/")) return serveStatic(req, res, path);
+  // Generous: a whole school may share one IP.
+  if (!allow(`api:${ip}`, 1200, 60_000)) return json(res, 429, { error: "Too many requests; slow down." });
+
+  if (path === "/api/health") return json(res, 200, { ok: true, activeSessions: sessions.activeCount,
+    ai: router.report().map(({ name, configured, available, status }) => ({ name, configured, available, status })), stt: stt.available,
+    limits: { sessionMaxMinutes: config.sessionMaxMinutes, aiMinIntervalSec: config.aiMinIntervalSec } });
+
+  if (path === "/api/sessions" && req.method === "POST") {
+    if (!allow(`create:${ip}`, 30, 10 * 60_000)) return json(res, 429, { error: "Too many sessions started from here; wait a few minutes." });
+    const b = await jsonBody(req);
+    if (b.consent !== true) return json(res, 400, { error: "The teacher must accept the audio and privacy notice first." });
+    const minutes = Number(b.minutes) > 0 ? Number(b.minutes) : config.sessionMaxMinutes;
+    try {
+      const { session, teacherKey } = sessions.create(String(b.subject ?? ""), minutes, b.saveTranscript === true);
+      return json(res, 201, { session: sessions.publicInfo(session), teacherKey });
+    } catch (e) { return json(res, 503, { error: (e as Error).message }); }
+  }
+
+  const m = path.match(/^\/api\/sessions\/([A-Za-z0-9_-]{6,40})(\/[a-z]+)?$/);
+  if (m) {
+    const s = sessions.get(m[1]), action = m[2] ?? "";
+    if (action === "/summary") { // public by session id, so never includes the transcript (the teacher gets it over the socket)
+      const sum = s?.status === "ended" ? sessions.summaryOf(s, false) : sessions.readSummary(m[1]);
+      return sum ? json(res, 200, { ...sum, transcript: undefined }) : json(res, 404, { error: "No summary for this session (yet)." }); }
+    if (!s) return json(res, 404, { error: "Session not found or already closed." });
+    if (action === "" && req.method === "GET") return json(res, 200, sessions.publicInfo(s));
+    if (action === "/scene" && req.method === "GET") return json(res, 200, { session: sessions.publicInfo(s), scene: s.scene }); // polling fallback
+    if (!teacherOnly(s, req)) return json(res, 403, { error: "Teacher key required." });
+    if (action === "/end" && req.method === "POST") return json(res, 200, sessions.end(s));
+    if (action === "/transcribe" && req.method === "POST") {
+      if (!allow(`stt:${s.id}`, 15, 60_000)) return json(res, 429, { error: "Too many audio chunks; wait a moment." });
+      const mime = String(req.headers["content-type"] ?? "");
+      if (!/^audio\/(webm|ogg|mp4|mpeg|wav)/.test(mime)) return json(res, 415, { error: "Send audio/webm, ogg, mp4 or wav." });
+      const audio = await body(req, 6_000_000);
+      try {
+        const text = await stt.transcribe(audio, mime, url.searchParams.get("lang") ?? undefined);
+        if (text) void sessions.transcript(s, text);
+        return json(res, 200, { text });
+      } catch (e) { return json(res, 502, { error: (e as Error).message }); }
+    }
+  }
+
+  if (path.startsWith("/api/admin/")) {
+    if (!config.adminToken || req.headers.authorization !== `Bearer ${config.adminToken}`) return json(res, 401, { error: "Admin token required." });
+    if (path === "/api/admin/providers" && req.method === "GET") return json(res, 200, router.report());
+    const p = path.match(/^\/api\/admin\/providers\/([a-z]+)$/);
+    if (p && req.method === "PUT") { const b = await jsonBody(req); return router.setEnabled(p[1], b.enabled === true) ? json(res, 200, router.report()) : json(res, 404, { error: "unknown provider" }); }
+  }
+  return json(res, 404, { error: "Not found" });
+}
+
+const server = createServer((req, res) => {
+  handle(req, res).catch((e) => {
+    const status = (e as { status?: number }).status ?? 500;
+    if (status === 500) console.error(e);
+    if (!res.headersSent) json(res, status, { error: status === 500 ? "Server error" : (e as Error).message }); else res.end();
+  });
+});
+
+// A bug in one lesson must never take down the others.
+process.on("unhandledRejection", (e) => console.error("unhandled rejection:", e));
+
+// ------------------------------------------------------------------------------------------- WebSocket
+// Students: read-only stream of the board. Teacher: authenticates with the teacher key in the first message
+// (never in the URL, so it doesn't end up in logs), then sends transcript chunks and controls.
+const wss = new WebSocketServer({ noServer: true, maxPayload: 64_000 });
+server.on("upgrade", (req, socket, head) => {
+  const url = new URL(req.url ?? "/", "http://x"), origin = req.headers.origin, host = req.headers.host;
+  let sameOrigin = false;
+  try { sameOrigin = !origin || (!!host && new URL(origin).host === host) || config.allowedOrigins.includes(origin); } catch { /* malformed Origin */ }
+  if (url.pathname !== "/ws" || !sameOrigin) { socket.destroy(); return; }
+  wss.handleUpgrade(req, socket, head, (ws) => onSocket(ws, url.searchParams.get("session") ?? "", ipOf(req)));
+});
+
+function onSocket(ws: WebSocket, sessionId: string, ip: string) {
+  const s = sessions.get(sessionId);
+  if (!s) { ws.close(4404, "session not found"); return; }
+  let client: { role: "teacher" | "student"; send(m: object): void; close(c?: number, r?: string): void } | null = null;
+  const send = (m: object) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(m)); };
+  const authTimer = setTimeout(() => { if (!client) ws.close(4401, "join message expected"); }, 10_000);
+  let alive = true;
+  ws.on("pong", () => { alive = true; });
+  const ping = setInterval(() => { if (!alive) return ws.terminate(); alive = false; ws.ping(); }, 25_000);
+
+  let msgs = 0; // per connection: a whole school often shares one IP, so per-IP limits would block real classes
+  const msgReset = setInterval(() => { msgs = 0; }, 10_000);
+  ws.on("message", (data) => {
+    if (++msgs > 40) return send({ t: "error", text: "too many messages" });
+    let m: Record<string, unknown>;
+    try { m = JSON.parse(String(data)); } catch { return send({ t: "error", text: "invalid message" }); }
+    if (!m || typeof m !== "object" || Array.isArray(m)) return send({ t: "error", text: "invalid message" });
+    try { onMessage(m); } catch (e) { console.error(e); send({ t: "error", text: "server error" }); }
+  });
+  const onMessage = (m: Record<string, unknown>) => {
+    if (!client) {
+      if (m.t !== "join") return ws.close(4401, "join message expected");
+      const role = m.role === "teacher" ? "teacher" : "student";
+      if (role === "teacher" && !sessions.isTeacher(s, m.key)) return ws.close(4403, "wrong teacher key");
+      client = { role, send, close: (c, r) => ws.close(c, r) };
+      clearTimeout(authTimer);
+      sessions.join(s, client);
+      return;
+    }
+    if (m.t === "ping") return send({ t: "pong" });
+    if (m.t === "sync") return send({ t: "snapshot", scene: s.scene });
+    if (client.role !== "teacher") return; // students are read-only
+    if (m.t === "transcript" && typeof m.text === "string") return void sessions.transcript(s, m.text);
+    if (m.t === "control" && typeof m.action === "string") return void sessions.control(s, m.action, typeof m.text === "string" ? m.text : "");
+    if (m.t === "manual") { const err = sessions.manual(s, m.plan); if (err) send({ t: "error", text: `Template not valid: ${err}` }); return; }
+    if (m.t === "capture") return sessions.setCapturing(s, m.on === true);
+    if (m.t === "end") return void sessions.end(s);
+  };
+  ws.on("close", () => { clearTimeout(authTimer); clearInterval(ping); clearInterval(msgReset); if (client) sessions.leave(s, client); });
+  ws.on("error", () => ws.terminate());
+}
+
+server.listen(config.port, config.host, () => {
+  const ai = router.report().filter((p) => p.configured).map((p) => `${p.name} (${p.model})`);
+  console.log(`LiveBoard on http://localhost:${config.port}`);
+  console.log(`AI providers: ${ai.join(" -> ") || "none configured (manual templates only)"}; speech-to-text: ${stt.available ? "Groq Whisper" : "browser only"}`);
+});
+export { server };

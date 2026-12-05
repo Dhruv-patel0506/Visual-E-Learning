@@ -1,0 +1,12 @@
+{
+  "schemaVersion": "1",
+  "decision": "new",
+  "topic": "Photosynthesis",
+  "summary": "Photosynthesis: plants use sunlight to turn carbon dioxide and water into glucose, releasing oxygen.",
+  "caption": "Plants turn sunlight, CO₂ and water into glucose and oxygen.",
+  "a11y": "A plant in the ground under the sun. Arrows show sunlight and carbon dioxide going into the leaf, water coming up from the roots, and oxygen leaving; glucose is made in the leaf.",
+  "ops": [
+    { "op": "add", "object": { "id": "photo", "type": "photosynthesis", "title": "Photosynthesis" } },
+    { "op": "animate", "id": "photo", "effect": "fade_in", "duration": 0.8 }
+  ]
+}

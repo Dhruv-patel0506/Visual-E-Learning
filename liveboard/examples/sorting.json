@@ -1,0 +1,12 @@
+{
+  "schemaVersion": "1",
+  "decision": "new",
+  "topic": "Bubble sort",
+  "summary": "Bubble sort repeatedly compares neighbours and swaps them if they are out of order; large values bubble to the end.",
+  "caption": "Compare neighbours, swap if out of order, repeat.",
+  "a11y": "Six bars of different heights representing the numbers 5, 3, 8, 1, 9, 2, being sorted with bubble sort one comparison at a time.",
+  "ops": [
+    { "op": "add", "object": { "id": "sort", "type": "sorting", "title": "Bubble sort", "values": [5, 3, 8, 1, 9, 2], "algorithm": "bubble", "step": 0 } },
+    { "op": "step", "id": "sort", "n": 1 }
+  ]
+}

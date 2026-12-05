@@ -1,0 +1,176 @@
+# LiveBoard — live AI teaching board
+
+The teacher talks; the board draws. LiveBoard listens to a live lesson (up to 60 minutes), decides when a visual would
+help, asks an LLM for a **structured scene plan** (JSON, validated), and animates it on a shared SVG board that every
+student sees in real time. It does not generate video and never runs model-written code.
+
+```
+ Teacher browser                         LiveBoard server (one Node process)                 AI providers
+ ┌──────────────────────┐   WebSocket   ┌──────────────────────────────────────────┐        ┌──────────────┐
+ │ mic → speech-to-text ├──transcript──►│ triggers.ts  cheap local rules: commands, │        │ Gemini       │
+ │ (browser or Whisper) │               │              skip filler/repeats, cue score│        │ Groq         │
+ │ buttons / templates  ├──controls────►│ sessions.ts  rate limit + budget per lesson├─plan──►│ OpenRouter   │
+ │ SVG board (GSAP)     │◄──scene ops───│ planner.ts   prompt + compact lesson state │◄─JSON──│ Cloudflare   │
+ └──────────────────────┘               │ router.ts    fallback, cooldowns, quotas   │        └──────────────┘
+ Student browsers (read-only board) ◄───│ schema.ts    validate → scene.ts apply ops │
+   WebSocket, or HTTP polling fallback  └──────────────────────────────────────────┘
+```
+
+## What works today (MVP)
+
+| Area | Status |
+|---|---|
+| Start a lesson with consent notice, teacher link + student link | ✅ |
+| Speech capture: browser Web Speech API, or server Whisper (Groq) in 10 s clips, silent clips skipped | ✅ (needs a real mic; not covered by automated tests) |
+| Typed transcript fallback | ✅ |
+| Trigger detection: voice commands, filler/admin/repeat skipping, visual-cue score, min interval, pending buffer | ✅ tested |
+| Multi-provider router: order, per-provider cooldowns (Retry-After, auth, transient back-off), daily budgets, bad-output fallback | ✅ tested with mocked HTTP |
+| Scene schema v1: 7 primitives + 18 templates, 6 ops, 9 effects; lenient validation (bad ops dropped, rest kept) | ✅ tested |
+| SVG + GSAP renderer: in-place updates, tweened changes, line drawing, flow animation, reduced-motion support | ✅ e2e-tested in Chromium |
+| Teacher controls: pause/resume listening, simplify, redraw, clear, step ◀ ▶, "ask for a visual", manual templates, end | ✅ |
+| Student view, live via WebSocket; reconnect with resync; polling fallback | ✅ |
+| Rolling lesson summary + compact board state in every prompt | ✅ |
+| Lesson ends at the time limit (5-minute warning) or by the teacher; summary page + JSON download | ✅ tested (simulated 60-minute lesson) |
+| Crash recovery: snapshots every 20 s, sessions restored after a restart | ✅ tested |
+| Works with **no AI at all** (templates + 5 ready-made example scenes) | ✅ |
+| Real AI calls | ⚠️ Not tested here: no provider keys were available. The adapters are tested against mocked responses in each provider's documented format. Try it with your keys before a real class. |
+
+## Quick start
+
+```bash
+cd liveboard
+npm install
+cp .env.example .env    # add at least one AI key (optional — without keys you get templates only)
+npm run build
+npm start               # http://localhost:8080
+```
+
+Development with hot reload: `npm run dev` (server on 8080, Vite on 5173 proxying `/api` and `/ws`).
+
+Requirements: Node ≥ 22.18 (runs the TypeScript server directly; no build step for the server). Chrome or Edge
+for browser speech recognition; any modern browser for students.
+
+### Tests
+
+```bash
+npm test            # unit + integration (node:test): schema, renderer maths, router, planner, triggers, sessions
+npm run typecheck
+npm run build && npm run e2e   # real browser: teacher + student, templates, steps, clear, end (needs Playwright)
+```
+
+The session test simulates a full 60-minute lesson with fake timers: speech every 8 s, AI calls rate-limited to one
+per 15 s and capped per session, 5-minute warning, automatic end with a summary, and no unsaved speech left on disk.
+
+## Deploying
+
+LiveBoard needs a **long-running process with WebSockets** — serverless hosts (Vercel/Netlify functions) won't work
+for the live part. One container serves the API, WebSocket and frontend.
+
+- **Docker** (anywhere: a VPS, Fly.io, Railway, Cloud Run with session affinity):
+  `docker build -t liveboard . && docker run -p 8080:8080 --env-file .env -v liveboard-data:/data liveboard`
+- **Render**: `render.yaml` is a blueprint (Docker, free plan). Set the keys in the dashboard. Free instances sleep
+  when idle and lose `/data` on redeploy — fine for a pilot, not for daily classes.
+- Put it behind HTTPS (browsers only allow microphone access on HTTPS or localhost). Set `TRUST_PROXY=true` behind a
+  proxy so rate limits see real client IPs.
+- One process holds all sessions in memory. That comfortably covers dozens of classes; for more, run several instances
+  and route each session to one instance (sticky by session id) — the code has no shared state between instances.
+
+## How a visual is chosen (and why it doesn't burn your quota)
+
+1. Speech arrives in chunks of ~8 s (browser) or ~10 s (Whisper).
+2. `triggers.ts` decides locally, for free: voice commands ("clear the board", "next step") run immediately; short
+   chunks, classroom admin and speech that repeats what's on the board are skipped; otherwise a cue score (words like
+   *process, equation, cycle, force, graph…*, numbers, new terms) must reach a threshold.
+3. At most one automatic AI call per session every `AI_MIN_INTERVAL_SEC` (15 s). Speech in between is buffered and
+   sent with the next call; only one call per session is in flight.
+4. Each lesson has an AI budget (`AI_MAX_CALLS_PER_SESSION`, default 120). Teacher button presses still work after it.
+5. The prompt carries a compact state, not the whole transcript: rolling summary (≤ 600 chars), recent concepts, a
+   text description of the current board, and the new speech (≤ 2,500 chars). ≈ 1.3K input tokens + 300–800 output
+   tokens per call.
+6. Fresh scenes are cached (same key words → same scene, no call).
+7. The router tries providers in order, skipping any that is cooling down or over **our** daily budget, and moves on
+   after rate limits, timeouts, server errors, auth errors or invalid output. No retry loops.
+
+Worst case per lesson: 120 calls ≈ 160K input + 100K output tokens. Typical lessons trigger far fewer (cue rules
+skip a lot); watch `/api/admin/providers` for real numbers.
+
+## Honest assessment: one-hour lessons on free tiers
+
+Free quotas change often and differ by account, region and model. **Treat every number below as an assumption to
+re-check** on the provider's page before relying on it (checked in late 2026; sources conflict in places):
+
+| Provider | Free tier as documented (assumption) | What it means for LiveBoard |
+|---|---|---|
+| Gemini API (AI Studio) | Per-model limits per project; Flash-Lite models have the most generous free requests/day (hundreds), larger Flash models far fewer. Free-tier prompts may be used to improve Google products. ai.google.dev/gemini-api/docs/rate-limits | One busy lesson can use 60–120 calls. Free Flash-Lite might cover a few lessons a day — not a school. |
+| Groq | Per-model requests/day and tokens/minute; Whisper audio limited in audio-seconds/day. console.groq.com/docs/rate-limits | Good fallback and fast. Server STT for a full hour is ~360 clips/lesson, so only a few lessons/day fit on free limits. |
+| OpenRouter `:free` models | ~20 requests/min and ~50 requests/day without credits (more after buying credits). openrouter.ai/docs/limits | Emergency fallback only. |
+| Cloudflare Workers AI | A daily free allocation of "neurons"; larger models use many per request. developers.cloudflare.com/workers-ai/platform/pricing | Small extra fallback. |
+
+**Conclusion:** free tiers are enough to build, demo and pilot with a few teachers. They are **not** a dependable
+basis for an institution running many hour-long lessons a day: you will hit daily caps mid-lesson. LiveBoard handles
+that gracefully (falls through providers, tells the teacher, keeps templates working), but for production budget for a
+paid tier on at least one provider. Do not try to multiply free quotas by rotating keys or accounts — it breaks the
+providers' terms. Browser speech recognition is free for you but sends audio to the browser vendor and is only
+available in some browsers; Whisper on the server costs quota but works everywhere.
+
+**Cost tips:** keep `AI_MIN_INTERVAL_SEC` at 15–30; put the cheapest reliable model first in `AI_PROVIDERS`; lower
+`AI_MAX_CALLS_PER_SESSION`; teach teachers the voice commands and templates; prefer browser speech where allowed.
+
+## Security and privacy checklist
+
+- [x] API keys only in server environment variables; never sent to browsers, never logged; `/api/health` and the admin
+      report show provider status only.
+- [x] The model returns data, never code. Plans are validated against a closed schema; unknown types, fields, effects
+      and operations are dropped; text is stripped of markup/control characters and length-limited; coordinates clamped.
+- [x] The renderer creates SVG elements from a fixed list and sets text with `textContent` — no `innerHTML`.
+- [x] Math expressions use a small whitelist parser (no `eval`, no prototype lookups).
+- [x] Strict Content-Security-Policy (`script-src 'self'`), `frame-ancestors 'none'`, nosniff, referrer policy.
+- [x] Teacher key: random 192-bit, stored hashed, compared in constant time, sent in the WebSocket's first message and
+      an HTTP header — never in a URL that reaches the server (the share link keeps it in the `#fragment`).
+- [x] Students are read-only and never receive transcript text. Public summary endpoint never includes the transcript.
+- [x] Rate limits: per IP for the API and session creation, per IP and session for socket messages, per session for audio clips.
+      Payload limits on JSON, audio (6 MB) and WebSocket frames (64 KB).
+- [x] Audio is never stored. Transcript text is kept only in memory (last few chunks) unless the teacher opts in;
+      crash-recovery snapshots exclude unsaved speech; lesson speech is not logged unless `LOG_TRANSCRIPTS=true`.
+- [x] Consent notice before the microphone starts, naming where audio and text go.
+- [ ] Not done: teacher accounts/SSO, an institution admin console, data-retention automation for `data/summaries`,
+      a formal data-processing review. LiveBoard does not claim compliance with any law (FERPA, GDPR, DPDP, …) —
+      your institution must assess that, including each AI provider's data-use terms for the tier you use.
+
+## Supported visuals
+
+Primitives: `text`, `rect`, `circle`, `polygon`, `line`, `arrow` (between objects or points), `step` (numbered badge).
+
+Templates: `process`, `timeline`, `flowchart`, `concept_map`, `function_graph`, `number_line`, `bar_chart`, `sorting`
+(bubble/selection/insertion, steppable), `linked_list`, `stack_queue`, `tree`, `circuit`, `forces`, `wave`,
+`photosynthesis`, `cell` (plant/animal), `circulation`, `food_chain`.
+
+Operations: `add`, `update`, `remove`, `clear`, `step`, `animate` with `draw`, `fade_in`, `fade_out`, `pulse`,
+`highlight`, `move`, `grow`, `shake`, `flow`.
+
+Example plans: [`examples/`](examples) (photosynthesis, circuit, function graph, sorting, circulation).
+
+### Adding a template
+
+1. `shared/schema.ts`: add a `z.strictObject` with `type: z.literal("…")` and bounded fields to `Templates`.
+2. `shared/draw.ts`: add an expander to `EXPANDERS` that returns shapes inside the template's box.
+3. `server/planner.ts`: add one line to the catalogue in `SYSTEM_PROMPT` (a test fails if you forget).
+4. Optionally a quick builder in `web/src/TemplatePicker.tsx`. Run `npm test`.
+
+## Project layout
+
+```
+shared/   schema.ts (scene schema + validation)  scene.ts (apply ops)  draw.ts (objects → shapes)  expr.ts (math parser)
+server/   index.ts (HTTP + WebSocket)  sessions.ts  triggers.ts  planner.ts  router.ts  stt.ts  config.ts
+web/src/  pages/ (Home, Teacher, Student, Summary)  renderer/SceneRenderer.ts  live.ts  speech.ts  TemplatePicker.tsx
+tests/    *.test.ts (node:test)  e2e/smoke.mjs (Playwright)
+examples/ ready-made scene plans
+```
+
+## Known limitations / next steps
+
+- Browser speech recognition stops after silences in Chrome; LiveBoard restarts it, but gaps of a second can occur.
+- Accuracy of AI visuals depends on the model; teachers must be able to correct (redraw/simplify/clear/templates).
+- Single-process state; horizontal scaling needs sticky routing by session id.
+- No teacher accounts or history browser yet; summaries are JSON files in `data/summaries`.
+- Multilingual speech works where the speech engine supports the language; the planner prompt is English.

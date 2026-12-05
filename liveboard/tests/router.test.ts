@@ -1,0 +1,92 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { Router, ProviderError, AllProvidersFailed, geminiProvider, openAiProvider, type Provider } from "../server/router.ts";
+import { acceptPlan, Planner, PlanCache, buildUserPrompt } from "../server/planner.ts";
+
+const GOOD = JSON.stringify({ schemaVersion: "1", decision: "new", topic: "Cells", summary: "s", ops: [{ op: "add", object: { id: "c", type: "cell" } }] });
+const req = { system: "s", user: "u", maxTokens: 100 };
+
+function fake(name: string, behave: () => string | Error, dailyLimit = 100): Provider & { calls: number } {
+  return { name, model: `${name}-m`, configured: true, dailyLimit, calls: 0,
+    async complete() { this.calls++; const r = behave(); if (r instanceof Error) throw r; return { text: r, tokensIn: 10, tokensOut: 5 }; } };
+}
+const clock = () => { let t = 1_700_000_000_000; return { now: () => t, add: (ms: number) => { t += ms; } }; };
+
+test("falls back to the next provider on rate limit and honours Retry-After", async () => {
+  const c = clock();
+  const a = fake("a", () => new ProviderError("rate_limit", "429", 30)), b = fake("b", () => GOOD);
+  const r = new Router([a, b], new Set(), c.now);
+  assert.equal((await r.complete(req, acceptPlan, 1000)).provider, "b");
+  await r.complete(req, acceptPlan, 1000);
+  assert.equal(a.calls, 1, "a is cooling down, not retried");
+  c.add(31_000);
+  await r.complete(req, acceptPlan, 1000);
+  assert.equal(a.calls, 2, "a is tried again after Retry-After");
+});
+
+test("auth failures cool down for 15 minutes; transient back off exponentially", async () => {
+  const c = clock();
+  const bad = fake("bad", () => new ProviderError("auth", "401")), flaky = fake("flaky", () => new ProviderError("transient", "503")), ok = fake("ok", () => GOOD);
+  const r = new Router([bad, flaky, ok], new Set(), c.now);
+  await r.complete(req, acceptPlan, 1000);
+  c.add(16_000); await r.complete(req, acceptPlan, 1000);   // flaky retried after 15 s, fails again -> 30 s
+  c.add(16_000); await r.complete(req, acceptPlan, 1000);
+  assert.deepEqual([bad.calls, flaky.calls], [1, 2]);
+  c.add(15 * 60_000); await r.complete(req, acceptPlan, 1000);
+  assert.equal(bad.calls, 2);
+});
+
+test("invalid model output moves on to the next provider", async () => {
+  const junk = fake("junk", () => "sorry, I can't do JSON"), ok = fake("ok", () => GOOD);
+  const out = await new Router([junk, ok]).complete(req, acceptPlan, 1000);
+  assert.equal(out.provider, "ok");
+  assert.equal(out.value.plan.topic, "Cells");
+});
+
+test("daily budget and disabled providers are skipped; all failing raises AllProvidersFailed", async () => {
+  const a = fake("a", () => GOOD, 1), b = fake("b", () => GOOD);
+  const r = new Router([a, b], new Set(["b"]));
+  await r.complete(req, acceptPlan, 1000);
+  await assert.rejects(r.complete(req, acceptPlan, 1000), (e) => e instanceof AllProvidersFailed && /daily budget/.test(JSON.stringify(e.attempts)));
+  assert.equal(r.anyAvailable, false);
+  r.setEnabled("b", true);
+  assert.equal((await r.complete(req, acceptPlan, 1000)).provider, "b");
+  assert.ok(!JSON.stringify(r.report()).includes("key"), "report has no secrets");
+});
+
+test("provider adapters: request shape, error classification, no key in errors", async () => {
+  let seen: { url: string; init: RequestInit } | null = null;
+  const respond = (status: number, body: unknown, headers: Record<string, string> = {}) =>
+    (async (url: string, init: RequestInit) => { seen = { url, init }; return new Response(JSON.stringify(body), { status, headers }); }) as unknown as typeof fetch;
+  const cfg = { name: "gemini", kind: "gemini" as const, apiKey: "SECRET", model: "m", baseUrl: "https://g", dailyLimit: 1, jsonMode: true };
+  const g = geminiProvider(cfg, respond(200, { candidates: [{ content: { parts: [{ text: "thinking", thought: true }, { text: GOOD }] } }] }));
+  assert.equal((await g.complete(req, 1000)).text, GOOD);
+  assert.equal(seen!.url, "https://g/models/m:generateContent");
+  assert.equal((seen!.init.headers as Record<string, string>)["x-goog-api-key"], "SECRET");
+  const limited = openAiProvider({ ...cfg, name: "groq", kind: "openai" }, respond(429, { error: "slow down" }, { "retry-after": "12" }));
+  await assert.rejects(limited.complete(req, 1000), (e) => e instanceof ProviderError && e.kind === "rate_limit" && e.retryAfterSec === 12 && !e.message.includes("SECRET"));
+  const down = openAiProvider({ ...cfg, kind: "openai" }, respond(503, {}));
+  await assert.rejects(down.complete(req, 1000), (e) => e instanceof ProviderError && e.kind === "transient");
+  const slow = openAiProvider({ ...cfg, kind: "openai" }, (async (_u: string, init: RequestInit) => new Promise((_, rej) => init.signal!.addEventListener("abort", () => rej(init.signal!.reason)))) as unknown as typeof fetch);
+  const keepAlive = setTimeout(() => {}, 1000); // AbortSignal.timeout doesn't hold the event loop open by itself
+  await assert.rejects(slow.complete(req, 50), (e) => e instanceof ProviderError && e.kind === "transient" && /timed out/.test(e.message));
+  clearTimeout(keepAlive);
+});
+
+test("acceptPlan strips fences, rejects garbage", () => {
+  assert.equal(acceptPlan("```json\n" + GOOD + "\n```").plan.topic, "Cells");
+  assert.throws(() => acceptPlan("no"), (e) => e instanceof ProviderError && e.kind === "bad_output");
+  assert.throws(() => acceptPlan(JSON.stringify({ schemaVersion: "1", decision: "new", ops: [{ op: "add", object: { type: "nope" } }] })), /invalid/);
+});
+
+test("planner caches fresh 'new' scenes and never caches redraws", async () => {
+  const p = fake("p", () => GOOD);
+  const planner = new Planner(new Router([p]), new PlanCache());
+  const ctx = { subject: "bio", summary: "", concepts: [], board: "(empty board)" };
+  await planner.plan("auto", "the plant cell has a wall", ctx);
+  const again = await planner.plan("auto", "the plant cell has a wall", ctx);
+  assert.equal(again.cached, true); assert.equal(p.calls, 1);
+  await planner.plan("redraw", "the plant cell has a wall", ctx, "bigger");
+  assert.equal(p.calls, 2);
+  assert.ok(buildUserPrompt("auto", "x".repeat(5000), ctx).length < 3500, "prompt stays bounded");
+});

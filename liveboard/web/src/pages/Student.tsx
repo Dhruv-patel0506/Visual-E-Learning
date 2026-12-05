@@ -1,0 +1,18 @@
+import { useLive } from "../live.ts";
+import { Board } from "../Board.tsx";
+
+export function Student({ id }: { id: string }) {
+  const live = useLive(id, "student");
+  if (live.error) return <main className="center"><p className="error">{live.error}</p><a href="/">Home</a></main>;
+  return (
+    <main className="student">
+      <header className="bar">
+        <strong>{live.info?.subject || "Live lesson"}</strong>
+        <span className={`chip ${live.conn}`}>{live.info?.status === "ended" ? "lesson ended" : live.conn}</span>
+      </header>
+      <Board scene={live.scene} event={live.event} />
+      {live.scene.a11y && <p className="sr-only" aria-live="polite">{live.scene.a11y}</p>}
+      {live.info?.status === "ended" && <p className="muted">The lesson has ended. This is the final board.</p>}
+    </main>
+  );
+}

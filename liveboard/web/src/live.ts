@@ -1,0 +1,93 @@
+// Live connection to a session: WebSocket with automatic reconnect and resync; students fall back to HTTP polling
+// if WebSockets keep failing (strict school networks/proxies).
+import { useCallback, useEffect, useRef, useState } from "react";
+import { applyOps, emptyScene, type SceneState } from "../../shared/scene.ts";
+import type { Op } from "../../shared/schema.ts";
+
+export interface SessionInfo { id: string; subject: string; status: "live" | "ended"; createdAt: number; endsAt: number; endedAt: number; students: number }
+export interface Status { ai: "idle" | "thinking" | "unavailable"; note: string; capturing: boolean; students: number; aiCalls: number; endsAt: number }
+export interface Summary { id: string; subject: string; minutes: number; lessonSummary: string; visuals: { at: number; topic: string; source: string }[];
+  aiCalls: number; reason?: string; finalScene: SceneState; transcript?: string[] }
+export interface SceneEvent { ops: Op[]; seq: number }
+type Conn = "connecting" | "live" | "reconnecting" | "polling" | "closed";
+
+export function useLive(sessionId: string, role: "teacher" | "student", teacherKey?: string) {
+  const [conn, setConn] = useState<Conn>("connecting");
+  const [info, setInfo] = useState<SessionInfo | null>(null);
+  const [scene, setScene] = useState<SceneState>(emptyScene());
+  const [event, setEvent] = useState<SceneEvent>({ ops: [], seq: 0 });  // what to animate for the latest change
+  const [status, setStatus] = useState<Status | null>(null);
+  const [lines, setLines] = useState<string[]>([]);
+  const [notes, setNotes] = useState<string[]>([]);
+  const [summary, setSummary] = useState<Summary | null>(null);
+  const [error, setError] = useState("");
+  const ws = useRef<WebSocket | null>(null);
+  const sceneRef = useRef<SceneState>(emptyScene());
+  const seq = useRef(0);
+
+  const show = (s: SceneState, ops: Op[]) => { sceneRef.current = s; setScene(s); setEvent({ ops, seq: ++seq.current }); };
+  const note = (t: string) => setNotes((n) => [...n.slice(-4), t]);
+
+  const send = useCallback((m: object) => { if (ws.current?.readyState === WebSocket.OPEN) ws.current.send(JSON.stringify(m)); }, []);
+
+  useEffect(() => {
+    let closed = false, failures = 0, timer: ReturnType<typeof setTimeout> | undefined, poll: ReturnType<typeof setInterval> | undefined;
+    const proto = location.protocol === "https:" ? "wss" : "ws";
+
+    const startPolling = () => {
+      setConn("polling");
+      const tick = async () => {
+        try {
+          const r = await fetch(`/api/sessions/${sessionId}/scene`);
+          if (r.status === 404) { setConn("closed"); setError("This session doesn't exist or has closed."); clearInterval(poll); return; }
+          const d = await r.json() as { session: SessionInfo; scene: SceneState };
+          setInfo(d.session);
+          if (d.scene.version !== sceneRef.current.version) show(d.scene, []);
+          if (d.session.status === "ended") clearInterval(poll);
+        } catch { /* keep trying */ }
+      };
+      void tick(); poll = setInterval(tick, 3000);
+    };
+
+    const connect = () => {
+      const sock = new WebSocket(`${proto}://${location.host}/ws?session=${encodeURIComponent(sessionId)}`);
+      ws.current = sock;
+      sock.onopen = () => sock.send(JSON.stringify({ t: "join", role, key: teacherKey }));
+      sock.onmessage = (e) => {
+        const m = JSON.parse(e.data as string);
+        switch (m.t) {
+          case "hello": failures = 0; setConn("live"); setError(""); setInfo(m.session); show(m.scene, []); break;
+          case "snapshot": show(m.scene, []); break;
+          case "scene": {
+            const cur = sceneRef.current;
+            if (m.version !== cur.version + 1) { send({ t: "sync" }); break; } // missed something: get the full board
+            const next = applyOps(cur, m.ops).state;
+            show({ ...next, version: m.version, topic: m.topic, caption: m.caption, a11y: m.a11y }, m.ops);
+            break;
+          }
+          case "status": setStatus(m); setInfo((i) => (i ? { ...i, students: m.students, endsAt: m.endsAt } : i)); break;
+          case "transcript": setLines((l) => [...l.slice(-30), m.text]); break;
+          case "trigger": if (m.decision !== "plan") note(`${m.decision === "hold" ? "Waiting" : "No drawing"}: ${m.reason}`); break;
+          case "note": note(m.text); break;
+          case "warn": note(m.text); break;
+          case "error": note(m.text); break;
+          case "ended": setSummary(m.summary); setInfo((i) => (i ? { ...i, status: "ended" } : i)); break;
+        }
+      };
+      sock.onclose = (e) => {
+        if (closed) return;
+        if (e.code === 4404) { setConn("closed"); setError("This session doesn't exist or has closed."); return; }
+        if (e.code === 4403) { setConn("closed"); setError("This teacher link is not valid for this session."); return; }
+        failures++;
+        if (role === "student" && failures >= 4) { startPolling(); return; }
+        setConn("reconnecting");
+        timer = setTimeout(connect, Math.min(15000, 500 * 2 ** failures));
+      };
+    };
+    connect();
+    const keepAlive = setInterval(() => send({ t: "ping" }), 20000);
+    return () => { closed = true; clearTimeout(timer); clearInterval(poll); clearInterval(keepAlive); ws.current?.close(); };
+  }, [sessionId, role, teacherKey, send]);
+
+  return { conn, info, scene, event, status, lines, notes, summary, error, send };
+}
