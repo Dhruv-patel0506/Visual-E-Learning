@@ -46,6 +46,18 @@ test("tenants: seats, revocation, seat limit under concurrency, monthly quota, r
     assert.match(await t.denyAi(id), /not active/);
     assert.equal((await t.seat(ok[0].token))?.active, false);
 
+    // The lesson library is per institution: another campus can't list, read or delete it.
+    const other = await t.createInstitution({ slug: "uni-z", name: "University Z", tier: "pilot", maxSeats: 1, monthlyTokenQuota: 1 });
+    const lesson = { id: "ai-0123456789ab", title: "Joins", minutes: 30, beats: [{ title: "a", say: ["x"] }] };
+    await t.saveLesson(id, ok[0].seatId, lesson);
+    await t.saveLesson(id, ok[0].seatId, { ...lesson, title: "Joins v2" }); // same id: updated, not duplicated
+    assert.deepEqual(await t.listLessons(id), [{ id: lesson.id, title: "Joins v2", minutes: 30, beats: 1 }]);
+    assert.deepEqual(await t.listLessons(other), []);
+    assert.equal(await t.lesson(other, lesson.id), null);
+    assert.equal(await t.deleteLesson(other, lesson.id), false);
+    assert.equal(((await t.lesson(id, lesson.id)) as { title: string }).title, "Joins v2");
+    assert.equal(await t.deleteLesson(id, lesson.id), true);
+
     const [r] = await t.report();
     assert.deepEqual({ slug: r.slug, seats: r.seats, tokens: r.tokens, board: r.board_calls, lessons: r.lesson_drafts, sandbox: r.sandbox_runs, sessions: r.sessions },
       { slug: "uni-a", seats: 2, tokens: 1000, board: 1, lessons: 1, sandbox: 1, sessions: 2 });

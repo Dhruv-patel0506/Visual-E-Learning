@@ -98,13 +98,21 @@ try {
   await teacher.getByRole("button", { name: "Generate lesson" }).click();
   await teacher.locator(".workbench .error", { hasText: "GEMINI_API_KEY" }).waitFor();
   await teacher.evaluate(() => localStorage.setItem("lb-my-lessons", JSON.stringify([{ id: "ai-e2e", title: "Joins draft", minutes: 20, goals: ["g"], beats: [
-    { title: "Recap", say: ["a", "b"], visual: { topic: "Joins", ops: [{ op: "add", object: { id: "p", type: "process", steps: ["FROM", "JOIN", "WHERE"] } }] } },
+    { title: "Recap", say: ["a", "b"], visual: { topic: "Joins", ops: [{ op: "add", object: { id: "p", type: "process", steps: ["FROM", "JOIN", "WHERE"] } }] },
+      lab: { setup: "CREATE TABLE t (n INT); INSERT INTO t VALUES (1), (2);", solution: "SELECT n FROM t WHERE n > 1;" } },
     { title: "Inner join", say: ["a", "b"] }] }])));
   await teacher.reload();
   await teacher.locator(".chip.live").waitFor();
-  await teacher.locator(".workbench summary").click();
+  await teacher.locator(".workbench summary", { hasText: "My lessons" }).click();
   await teacher.getByRole("button", { name: "Teach", exact: true }).click();
   await student.locator("svg text", { hasText: "WHERE" }).waitFor();
+  await teacher.getByText("AI-written lab").waitFor();
+  await teacher.getByRole("button", { name: "🧪 Open lab for class" }).click();
+  await student.getByRole("button", { name: /Run/ }).click();
+  await student.getByText("✓ matches the lesson's answer").waitFor();
+  await teacher.getByText("1 runs, 1 matched").waitFor();
+  await teacher.getByRole("button", { name: "Close the lab" }).click();
+  await student.getByLabel("SQL query").waitFor({ state: "detached" });
   await teacher.getByRole("button", { name: "Leave the course" }).click();
 
   // SQL lab: the teacher opens the beat's lab for the class; a student edits and runs it; the teacher sees the count.

@@ -42,6 +42,15 @@ CREATE TABLE IF NOT EXISTS usage_events (
   at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS usage_by_institution_time ON usage_events (institution_id, at);
+CREATE TABLE IF NOT EXISTS lessons (
+  institution_id uuid NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
+  id text NOT NULL CHECK (id ~ '^ai-[0-9a-f]{12}$'),
+  title text NOT NULL,
+  body jsonb NOT NULL,
+  seat_id uuid REFERENCES seats(id) ON DELETE SET NULL,
+  saved_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (institution_id, id)
+);
 `;
 
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
@@ -110,6 +119,24 @@ export class Tenants {
       await this.pool.query("INSERT INTO usage_events (institution_id, seat_id, session_id, kind, provider, tokens_in, tokens_out) VALUES ($1, $2, $3, $4, $5, $6, $7)",
         [institutionId, seatId ?? null, sessionId, kind, u.provider ?? null, Math.max(0, u.tokensIn ?? 0), Math.max(0, u.tokensOut ?? 0)]);
     } catch (e) { console.error(`usage not recorded (${institutionId}, ${kind}):`, (e as Error).message); }
+  }
+
+  // The institution's shared lesson library (Workbench drafts its instructors chose to share). Every query is scoped by
+  // institution id, which comes from the seat that started the lesson, never from the request.
+  async saveLesson(institutionId: string, seatId: string | undefined, lesson: { id: string; title: string }) {
+    await this.pool.query(`INSERT INTO lessons (institution_id, id, title, body, seat_id) VALUES ($1, $2, $3, $4, $5)
+      ON CONFLICT (institution_id, id) DO UPDATE SET title = EXCLUDED.title, body = EXCLUDED.body, saved_at = now()`,
+    [institutionId, lesson.id, lesson.title, JSON.stringify(lesson), seatId ?? null]);
+  }
+  async listLessons(institutionId: string): Promise<{ id: string; title: string; minutes: number; beats: number }[]> {
+    return (await this.pool.query(`SELECT id, title, (body->>'minutes')::int AS minutes, jsonb_array_length(body->'beats') AS beats
+      FROM lessons WHERE institution_id = $1 ORDER BY saved_at DESC LIMIT 200`, [institutionId])).rows;
+  }
+  async lesson(institutionId: string, id: string): Promise<object | null> {
+    return (await this.pool.query("SELECT body FROM lessons WHERE institution_id = $1 AND id = $2", [institutionId, id])).rows[0]?.body ?? null;
+  }
+  async deleteLesson(institutionId: string, id: string) {
+    return (await this.pool.query("DELETE FROM lessons WHERE institution_id = $1 AND id = $2", [institutionId, id])).rowCount === 1;
   }
 
   /** This month's usage per institution, for the admin report. */

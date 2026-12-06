@@ -83,7 +83,7 @@ test("institutions mode: lessons need a live seat key, labs need a lesson", { sk
     assert.equal((await start("lbs_" + "x".repeat(43))).status, 401);
     const ok = await start(seat.token);
     assert.equal(ok.status, 201);
-    const { session } = await ok.json();
+    const { session, teacherKey } = await ok.json();
     assert.equal((await start(seat.token)).status, 429, "one live lesson per seat in this test");
     const lab = (b: object) => fetch(`${base}/api/labs/sql`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) });
     assert.equal((await lab({ lab: "da/select-where", query: "SELECT 1" })).status, 403, "no anonymous labs in institutions mode");
@@ -91,6 +91,28 @@ test("institutions mode: lessons need a live seat key, labs need a lesson", { sk
     await new Promise((r) => setTimeout(r, 200));
     const [r] = await t.report();
     assert.equal(r.sandbox_runs, 1);
+
+    // AI-written lab: unknown until the teacher opens it; then students run it by id. Only the teacher may send one in full.
+    const custom = { setup: "CREATE TABLE t (n INT); INSERT INTO t VALUES (7);", solution: "SELECT n FROM t;" };
+    assert.equal((await lab({ custom, query: "SELECT 1", session: session.id })).status, 404, "students can't bring their own lab");
+    const tlab = await fetch(`${base}/api/labs/sql`, { method: "POST", headers: { "content-type": "application/json", "x-teacher-key": teacherKey },
+      body: JSON.stringify({ custom, query: "SELECT n FROM t", session: session.id }) });
+    assert.equal((await tlab.json()).matchesReference, true);
+    const w = new WebSocket(`ws://localhost:${port}/ws?session=${session.id}`);
+    await new Promise((ok) => w.on("open", ok));
+    w.send(JSON.stringify({ t: "join", role: "teacher", key: teacherKey }));
+    w.send(JSON.stringify({ t: "lab", custom }));
+    await new Promise((r) => setTimeout(r, 300));
+    const opened = (await (await fetch(`${base}/api/sessions/${session.id}/scene`)).json()).lab;
+    assert.match(opened.id, /^ai-[0-9a-f]{16}$/);
+    assert.equal((await (await lab({ lab: opened.id, query: "SELECT n FROM t", session: session.id })).json()).matchesReference, true);
+    w.close();
+
+    const lib = (b?: object) => fetch(`${base}/api/sessions/${session.id}/library`, { method: b ? "POST" : "GET",
+      headers: { "content-type": "application/json", "x-teacher-key": teacherKey }, ...(b ? { body: JSON.stringify(b) } : {}) });
+    assert.equal((await lib({ lesson: { id: "nope" } })).status, 400);
+    assert.equal((await lib({ lesson: { id: "ai-00000000000a", title: "Shared", minutes: 20, beats: [{ title: "a", say: ["x", "y"], lab: custom }] } })).status, 200);
+    assert.deepEqual((await (await lib()).json()).map((x: { title: string }) => x.title), ["Shared"]);
     await t.setActive("uni-b", false);
     assert.equal((await start(seat.token)).status, 403);
   } finally {

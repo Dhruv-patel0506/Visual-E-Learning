@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { loadLabs, SqlSandbox } from "../server/sandbox.ts";
+import { customLab, loadLabs, SqlSandbox } from "../server/sandbox.ts";
 
 test("SQL labs: reference answers match, edits run on fresh data, hostile queries are contained", async () => {
   const labs = await loadLabs(), box = new SqlSandbox(4, 6000);
@@ -47,4 +47,16 @@ test("SQL labs: reference answers match, edits run on fresh data, hostile querie
   const one = new SqlSandbox(1, 6000);
   const results = await Promise.allSettled([one.run(rank, "SELECT 1"), one.run(rank, "SELECT 2")]);
   assert.equal(results.filter((r) => r.status === "rejected" && (r.reason as { status?: number }).status === 503).length, 1);
+});
+
+test("AI-written labs: setup runs locked down too, and verify needs rows", async () => {
+  const sb = new SqlSandbox(2);
+  const good = customLab({ setup: "CREATE TABLE t (n INT); INSERT INTO t VALUES (1), (2);", solution: "SELECT n FROM t ORDER BY n;" })!;
+  assert.equal(await sb.verify(good), "");
+  assert.equal((await sb.run(good, "SELECT n FROM t ORDER BY n")).matchesReference, true);
+  assert.equal(await sb.verify(customLab({ setup: "CREATE TABLE t (n INT);", solution: "SELECT n FROM t" })!), "the solution returned no rows");
+  assert.match(await sb.verify(customLab({ setup: "ATTACH DATABASE '/tmp/x.db' AS x;", solution: "SELECT 1" })!), /not allowed/);
+  assert.match(await sb.verify(customLab({ setup: "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c) SELECT count(*) FROM c;", solution: "SELECT 1" })!), /too long/);
+  assert.equal(customLab({ setup: "", solution: "SELECT 1" }), null);
+  assert.equal(customLab("nope"), null);
 });

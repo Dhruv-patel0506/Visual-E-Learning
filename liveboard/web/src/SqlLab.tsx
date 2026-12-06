@@ -3,7 +3,8 @@
 import { useState } from "react";
 import type { LabResult } from "../../server/sandbox.ts";
 
-export function SqlLab({ id, starter, session, teacherKey }: { id: string; starter: string; session?: string; teacherKey?: string }) {
+/** `id` for a course lab or one the teacher opened; `custom` (teacher only) to try an AI-written lab before opening it. */
+export function SqlLab({ id, custom, starter, session, teacherKey }: { id?: string; custom?: object; starter: string; session?: string; teacherKey?: string }) {
   const [query, setQuery] = useState(starter);
   const [busy, setBusy] = useState(false);
   const [out, setOut] = useState<LabResult | null>(null);
@@ -11,7 +12,7 @@ export function SqlLab({ id, starter, session, teacherKey }: { id: string; start
     setBusy(true);
     try {
       const r = await fetch("/api/labs/sql", { method: "POST", headers: { "content-type": "application/json", ...(teacherKey ? { "x-teacher-key": teacherKey } : {}) },
-        body: JSON.stringify({ lab: id, query, session }) });
+        body: JSON.stringify({ lab: id, custom: id ? undefined : custom, query, session }) });
       const d = await r.json().catch(() => ({}));
       setOut(r.ok ? d : { ok: false, error: d.error ?? `HTTP ${r.status}` });
     } catch { setOut({ ok: false, error: "Could not reach the server." }); }

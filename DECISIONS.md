@@ -45,5 +45,11 @@ step budget; the lab setup and reference answer come from the course on the serv
 but means a hostile or runaway query can't block the event loop or see other runs. Python labs wait for container
 isolation.
 
+## D13 — The syllabus compiler is the Workbench, not a separate service
+Syllabus-to-lesson reuses the Workbench's AI router, checks and lesson format, so there is one lesson format and one
+place to fix prompts. AI-written SQL labs run in the same sandbox as student queries, with their setup locked down too,
+and get one batched repair call. Shared lessons are stored per institution (`lessons` table keyed by institution id
+from the seat, never from the request).
+
 ## D5 — Vendored front-end libraries (Plotly 2.35.2, math.js 13.2.0, KaTeX 0.16.11)
 Lessons work offline and on static hosts, and no third-party CDN is involved at view time. Math expressions are evaluated with math.js `compile`, after a symbol allow-list check on both the server and the client.

@@ -4,10 +4,10 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { extname, join, normalize, resolve } from "node:path";
 import { WebSocketServer, type WebSocket } from "ws";
 import { config } from "./config.ts";
-import { generateLesson, parseLessonRequest } from "./lessons.ts";
+import { generateLesson, parseLessonRequest, savedLessonProblem } from "./lessons.ts";
 import { Planner, PlanCache } from "./planner.ts";
 import { makeProvider, Router } from "./router.ts";
-import { loadLabs, SqlSandbox } from "./sandbox.ts";
+import { customLab, loadLabs, SqlSandbox } from "./sandbox.ts";
 import { Sessions, type Meter, type Session } from "./sessions.ts";
 import { Tenants } from "./tenants.ts";
 import { SpeechToText } from "./stt.ts";
@@ -62,8 +62,8 @@ async function body(req: IncomingMessage, max: number): Promise<Buffer> {
   for await (const c of req) { size += c.length; if (size > max) throw Object.assign(new Error("request too large"), { status: 413 }); chunks.push(c as Buffer); }
   return Buffer.concat(chunks);
 }
-async function jsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
-  try { const v = JSON.parse((await body(req, 64_000)).toString("utf8") || "{}"); return v && typeof v === "object" ? v : {}; }
+async function jsonBody(req: IncomingMessage, max = 64_000): Promise<Record<string, unknown>> {
+  try { const v = JSON.parse((await body(req, max)).toString("utf8") || "{}"); return v && typeof v === "object" ? v : {}; }
   catch (e) { throw Object.assign(new Error((e as { status?: number }).status ? (e as Error).message : "invalid JSON"), { status: (e as { status?: number }).status ?? 400 }); }
 }
 const teacherOnly = (s: Session, req: IncomingMessage) => sessions.isTeacher(s, req.headers["x-teacher-key"]);
@@ -120,16 +120,18 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   }
 
   if (path === "/api/labs/sql" && req.method === "POST") { // SQL labs (students and teachers)
-    const b = await jsonBody(req), lab = typeof b.lab === "string" ? labs.get(b.lab) : undefined;
+    const b = await jsonBody(req), s = typeof b.session === "string" ? sessions.get(b.session) : undefined;
+    const teacher = !!s && sessions.isTeacher(s, req.headers["x-teacher-key"]);
+    // Course labs by id; AI-written labs by id once the teacher opened them, or sent in full by the teacher to try.
+    const lab = typeof b.lab === "string" ? labs.get(b.lab) ?? s?.customLabs?.get(b.lab) : teacher ? customLab(b.custom) : undefined;
     if (!lab) return json(res, 404, { error: "Unknown lab." });
     if (typeof b.query !== "string" || !b.query.trim()) return json(res, 400, { error: "Write a query first." });
-    const s = typeof b.session === "string" ? sessions.get(b.session) : undefined;
     if (s && s.status !== "live") return json(res, 409, { error: "This lesson has ended." });
     if (!s && tenants) return json(res, 403, { error: "Labs run inside a live lesson started with an institution seat." });
     // A whole class may share one IP, so live lessons are limited per session; practice outside a lesson per IP.
     if (!(s ? allow(`lab:${s.id}`, 600, 60_000) : allow(`lab:${ip}`, 30, 60_000))) return json(res, 429, { error: "Too many runs; wait a moment." });
     const r = await sandbox.run(lab, b.query);
-    if (s && !sessions.isTeacher(s, req.headers["x-teacher-key"])) sessions.labRun(s, lab.id, r); // class stats: students only
+    if (s && !teacher) sessions.labRun(s, lab.id, r); // class stats: students only
     if (s?.institutionId) meter?.record(s, "sandbox");
     return json(res, 200, r);
   }
@@ -155,11 +157,29 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       if (denied) return json(res, 402, { error: denied });
       s.lessons = (s.lessons ?? 0) + 1; s.aiCalls++; // counted on the session: a time-window limiter would reset when idle
       try {
-        const out = await generateLesson(router, r);
+        const out = await generateLesson(router, r, sandbox);
         if (s.institutionId) meter?.record(s, "lesson", { provider: out.provider, tokensIn: out.tokensIn, tokensOut: out.tokensOut });
         return json(res, 200, { lesson: out.lesson, dropped: out.dropped, provider: out.provider, model: out.model });
       }
       catch (e) { console.error("lesson generation failed:", (e as Error).message); return json(res, 502, { error: "The AI could not produce a usable lesson. Try again or rephrase the topic." }); }
+    }
+    if (action === "/library") { // the institution's shared lessons (institutions mode only)
+      const inst = s.institutionId;
+      if (!tenants || !inst) return json(res, 404, { error: "The shared library needs institutions mode." });
+      if (req.method === "GET") {
+        const id = url.searchParams.get("id");
+        if (!id) return json(res, 200, await tenants.listLessons(inst));
+        const l = await tenants.lesson(inst, id);
+        return l ? json(res, 200, l) : json(res, 404, { error: "No such lesson in your institution's library." });
+      }
+      if (req.method === "POST") {
+        const b = await jsonBody(req, 400_000);
+        if (typeof b.delete === "string") return json(res, 200, { deleted: await tenants.deleteLesson(inst, b.delete) });
+        const problem = savedLessonProblem(b.lesson);
+        if (problem) return json(res, 400, { error: `Can't share this lesson: ${problem}.` });
+        await tenants.saveLesson(inst, s.seatId, b.lesson as { id: string; title: string });
+        return json(res, 200, { ok: true });
+      }
     }
     if (action === "/end" && req.method === "POST") return json(res, 200, sessions.end(s));
     if (action === "/transcribe" && req.method === "POST") {
@@ -249,8 +269,7 @@ function onSocket(ws: WebSocket, sessionId: string, ip: string) {
     if (m.t === "poll_close") return sessions.closePoll(s);
     if (m.t === "capture") return sessions.setCapturing(s, m.on === true);
     if (m.t === "lab") { // open a course SQL lab on students' screens (null closes it)
-      const lab = typeof m.lab === "string" ? labs.get(m.lab) : undefined;
-      return sessions.setLab(s, lab ? { id: lab.id, starter: lab.reference } : null);
+      return sessions.setLab(s, (typeof m.lab === "string" ? labs.get(m.lab) : customLab(m.custom)) ?? null);
     }
     if (m.t === "end") return void sessions.end(s);
   };

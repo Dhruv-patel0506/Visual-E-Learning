@@ -12,6 +12,7 @@ export interface Beat {
   visual?: Visual;      // shown on the shared board
   check?: Check;        // a quiz question students answer from their own screen
   terms?: string[];     // key terms the teacher can drop into their word bank
+  lab?: { setup: string; solution: string }; // Workbench only: an AI-written SQL lab that passed the sandbox check
 }
 export interface Lesson { id: string; title: string; minutes: number; goals: string[]; beats: Beat[] }
 export interface Module { id: string; title: string; lessons: Lesson[] }

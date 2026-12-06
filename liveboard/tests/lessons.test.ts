@@ -3,8 +3,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { acceptLesson, generateLesson, parseLessonRequest, type LessonRequest } from "../server/lessons.ts";
 import { Router, ProviderError, type Provider } from "../server/router.ts";
+import { SqlSandbox } from "../server/sandbox.ts";
 
-const REQ: LessonRequest = { topic: "SQL joins", level: "beginner", minutes: 30, audience: "" };
+const REQ: LessonRequest = { topic: "SQL joins", level: "beginner", minutes: 30, audience: "", syllabus: "" };
 const beat = (title: string, extra: object = {}) => ({ title, say: ["first point", "second point"], terms: ["JOIN"], ...extra });
 const GOOD = {
   title: "SQL joins", goals: ["Combine tables"], prerequisites: ["SELECT basics"],
@@ -42,7 +43,9 @@ test("acceptLesson rejects junk and lessons with fewer than 3 usable beats (so t
 test("parseLessonRequest clamps input", () => {
   assert.equal(typeof parseLessonRequest({ topic: " " }), "string");
   assert.deepEqual(parseLessonRequest({ topic: "Django ORM", level: "expert", minutes: 500, audience: 42 }),
-    { topic: "Django ORM", level: "beginner", minutes: 90, audience: "42" });
+    { topic: "Django ORM", level: "beginner", minutes: 90, audience: "42", syllabus: "" });
+  assert.match(parseLessonRequest({ topic: "x y", syllabus: "a".repeat(12_001) }) as string, /too long/);
+  assert.equal((parseLessonRequest({ topic: "x y", syllabus: "Unit 3\n- joins\u0000" }) as LessonRequest).syllabus, "Unit 3\n- joins");
 });
 
 test("generateLesson falls back to the next provider when the first returns an unusable lesson", async () => {
@@ -51,4 +54,28 @@ test("generateLesson falls back to the next provider when the first returns an u
   const r = await generateLesson(new Router([mk("gemini", "{\"beats\":[]}"), mk("anthropic", JSON.stringify(GOOD))]), REQ);
   assert.equal(r.provider, "anthropic");
   assert.equal(r.lesson.beats.length, 4);
+});
+
+test("AI-written SQL labs are run: a broken one gets one repair, one still broken is dropped, none without a sandbox", async () => {
+  const lab = (setup: string, solution: string) => ({ lab: { setup, solution } });
+  const SETUP = "CREATE TABLE o (id INT, amount INT); INSERT INTO o VALUES (1, 10), (2, 30);";
+  const lesson = { ...GOOD, beats: [beat("a", lab(SETUP, "SELECT id FROM o WHERE amount > 20;")), beat("b", lab(SETUP, "SELEC id FROM o;")),
+    beat("c", lab(SETUP, "SELECT id FROM o WHERE amount > 99;")), beat("d")] };
+  const calls: string[] = [];
+  const p: Provider = { name: "gemini", model: "g", configured: true, dailyLimit: 10, async complete(req) {
+    calls.push(req.user);
+    return calls.length === 1 ? { text: JSON.stringify(lesson), tokensIn: 100, tokensOut: 200 }
+      : { text: JSON.stringify({ labs: [{ beat: 2, setup: SETUP, solution: "SELECT id FROM o;" }, { beat: 1, setup: "x", solution: "y" }] }), tokensIn: 5, tokensOut: 7 };
+  } };
+  const r = await generateLesson(new Router([p]), REQ, new SqlSandbox(2));
+  assert.equal(calls.length, 2, "one repair call for all failures");
+  assert.match(calls[1], /syntax error/);
+  assert.equal(r.lesson.beats[0].lab?.solution, "SELECT id FROM o WHERE amount > 20;", "a passing lab is not touched by the repair");
+  assert.equal(r.lesson.beats[1].lab?.solution, "SELECT id FROM o;", "repaired");
+  assert.equal(r.lesson.beats[2].lab, undefined, "still returns no rows: dropped");
+  assert.ok(r.dropped.some((d) => /beat 3 lab: the solution returned no rows/.test(d)));
+  assert.deepEqual([r.tokensIn, r.tokensOut], [105, 207], "the repair call is metered too");
+  calls.length = 0;
+  const bare = await generateLesson(new Router([p]), REQ);
+  assert.ok(bare.lesson.beats.every((b) => !b.lab), "no sandbox, no labs");
 });

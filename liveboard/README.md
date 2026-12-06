@@ -281,6 +281,13 @@ setup (never from the request) in a separate process with CPU, memory, step and 
 ATTACH, PRAGMA (except schema lookups) and extensions blocked. Python labs are not offered: running student Python
 safely needs container isolation (or in-browser Pyodide); the notebooks cover Python practice for now.
 
+**From a syllabus:** in the Workbench, paste one unit of your syllabus (up to 12,000 characters). The AI drafts a lesson
+that follows it, simplified and linked to current practice; for SQL topics it adds hands-on labs. Every lab is run in
+the lab sandbox before you see it (setup and solution under the same limits as student queries); failures get one
+repair attempt and are dropped if they still fail. "Passed" means the SQL runs and returns rows, not that it is the
+right answer: read it before class. In institutions mode, **Share with my institution** puts a lesson in a library
+that only that institution's seats can see.
+
 ## Known limitations / next steps
 
 - Browser speech recognition stops after silences in Chrome; LiveBoard restarts it, but gaps of a second can occur.

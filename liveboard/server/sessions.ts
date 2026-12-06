@@ -1,6 +1,7 @@
 // Live teaching sessions: authoritative scene state, transcript pipeline, AI planning (rate-limited, one call at a
 // time), manual templates, timers, and persistence of compact summaries. A session keeps running for its full
 // length whether or not any AI provider is reachable: the board simply stays as it is or uses manual templates.
+import type { Lab } from "./sandbox.ts";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -22,6 +23,7 @@ export interface Session {
   saveTranscript: boolean; transcript: string[];       // transcript kept only if the teacher opted in
   pending: string; lastPlanAt: number; lastKeywords: string[]; aiCalls: number; ai: AiStatus; aiNote: string;
   lab?: { id: string; starter: string } | null;       // the SQL lab open for the class, if any
+  customLabs?: Map<string, Lab>;                      // AI-written labs the teacher opened in this lesson
   labStats?: Record<string, { runs: number; errors: number; matched: number }>; // anonymous counts per lab
   institutionId?: string; seatId?: string;            // set when the lesson was started with an institution seat
   lessons?: number;                                   // Workbench drafts generated (counted for the per-session cap)
@@ -252,7 +254,15 @@ export class Sessions {
   }
 
   /** Opens (or closes, with null) a SQL lab on every student's screen. */
-  setLab(s: Session, lab: { id: string; starter: string } | null) { s.lab = lab; this.broadcast(s, { t: "lab", lab }); }
+  setLab(s: Session, lab: Lab | null) {
+    if (lab?.untrusted) { // AI-written: remember it so students' runs can find it (bounded per lesson)
+      const m = (s.customLabs ??= new Map());
+      if (!m.has(lab.id) && m.size >= 50) m.delete(m.keys().next().value!);
+      m.set(lab.id, lab);
+    }
+    s.lab = lab && { id: lab.id, starter: lab.reference };
+    this.broadcast(s, { t: "lab", lab: s.lab });
+  }
   /** Counts a lab run (no student identity) and shows the teacher where the class is stuck. */
   labRun(s: Session, id: string, r: { ok: boolean; matchesReference?: boolean }) {
     const st = ((s.labStats ??= {})[id] ??= { runs: 0, errors: 0, matched: 0 });
