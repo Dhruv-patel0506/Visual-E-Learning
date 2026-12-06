@@ -1,0 +1,262 @@
+// The 3D teaching engine: builds a Model3D (shared/model3d.ts) into a live Three.js scene and plays it in step with
+// the narration. Each step can move the camera (smoothly), reveal or hide parts, make shells see-through, pull the
+// object apart, highlight parts and start animations (fans spin, pistons move, packets flow along cables). The viewer
+// can zoom, turn and pan at any time, click a part to see what it does, and switch x-ray / explode / labels.
+// Loaded on first use (Three.js is a separate chunk).
+import * as THREE from "three";
+import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
+import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
+import type { Anim3D, Model3D, Part3D, Shot3D } from "../../shared/model3d.ts";
+
+const V = (a: number[]) => new THREE.Vector3(a[0], a[1], a[2]);
+const DEG = Math.PI / 180;
+const VIEWS: Record<Shot3D["view"], [number, number, number]> = {
+  front: [0, 0.18, 1], back: [0, 0.18, -1], left: [-1, 0.18, 0], right: [1, 0.18, 0], top: [0, 1, 0.02], bottom: [0, -1, 0.02], iso: [1, 0.75, 1.1], inside: [0.6, 0.35, 1],
+};
+interface Live { part: Part3D; obj: THREE.Object3D; mats: THREE.MeshStandardMaterial[]; base: { pos: THREE.Vector3; rot: THREE.Euler; scale: number }; dir: THREE.Vector3; curve?: THREE.Curve<THREE.Vector3> }
+
+function shape2(points: [number, number][]) { return new THREE.Shape(points.map(([x, y]) => new THREE.Vector2(x, y))); }
+function curveOf(p: Part3D) { return p.path ? new THREE.CatmullRomCurve3(p.path.map(V), false, "centripetal") : undefined; }
+
+/** The meshes for one part, in its own space (centred on its position). */
+function build(p: Part3D, mat: () => THREE.MeshStandardMaterial): THREE.Object3D {
+  const mesh = (g: THREE.BufferGeometry) => new THREE.Mesh(g, mat());
+  const r = p.radius, h = p.height;
+  switch (p.shape) {
+    case "box": { const [w, hh, d] = p.size ?? [1, 1, 1]; return mesh(new THREE.BoxGeometry(w, hh, d)); }
+    case "rbox": { const [w, hh, d] = p.size ?? [1, 1, 1]; return mesh(new RoundedBoxGeometry(w, hh, d, 3, Math.min(w, hh, d) * 0.15)); }
+    case "sphere": return mesh(new THREE.SphereGeometry(r, 32, 18));
+    case "cylinder": return mesh(new THREE.CylinderGeometry(p.radius2 ?? r, r, h, 40));
+    case "cone": return mesh(new THREE.ConeGeometry(r, h, 40));
+    case "torus": return mesh(new THREE.TorusGeometry(r, p.tube, 16, 56));
+    case "capsule": return mesh(new THREE.CapsuleGeometry(r, h, 8, 20));
+    case "lathe": return mesh(new THREE.LatheGeometry(p.profile!.map(([x, y]) => new THREE.Vector2(x, y)), 56));
+    case "extrude": {
+      const g = new THREE.ExtrudeGeometry(shape2(p.outline!), { depth: p.depth, bevelEnabled: true, bevelThickness: Math.min(p.depth * 0.2, 0.05), bevelSize: 0.03, bevelSegments: 2 });
+      g.translate(0, 0, -p.depth / 2); return mesh(g);
+    }
+    case "tube": return mesh(new THREE.TubeGeometry(curveOf(p)!, Math.max(24, p.path!.length * 12), p.tube, 12));
+    case "gear": {
+      const pts: [number, number][] = [], n = p.teeth;
+      for (let i = 0; i < n * 4; i++) { const a = (i / (n * 4)) * Math.PI * 2, out = i % 4 === 1 || i % 4 === 2; pts.push([Math.cos(a) * r * (out ? 1 : 0.86), Math.sin(a) * r * (out ? 1 : 0.86)]); }
+      const s = shape2(pts); s.holes.push(new THREE.Path().absarc(0, 0, r * 0.18, 0, Math.PI * 2, true));
+      const g = new THREE.ExtrudeGeometry(s, { depth: h, bevelEnabled: false }); g.translate(0, 0, -h / 2); g.rotateX(-Math.PI / 2);
+      return mesh(g);
+    }
+    case "rotor": {
+      const grp = new THREE.Group(), hub = mesh(new THREE.CylinderGeometry(r * 0.2, r * 0.22, h, 24));
+      grp.add(hub);
+      for (let i = 0; i < p.blades; i++) {
+        const blade = mesh(new RoundedBoxGeometry(r * 0.8, h * 0.18, r * 0.26, 2, Math.min(h * 0.08, r * 0.05)));
+        const pivot = new THREE.Group(); pivot.rotation.y = (i / p.blades) * Math.PI * 2;
+        blade.position.x = r * 0.58; blade.rotation.x = 22 * DEG; pivot.add(blade); grp.add(pivot);
+      }
+      return grp;
+    }
+    case "arrow": {
+      const grp = new THREE.Group(), c = curveOf(p)!, end = c.getPoint(1), tan = c.getTangent(1);
+      grp.add(mesh(new THREE.TubeGeometry(c, 24, p.tube, 10)));
+      const head = mesh(new THREE.ConeGeometry(p.tube * 3, p.tube * 7, 20));
+      head.position.copy(end); head.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), tan.normalize());
+      grp.add(head); return grp;
+    }
+    case "label": return new THREE.Object3D();
+  }
+}
+
+export class Engine3D {
+  private renderer: THREE.WebGLRenderer; private scene = new THREE.Scene(); private camera = new THREE.PerspectiveCamera(42, 1, 0.05, 500);
+  private controls: OrbitControls; private root = new THREE.Group(); private live = new Map<string, Live>();
+  private flows: { anim: Anim3D; mesh: THREE.InstancedMesh; curve: THREE.Curve<THREE.Vector3> }[] = [];
+  private model: Model3D | null = null; private step = 0; private playing = !matchMedia("(prefers-reduced-motion: reduce)").matches;
+  private t = 0; private last = performance.now(); private raf = 0; private tween: { from: THREE.Vector3; to: THREE.Vector3; tf: THREE.Vector3; tt: THREE.Vector3; t: number } | null = null;
+  private labels: HTMLElement; private tags = new Map<string, HTMLElement>(); private radius = 4; private center = new THREE.Vector3();
+  private state = { highlight: new Set<string>(), focus: new Set<string>(), xray: new Set<string>(), explode: 0, play: null as Set<string> | null, visible: new Set<string>() };
+  /** Viewer overrides on top of the narration: x-ray everything, extra explode, labels mode. */
+  view = { xrayAll: false, explode: 0, labels: "auto" as "auto" | "all" | "off" };
+  selected = "";
+  onSelect: (p: Part3D | null) => void = () => {};
+
+  private canvas: HTMLCanvasElement;
+  constructor(canvas: HTMLCanvasElement, labels: HTMLElement) {
+    this.canvas = canvas; this.labels = labels;
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false, preserveDrawingBuffer: true });
+    this.renderer.setPixelRatio(Math.min(2, devicePixelRatio)); this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.scene.background = new THREE.Color("#0f172a");
+    // A soft studio for reflections: without it, metal surfaces render black.
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture; pmrem.dispose();
+    this.scene.add(new THREE.HemisphereLight("#dbeafe", "#1e293b", 1.4));
+    const sun = new THREE.DirectionalLight("#ffffff", 2.2); sun.position.set(6, 10, 8); this.scene.add(sun);
+    const fill = new THREE.DirectionalLight("#93c5fd", 0.8); fill.position.set(-8, 3, -6); this.scene.add(fill);
+    const grid = new THREE.GridHelper(24, 24, "#334155", "#1e293b"); grid.position.y = -5; this.scene.add(grid);
+    this.scene.add(this.root);
+    this.controls = new OrbitControls(this.camera, canvas);
+    this.controls.enableDamping = true; this.controls.minDistance = 0.3; this.controls.maxDistance = 80;
+    this.controls.addEventListener("start", () => { this.tween = null; }); // the viewer takes over the camera
+    let down = { x: 0, y: 0 };
+    canvas.addEventListener("pointerdown", (e) => { down = { x: e.clientX, y: e.clientY }; });
+    canvas.addEventListener("pointerup", (e) => { if (Math.hypot(e.clientX - down.x, e.clientY - down.y) < 5) this.pick(e); });
+    this.camera.position.set(8, 6, 9);
+    const loop = () => { this.raf = requestAnimationFrame(loop); this.frame(); };
+    loop();
+  }
+
+  load(model: Model3D) {
+    this.clear(); this.model = model; this.t = 0;
+    for (const p of model.parts) {
+      const mats: THREE.MeshStandardMaterial[] = [];
+      const mat = () => { const m = new THREE.MeshStandardMaterial({ color: p.color, metalness: Math.min(p.metal, 0.7), roughness: Math.max(p.rough, 0.25), transparent: p.opacity < 1, opacity: p.opacity,
+        wireframe: p.wire, emissive: p.glow ? p.color : "#000000", emissiveIntensity: p.glow ? 0.6 : 0, side: p.shape === "lathe" || p.opacity < 1 ? THREE.DoubleSide : THREE.FrontSide }); mats.push(m); return m; };
+      const obj = build(p, mat);
+      obj.position.copy(V(p.pos)); if (p.rot) obj.rotation.set(p.rot[0] * DEG, p.rot[1] * DEG, p.rot[2] * DEG); obj.scale.setScalar(p.scale);
+      obj.userData.partId = p.id; obj.traverse((o) => { o.userData.partId ??= p.id; });
+      (p.parent ? this.live.get(p.parent)!.obj : this.root).add(obj);
+      this.live.set(p.id, { part: p, obj, mats, base: { pos: obj.position.clone(), rot: obj.rotation.clone(), scale: p.scale }, dir: new THREE.Vector3(), curve: curveOf(p) });
+      if (p.label) { const el = document.createElement("div"); el.className = "tag3d"; el.textContent = p.label; this.labels.appendChild(el); this.tags.set(p.id, el); }
+    }
+    for (const a of model.anims) if (a.kind === "flow") {
+      const l = this.live.get(a.part)!, m = new THREE.InstancedMesh(new THREE.SphereGeometry(a.size, 10, 8),
+        new THREE.MeshStandardMaterial({ color: a.color ?? "#fde047", emissive: a.color ?? "#fde047", emissiveIntensity: 0.9 }), a.count);
+      l.obj.add(m); this.flows.push({ anim: a, mesh: m, curve: l.curve! });
+    }
+    // Explode directions: each top-level part moves away from the centre of the whole object.
+    this.root.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(this.root);
+    box.getCenter(this.center); this.radius = Math.max(1, box.getSize(new THREE.Vector3()).length() / 2);
+    for (const l of this.live.values()) if (!l.part.parent) {
+      const c = new THREE.Box3().setFromObject(l.obj).getCenter(new THREE.Vector3()).sub(this.center);
+      l.dir = c.lengthSq() > 1e-4 ? c.normalize() : new THREE.Vector3(0, 1, 0);
+    }
+    this.setStep(0, true);
+  }
+
+  /** Applies the narration step: visibility, highlights, x-ray, explode, animations and camera. */
+  setStep(i: number, jump = false) {
+    const m = this.model; if (!m) return;
+    this.step = i;
+    const upTo = m.shots.filter((s) => s.step <= i), shot = [...upTo].reverse().find((s) => s.step === i) ?? upTo.at(-1);
+    const vis = new Set(m.parts.map((p) => p.id).filter((id) => !m.hidden.includes(id)));
+    for (const s of upTo) { s.show.forEach((x) => vis.add(x)); s.hide.forEach((x) => vis.delete(x)); }
+    this.state = { highlight: new Set(shot?.step === i ? shot.highlight : []), focus: new Set(shot?.focus ?? []), xray: new Set(shot?.xray ?? []),
+      explode: shot?.explode ?? 0, play: shot?.play ? new Set(shot.play) : null, visible: vis };
+    for (const l of this.live.values()) l.obj.visible = vis.has(l.part.id);
+    this.paint();
+    this.frameShot(shot, jump);
+  }
+
+  setPlaying(on: boolean) { this.playing = on; }
+  get isPlaying() { return this.playing; }
+  /** Back to the narration's camera for this step. */
+  resetView() { this.setStep(this.step); }
+  refresh() { this.paint(); }
+
+  private paint() {
+    for (const l of this.live.values()) {
+      const id = l.part.id, hl = this.state.highlight.has(id), sel = this.selected === id, see = this.view.xrayAll || this.state.xray.has(id);
+      for (const mt of l.mats) {
+        const op = see ? Math.min(l.part.opacity, 0.16) : l.part.opacity;
+        mt.transparent = op < 1; mt.opacity = op; mt.depthWrite = op > 0.5;
+        mt.emissive.set(sel ? "#38bdf8" : hl ? "#f59e0b" : l.part.glow ? l.part.color : "#000000");
+        mt.emissiveIntensity = sel || hl ? 0.55 : l.part.glow ? 0.6 : 0;
+      }
+    }
+  }
+
+  private frameShot(shot: Shot3D | undefined, jump: boolean) {
+    const box = new THREE.Box3();
+    this.root.updateMatrixWorld(true);
+    const focus = (shot?.focus ?? []).map((id) => this.live.get(id)?.obj).filter((o): o is THREE.Object3D => !!o && o.visible);
+    for (const o of focus.length ? focus : [this.root]) box.expandByObject(o);
+    if (box.isEmpty()) box.setFromCenterAndSize(new THREE.Vector3(), new THREE.Vector3(4, 4, 4));
+    const target = box.getCenter(new THREE.Vector3()), size = Math.max(0.6, box.getSize(new THREE.Vector3()).length());
+    // Close enough to see the part, never so close that the rest of the object (the context) disappears.
+    const view = shot?.view ?? "iso", dist = Math.max((size * (view === "inside" ? 0.45 : 1.3)) / (shot?.zoom ?? 1), this.radius * (view === "inside" ? 0.35 : 0.8)) + 0.4;
+    const to = target.clone().add(V(VIEWS[view]).normalize().multiplyScalar(dist));
+    if (jump) { this.camera.position.copy(to); this.controls.target.copy(target); this.tween = null; return; }
+    this.tween = { from: this.camera.position.clone(), to, tf: this.controls.target.clone(), tt: target, t: 0 };
+  }
+
+  private frame() {
+    const now = performance.now(), dt = Math.min(0.1, (now - this.last) / 1000); this.last = now;
+    if (this.playing) this.t += dt;
+    const { width, height } = this.canvas.getBoundingClientRect();
+    if (width && (this.canvas.width !== Math.round(width * this.renderer.getPixelRatio()) || this.canvas.height !== Math.round(height * this.renderer.getPixelRatio()))) {
+      this.renderer.setSize(width, height, false); this.camera.aspect = width / height; this.camera.updateProjectionMatrix();
+    }
+    if (this.tween) {
+      const k = Math.min(1, (this.tween.t += dt / 1.2)), e = k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2;
+      this.camera.position.lerpVectors(this.tween.from, this.tween.to, e); this.controls.target.lerpVectors(this.tween.tf, this.tween.tt, e);
+      if (k >= 1) this.tween = null;
+    }
+    const explode = Math.max(this.state.explode, this.view.explode) * this.radius * 0.7;
+    for (const l of this.live.values()) {
+      l.obj.position.copy(l.base.pos); l.obj.rotation.copy(l.base.rot); l.obj.scale.setScalar(l.base.scale);
+      if (!l.part.parent && explode) l.obj.position.addScaledVector(l.dir, explode);
+    }
+    const on = (a: Anim3D) => !this.state.play || this.state.play.has(a.id), T = this.t;
+    for (const a of this.model?.anims ?? []) {
+      const l = this.live.get(a.part)!; if (!on(a) || a.kind === "flow") continue;
+      const w = (2 * Math.PI * T) / a.period;
+      if (a.kind === "spin") l.obj.rotation[a.axis] += T * a.speed * 2 * Math.PI;
+      else if (a.kind === "swing") l.obj.rotation[a.axis] += Math.sin(w) * a.angle * DEG;
+      else if (a.kind === "move" && a.to) l.obj.position.addScaledVector(V(a.to), 0.5 - 0.5 * Math.cos(w));
+      else if (a.kind === "pulse") l.obj.scale.setScalar(l.base.scale * (1 + 0.12 * Math.sin(w)));
+      else if (a.kind === "blink") for (const mt of l.mats) { mt.emissive.set(a.color ?? "#facc15"); mt.emissiveIntensity = Math.sin(w) > 0 ? 0.9 : 0; }
+    }
+    const tmp = new THREE.Object3D();
+    for (const f of this.flows) {
+      f.mesh.visible = on(f.anim);
+      for (let i = 0; i < f.anim.count; i++) {
+        tmp.position.copy(f.curve.getPointAt((((T * f.anim.speed * 0.25 + i / f.anim.count) % 1) + 1) % 1)); tmp.updateMatrix(); f.mesh.setMatrixAt(i, tmp.matrix);
+      }
+      f.mesh.instanceMatrix.needsUpdate = true;
+    }
+    this.controls.update();
+    this.renderer.render(this.scene, this.camera);
+    this.placeTags(width, height);
+  }
+
+  /** Name tags follow their parts on screen: the narrated ones (or all / none, as the viewer chooses). */
+  private placeTags(w: number, h: number) {
+    const p = new THREE.Vector3(), b = new THREE.Box3(), placed: number[][] = [];
+    const first = (id: string) => (this.selected === id || this.state.highlight.has(id) ? 0 : this.state.focus.has(id) ? 1 : 2);
+    for (const [id, el] of [...this.tags].sort(([a], [c]) => first(a) - first(c))) { // the narrated part's tag wins a crowded spot
+      const l = this.live.get(id)!, want = this.view.labels === "all" || (this.view.labels === "auto" &&
+        (this.state.highlight.has(id) || this.state.focus.has(id) || this.selected === id || (!this.state.highlight.size && !this.state.focus.size)));
+      let shown = false;
+      if (want && l.obj.visible) {
+        b.setFromObject(l.obj); if (b.isEmpty()) l.obj.getWorldPosition(p); else { b.getCenter(p); p.y = b.max.y; }
+        p.project(this.camera);
+        const x = ((p.x + 1) / 2) * w, y = ((1 - p.y) / 2) * h, tw = (el.textContent?.length ?? 0) * 7 + 14;
+        const r = [x - tw / 2, y - 34, x + tw / 2, y - 12];
+        shown = p.z < 1 && Math.abs(p.x) < 1.05 && Math.abs(p.y) < 1.05 && !placed.some((q) => r[0] < q[2] && q[0] < r[2] && r[1] < q[3] && q[1] < r[3]);
+        if (shown) placed.push(r);
+        if (shown) el.style.transform = `translate(${((p.x + 1) / 2) * w}px, ${((1 - p.y) / 2) * h}px) translate(-50%, -130%)`;
+      }
+      el.style.display = shown ? "" : "none";
+      el.classList.toggle("hl", this.state.highlight.has(id) || this.selected === id);
+    }
+  }
+
+  private pick(e: PointerEvent) {
+    const r = this.canvas.getBoundingClientRect(), ray = new THREE.Raycaster();
+    ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), this.camera);
+    const hit = ray.intersectObject(this.root, true).find((x) => {
+      let o: THREE.Object3D | null = x.object; while (o) { if (!o.visible) return false; o = o.parent; } return !(x.object instanceof THREE.InstancedMesh);
+    });
+    this.selected = (hit?.object.userData.partId as string) ?? "";
+    this.paint();
+    this.onSelect(this.selected ? this.live.get(this.selected)!.part : null);
+  }
+
+  private clear() {
+    this.root.traverse((o) => { if (o instanceof THREE.Mesh) { o.geometry.dispose(); (Array.isArray(o.material) ? o.material : [o.material]).forEach((m) => m.dispose()); } });
+    this.root.clear(); this.live.clear(); this.flows = []; this.selected = "";
+    for (const el of this.tags.values()) el.remove();
+    this.tags.clear();
+  }
+
+  destroy() { cancelAnimationFrame(this.raf); this.clear(); this.controls.dispose(); this.renderer.dispose(); }
+}

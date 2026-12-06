@@ -134,14 +134,23 @@ try {
     elements: [{ id: "heart", kind: "path", d: "M500 200 C 420 120 300 200 380 300 L 500 420 L 620 300 C 700 200 580 120 500 200 Z", color: "red", fill: true, at: 0 },
       { id: "a1", kind: "arrow", points: [[380, 300], [200, 300]], flow: true, label: "to the lungs", color: "sky", at: 1 },
       { id: "a2", kind: "arrow", points: [[620, 300], [820, 300]], flow: true, label: "to the body", color: "red", at: 2 }] };
+  const model3d = { title: "Heart in 3D", parts: [{ id: "heart", shape: "sphere", radius: 1.5, color: "red", label: "Heart" },
+    { id: "vein", shape: "tube", path: [[-4, 0, 0], [-1.5, 0.5, 0]], tube: 0.2, color: "sky", label: "Vena cava" },
+    { id: "pump", parent: "heart", shape: "rotor", radius: 0.6, label: "Pump" }, { id: "lung", shape: "capsule", pos: [3, 1, 0], label: "Lung" }],
+    anims: [{ id: "beat", part: "heart", kind: "pulse", period: 1 }, { id: "blood", part: "vein", kind: "flow", count: 8, color: "#38bdf8" }],
+    shots: [{ step: 0, focus: ["vein"], view: "front" }, { step: 1, focus: ["heart", "lung"], highlight: ["heart"], xray: ["heart"] }] };
   await teacher.locator(".explainer input[type=file]").setInputFiles({ name: "heart.explainer.json", mimeType: "application/json",
-    buffer: Buffer.from(JSON.stringify({ course: { title: "Circulation", summary: "", level: "beginner", concepts: [], parts: [{ title: "Heart pump", goal: "", module: "Heart" }] }, scenes: { 0: scene } })) });
+    buffer: Buffer.from(JSON.stringify({ course: { title: "Circulation", summary: "", level: "beginner", concepts: [], parts: [{ title: "Heart pump", goal: "", module: "Heart" }] }, scenes: { 0: scene }, models: { p0: model3d } })) });
   await teacher.locator(".explain-stage svg.sketch").waitFor();
+  await teacher.locator(".model3d .model3d-title", { hasText: "Heart in 3D" }).waitFor(); // the 3D engine built the saved model
+  await teacher.waitForFunction(() => { const c = document.querySelector(".model3d canvas"); return !!c && c.width > 0; });
   await teacher.getByLabel("Show on students' screens").check();
-  await student.locator(".sketch-stage .caption", { hasText: "Blood returns through the veins." }).waitFor();
+  await student.locator(".say-caption", { hasText: "Blood returns through the veins." }).waitFor();
   await teacher.getByLabel("Next step").click();
   await student.locator("svg.sketch text", { hasText: "to the lungs" }).waitFor();
-  await student.locator(".sketch-stage .caption", { hasText: "pumps it to the lungs" }).waitFor();
+  await student.locator(".say-caption", { hasText: "pumps it to the lungs" }).waitFor();
+  await student.locator(".model3d .model3d-title", { hasText: "Heart in 3D" }).waitFor();
+  await student.locator(".tag3d.hl", { hasText: "Heart" }).waitFor(); // step 2 highlights the heart on the student's 3D view too
   if (shots) await student.screenshot({ path: `${shots}/student-explainer.png` });
   await teacher.getByLabel("Show on students' screens").uncheck();
   await student.locator(".sketch-stage").waitFor({ state: "detached" });

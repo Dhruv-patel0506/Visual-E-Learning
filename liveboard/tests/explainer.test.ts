@@ -101,7 +101,7 @@ test("Explainer: scenes are cached; a transcript is translated in chunks, then p
     }
     return { text: JSON.stringify(SCENE), tokensIn: 5, tokensOut: 7 };
   } };
-  const ex = new Explainer(300, 0), router = new Router([p], new Set(), () => (clock += 20_000)); // time moves faster than the 15 s busy pause
+  const ex = new Explainer(undefined, 0), router = new Router([p], new Set(), () => (clock += 20_000)); // time moves faster than the 15 s busy pause
   let clock = 0;
   const req = parseSceneRequest({ topic: "Loops" }) as Exclude<ReturnType<typeof parseSceneRequest>, string>;
   assert.equal((await ex.scene(router, req)).cached, false);

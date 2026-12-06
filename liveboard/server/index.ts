@@ -5,7 +5,8 @@ import { extname, join, normalize, resolve } from "node:path";
 import { WebSocketServer, type WebSocket } from "ws";
 import { config } from "./config.ts";
 import { OverlayMaker, parseOverlayRequest } from "./overlay.ts";
-import { Explainer, MAX_TRANSCRIPT, parsePlanRequest, parseSceneRequest } from "./explainer.ts";
+import { Explainer, MAX_TRANSCRIPT, parseModelRequest, parsePlanRequest, parseSceneRequest } from "./explainer.ts";
+import { FileStore, dbStore } from "./store.ts";
 import { LEVELS } from "./lessons.ts";
 import { generateLesson, parseLessonRequest, savedLessonProblem } from "./lessons.ts";
 import { Planner, PlanCache } from "./planner.ts";
@@ -25,7 +26,7 @@ const meter: Meter | undefined = tenants ? {
 } : undefined;
 const sessions = new Sessions(config, planner, () => router.anyAvailable, meter);
 const overlays = new OverlayMaker();
-const explainer = new Explainer();
+const explainer = new Explainer(tenants ? dbStore(tenants) : new FileStore(join(config.dataDir, "cache"))); // made once, reused by every class
 const labs = await loadLabs(), sandbox = new SqlSandbox(config.sandboxConcurrency);
 const stt = new SpeechToText(config.stt);
 const DIST = resolve(import.meta.dirname, "..", "dist");
@@ -158,7 +159,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     if (action === "" && req.method === "GET") return json(res, 200, sessions.publicInfo(s));
     // Polling fallback for students whose network blocks WebSockets: the board, the live quiz, and voting.
     if (action === "/scene" && req.method === "GET") return json(res, 200, { session: sessions.publicInfo(s), scene: s.scene, quiz: sessions.quizFor(s), lab: s.lab ?? null,
-      overlay: s.overlay ?? null, ink: s.ink ?? [], explain: s.explain ?? null });
+      overlay: s.overlay ?? null, ink: s.ink ?? [], explain: s.explain ?? null, model3d: s.model3d ?? null });
     if (action === "/vote" && req.method === "POST") { const b = await jsonBody(req); sessions.vote(s, b.voter, b.id, b.choice); return json(res, 200, { ok: true }); }
     if (!teacherOnly(s, req)) return json(res, 403, { error: "Teacher key required." });
     if (action === "/lesson" && req.method === "POST") { // Workbench: draft a whole lesson with the AI router
@@ -193,7 +194,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     if (action === "/explain" && req.method === "POST") { // Live Explainer: one narrated, animated part
       const r = parseSceneRequest(await jsonBody(req, 64_000));
       if (typeof r === "string") return json(res, 400, { error: r });
-      const hit = explainer.cachedScene(r);
+      const hit = await explainer.cachedScene(r);
       if (hit) return json(res, 200, { scene: hit, provider: "cache", cached: true });
       const stop = await aiGate(s, (s.scenes ?? 0) >= config.scenesPerSession && `This lesson already made ${config.scenesPerSession} explainer parts.`);
       if (stop) return json(res, stop.status, { error: stop.error });
@@ -203,6 +204,20 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
         if (s.institutionId) meter?.record(s, "board", { provider: out.provider, tokensIn: out.tokensIn, tokensOut: out.tokensOut });
         return json(res, 200, { scene: out.scene, provider: out.provider, model: out.model, cached: false });
       } catch (e) { console.error("explainer scene failed:", (e as Error).message); return json(res, 502, { error: "The AI could not draw this part. Try again." }); }
+    }
+    if (action === "/model" && req.method === "POST") { // the 3D engine's model for a part, built on the spot (or reused)
+      const r = parseModelRequest(await jsonBody(req, 64_000));
+      if (typeof r === "string") return json(res, 400, { error: r });
+      const hit = await explainer.cachedModel(r);
+      if (hit) return json(res, 200, { model3d: hit, provider: "cache", cached: true });
+      const stop = await aiGate(s, (s.scenes ?? 0) >= config.scenesPerSession && `This lesson already made ${config.scenesPerSession} explainer parts and 3D models.`);
+      if (stop) return json(res, stop.status, { error: stop.error });
+      s.scenes = (s.scenes ?? 0) + 1; s.aiCalls++;
+      try {
+        const out = await explainer.model(router, r);
+        if (s.institutionId) meter?.record(s, "board", { provider: out.provider, tokensIn: out.tokensIn, tokensOut: out.tokensOut });
+        return json(res, 200, { model3d: out.model3d, provider: out.provider, model: out.model, cached: false });
+      } catch (e) { console.error("3D model failed:", (e as Error).message); return json(res, 502, { error: "The AI could not build a usable 3D model. Try again." }); }
     }
     if ((action === "/plan" || action === "/transcript") && req.method === "POST") { // a course plan from a topic or a lecture transcript
       const b = await jsonBody(req, action === "/plan" ? 16_000 : MAX_TRANSCRIPT * 4);
@@ -328,6 +343,7 @@ function onSocket(ws: WebSocket, sessionId: string, ip: string) {
     if (m.t === "overlay") { const err = sessions.setOverlay(s, m.overlay ?? null); if (err) send({ t: "error", text: `3D overlay not valid: ${err}` }); return; }
     if (m.t === "explain") { const err = sessions.setExplain(s, m.scene ?? null, m.step); if (err) send({ t: "error", text: `Explainer scene not valid: ${err}` }); return; }
     if (m.t === "explain_step") return sessions.explainStep(s, m.step);
+    if (m.t === "model3d") { const err = sessions.setModel(s, m.model ?? null); if (err) send({ t: "error", text: `3D model not valid: ${err}` }); return; }
     if (m.t === "ink") { const err = sessions.addInk(s, m.stroke); if (err) send({ t: "error", text: `Drawing not saved: ${err}` }); return; }
     if (m.t === "ink_erase") return sessions.eraseInk(s, m.ids);
     if (m.t === "ink_clear") return sessions.clearInk(s);

@@ -77,6 +77,15 @@ test("server survives malformed WebSocket input and checks the teacher key", asy
     assert.equal(shown.length, 1, "only the valid scene reaches students");
     assert.equal(student.got.filter((m) => m.t === "explain_step").at(-1)?.step, 1, "step clamped to the scene");
     assert.equal((await (await fetch(`${base}/api/sessions/${session.id}/scene`)).json()).explain.scene.title, "Loops");
+    assert.equal((await ai("model", { topic: "" })).status, 400);
+    assert.equal((await ai("model", { topic: "Jet", steps: ["a"] })).status, 503);
+    const model = { title: "Loop machine", parts: [{ id: "a", shape: "box" }, { id: "b", shape: "rotor", parent: "a" }], anims: [{ id: "s", part: "b", kind: "spin" }] };
+    teacher.w.send(JSON.stringify({ t: "model3d", model: { ...model, parts: [{ id: "a", shape: "box", color: "javascript:x" }] } }));
+    teacher.w.send(JSON.stringify({ t: "model3d", model }));
+    await new Promise((r) => setTimeout(r, 200));
+    assert.ok(teacher.got.some((m) => m.t === "error" && /3D model not valid/.test(String(m.text))));
+    assert.equal((student.got.filter((m) => m.t === "model3d").at(-1)?.model as { title: string }).title, "Loop machine");
+    assert.equal((await (await fetch(`${base}/api/sessions/${session.id}/scene`)).json()).model3d.parts.length, 2);
     teacher.w.close(); student.w.close();
   } finally { srv.kill(); }
 });

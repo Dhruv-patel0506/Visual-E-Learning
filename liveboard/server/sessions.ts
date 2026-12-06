@@ -4,6 +4,7 @@
 import { MAX_STROKES, Stroke } from "../shared/ink.ts";
 import { parseOverlay, type Overlay } from "../shared/overlay.ts";
 import { parseScene, type Scene } from "../shared/sketch.ts";
+import { parseModel, type Model3D } from "../shared/model3d.ts";
 import type { Lab } from "./sandbox.ts";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -30,6 +31,7 @@ export interface Session {
   overlay?: Overlay | null;                           // the 3D overlay over the board, if any
   overlays?: number;                                  // AI overlays generated this lesson (cache misses)
   explain?: { scene: Scene; step: number } | null;    // the Live Explainer scene on every screen, and its step
+  model3d?: Model3D | null;                           // the 3D engine's model beside the explainer scene
   scenes?: number;                                    // Live Explainer scenes generated (cache misses)
   ink?: Stroke[];                                     // the teacher's whiteboard strokes                      // AI-written labs the teacher opened in this lesson
   labStats?: Record<string, { runs: number; errors: number; matched: number }>; // anonymous counts per lab
@@ -113,6 +115,7 @@ export class Sessions {
     if (s.lab) c.send({ t: "lab", lab: s.lab });
     if (s.overlay) c.send({ t: "overlay", overlay: s.overlay });
     if (s.explain) c.send({ t: "explain", ...s.explain });
+    if (s.model3d) c.send({ t: "model3d", model: s.model3d });
     if (s.ink?.length) c.send({ t: "ink_all", strokes: s.ink });
     if (s.poll) { c.send(this.pollMsg(s.poll)); if (s.poll.revealed) c.send(this.revealMsg(s.poll)); }
     if (s.status === "ended") c.send({ t: "ended", summary: this.summaryOf(s, c.role === "teacher") });
@@ -274,11 +277,19 @@ export class Sessions {
 
   /** Shows (or removes, with null) a Live Explainer scene on every screen at a step. Returns a problem message. */
   setExplain(s: Session, scene: unknown, step: unknown): string {
-    if (scene === null) { s.explain = null; this.broadcast(s, { t: "explain", scene: null, step: 0 }); return ""; }
+    if (scene === null) { s.explain = null; s.model3d = null; this.broadcast(s, { t: "explain", scene: null, step: 0 }); return ""; }
     const r = parseScene(scene);
     if ("error" in r) return r.error;
     const at = Math.min(r.scene.steps.length - 1, Math.max(0, Math.floor(Number(step)) || 0));
-    s.explain = { scene: r.scene, step: at }; this.broadcast(s, { t: "explain", ...s.explain }, "student"); return "";
+    s.explain = { scene: r.scene, step: at }; s.model3d = null; this.broadcast(s, { t: "explain", ...s.explain }, "student"); return "";
+  }
+  /** Shows (or removes) the 3D model for the current scene on every screen; it follows the scene's step. */
+  setModel(s: Session, v: unknown): string {
+    if (v === null) { s.model3d = null; this.broadcast(s, { t: "model3d", model: null }, "student"); return ""; }
+    if (!s.explain) return "show an explainer scene first";
+    const r = parseModel(v);
+    if ("error" in r) return r.error;
+    s.model3d = r.model; this.broadcast(s, { t: "model3d", model: r.model }, "student"); return "";
   }
   /** Moves the shown scene to another step (cheap: no scene resent). */
   explainStep(s: Session, step: unknown) {

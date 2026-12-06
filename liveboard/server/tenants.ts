@@ -51,6 +51,14 @@ CREATE TABLE IF NOT EXISTS lessons (
   saved_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (institution_id, id)
 );
+CREATE TABLE IF NOT EXISTS content_cache (
+  kind text NOT NULL CHECK (kind IN ('scene', 'model')),
+  key text NOT NULL CHECK (key ~ '^[0-9a-f]{64}$'),
+  title text NOT NULL,
+  body jsonb NOT NULL,
+  saved_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (kind, key)
+);
 `;
 
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
@@ -123,6 +131,16 @@ export class Tenants {
 
   // The institution's shared lesson library (Workbench drafts its instructors chose to share). Every query is scoped by
   // institution id, which comes from the seat that started the lesson, never from the request.
+  // Generated teaching content (Live Explainer scenes and 3D models), keyed by a hash of the request: generic teaching
+  // material shared by every institution, so a scene or model is paid for once. Holds no personal data.
+  async cacheGet(kind: string, key: string): Promise<unknown> {
+    return (await this.pool.query("SELECT body FROM content_cache WHERE kind = $1 AND key = $2", [kind, key])).rows[0]?.body ?? null;
+  }
+  async cachePut(kind: string, key: string, title: string, body: unknown) {
+    await this.pool.query("INSERT INTO content_cache (kind, key, title, body) VALUES ($1, $2, $3, $4) ON CONFLICT (kind, key) DO NOTHING",
+      [kind, key, title, JSON.stringify(body)]);
+  }
+
   async saveLesson(institutionId: string, seatId: string | undefined, lesson: { id: string; title: string }) {
     await this.pool.query(`INSERT INTO lessons (institution_id, id, title, body, seat_id) VALUES ($1, $2, $3, $4, $5)
       ON CONFLICT (institution_id, id) DO UPDATE SET title = EXCLUDED.title, body = EXCLUDED.body, saved_at = now()`,

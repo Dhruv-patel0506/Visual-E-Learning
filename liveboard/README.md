@@ -293,7 +293,21 @@ anywhere); "Show on students' screens" puts the drawing and caption on every stu
 drawn in the background while one plays, a busy AI is retried automatically, and a question typed mid-course is answered
 with its own drawing before the course continues. Courses are kept in the browser and can be downloaded and reopened.
 
-Limits: code walks are the AI's prediction, not a run, and the player says so. The narration language is English.
+**The 3D engine.** Every part also gets an interactive 3D model, built by the AI on the spot for whatever was asked
+(no premade models): real structure and moving parts (fans and gears spin, pistons move, valves swing), and flows
+along paths for anything that moves (air, blood, current, data packets, tokens on a conveyor). Abstract topics become
+machines. The model follows the narration: each step moves the camera to the part being explained, reveals parts,
+makes shells see-through, pulls the object apart and highlights. Viewers drag to turn, scroll to zoom, use x-ray,
+explode and labels, and click any part to read what it does or to ask about it (answered with a new drawing and model,
+then the course continues). Students see the same model in step with the teacher. The 2D drawing usually appears
+first and the 3D model a few seconds later; choose 2D + 3D, 2D or 3D.
+
+**Made once, reused.** Every scene and model is saved on the server once made (PostgreSQL in institutions mode,
+otherwise `DATA_DIR/cache`), keyed by the exact request: teaching the same part again, in any class, costs no AI call
+and appears at once. "⚡ Prepare class" draws every part of a course, 2D and 3D, before the lesson starts, so a long
+class never waits; "Download course" keeps it all in one file that opens again offline from AI costs.
+
+, not a run, and the player says so. The narration language is English.
 Drawing quality depends on the model; check facts before class. `AI_SCENES_PER_SESSION` (default 150) caps scenes per
 lesson; `SESSION_MAX_MINUTES` now defaults to 240 so a long course fits in one live lesson.
 

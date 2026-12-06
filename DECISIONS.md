@@ -73,5 +73,14 @@ offered for programming topics (keyword check) and never executed; walks are lab
 planned up front and drawn part by part ahead of playback, which keeps each AI call small and lets teaching run for
 hours. Narration is browser speech synthesis: free, private and instant, at the cost of voice quality.
 
+## D17 — A 3D engine in the browser, driven by AI-written models; everything made once is saved
+The AI writes a model as data (shared/model3d.ts: parts from 14 shapes incl. lathe, extrude, tube, gear and rotor; a
+parent tree; spin/move/swing/pulse/blink/flow animations; one camera shot per narration step) and Three.js renders it
+in the browser in milliseconds, so the only wait is the AI call (seconds), not rendering. Nothing is premade: any
+topic gets its own model. Parents must precede children (no cycles), colours are palette names or #rrggbb, and a
+model is trimmed to fit one 64 kB live message. Generated scenes and models are stored by request hash (PostgreSQL
+`content_cache` or files) and re-validated on read, so repeats are free and "Prepare class" can build a course ahead.
+Server-side video rendering was not built: live 3D is interactive (turn, zoom, x-ray, click) and costs nothing to run.
+
 ## D5 — Vendored front-end libraries (Plotly 2.35.2, math.js 13.2.0, KaTeX 0.16.11)
 Lessons work offline and on static hosts, and no third-party CDN is involved at view time. Math expressions are evaluated with math.js `compile`, after a symbol allow-list check on both the server and the client.

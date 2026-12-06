@@ -6,6 +6,7 @@ import type { Op } from "../../shared/schema.ts";
 import type { Overlay } from "../../shared/overlay.ts";
 import type { Stroke } from "../../shared/ink.ts";
 import type { Scene } from "../../shared/sketch.ts";
+import type { Model3D } from "../../shared/model3d.ts";
 
 export interface SessionInfo { id: string; subject: string; status: "live" | "ended"; createdAt: number; endsAt: number; endedAt: number; students: number }
 export interface Status { ai: "idle" | "thinking" | "unavailable"; note: string; capturing: boolean; students: number; aiCalls: number; endsAt: number }
@@ -39,6 +40,7 @@ export function useLive(sessionId: string, role: "teacher" | "student", teacherK
   const [lab, setLab] = useState<Lab | null>(null);
   const [overlay, setOverlay] = useState<Overlay | null>(null);
   const [ink, setInk] = useState<Stroke[]>([]);
+  const [model3d, setModel3d] = useState<Model3D | null>(null);  // the 3D engine's model beside the drawing, if shown
   const [explain, setExplain] = useState<{ scene: Scene; step: number } | null>(null); // the Live Explainer drawing, if shown
   const [labStats, setLabStats] = useState<Record<string, LabStats>>({});
   const ws = useRef<WebSocket | null>(null);
@@ -61,8 +63,8 @@ export function useLive(sessionId: string, role: "teacher" | "student", teacherK
           const r = await fetch(`/api/sessions/${sessionId}/scene`);
           if (r.status === 404) { setConn("closed"); setError("This session doesn't exist or has closed."); clearInterval(poll); return; }
           const d = await r.json() as { session: SessionInfo; scene: SceneState; quiz: { poll: Poll; reveal: Reveal | null } | null; lab: Lab | null;
-            overlay: Overlay | null; ink: Stroke[]; explain: { scene: Scene; step: number } | null };
-          setOverlay(d.overlay); setInk(d.ink); setExplain(d.explain);
+            overlay: Overlay | null; ink: Stroke[]; explain: { scene: Scene; step: number } | null; model3d: Model3D | null };
+          setOverlay(d.overlay); setInk(d.ink); setExplain(d.explain); setModel3d((m) => (JSON.stringify(m) === JSON.stringify(d.model3d) ? m : d.model3d));
           setLab((l) => (l?.id === d.lab?.id ? l : d.lab));
           setPoll((p) => (p?.id === d.quiz?.poll.id ? p : d.quiz?.poll ?? null));
           setReveal(d.quiz?.reveal ?? null);
@@ -101,7 +103,8 @@ export function useLive(sessionId: string, role: "teacher" | "student", teacherK
           case "reveal": setReveal(m); break;
           case "lab": setLab(m.lab); break;
           case "overlay": setOverlay(m.overlay); break;
-          case "explain": setExplain(m.scene ? { scene: m.scene, step: m.step } : null); break;
+          case "explain": setExplain(m.scene ? { scene: m.scene, step: m.step } : null); setModel3d(null); break;
+          case "model3d": setModel3d(m.model); break;
           case "explain_step": setExplain((x) => (x ? { ...x, step: m.step } : x)); break;
           case "ink": setInk((k) => (k.some((s) => s.id === m.stroke.id) ? k : [...k, m.stroke])); break;
           case "ink_all": setInk(m.strokes); break;
@@ -133,5 +136,5 @@ export function useLive(sessionId: string, role: "teacher" | "student", teacherK
     else void fetch(`/api/sessions/${sessionId}/vote`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(m) }).catch(() => {});
   }, [sessionId]);
 
-  return { conn, info, scene, event, status, lines, notes, summary, error, send, vote, poll, tally, reveal, lab, labStats, overlay, ink, setInk, explain };
+  return { conn, info, scene, event, status, lines, notes, summary, error, send, vote, poll, tally, reveal, lab, labStats, overlay, ink, setInk, explain, model3d };
 }
