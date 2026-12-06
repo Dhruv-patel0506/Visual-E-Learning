@@ -17,6 +17,7 @@
     "courses:run": "node scripts/run-course-code.ts"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "1.17.0",
     "gsap": "3.15.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",

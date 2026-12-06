@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { Router, ProviderError, AllProvidersFailed, geminiProvider, openAiProvider, type Provider } from "../server/router.ts";
+import { Router, ProviderError, AllProvidersFailed, anthropicProvider, geminiProvider, openAiProvider, type Provider } from "../server/router.ts";
 import { acceptPlan, Planner, PlanCache, buildUserPrompt } from "../server/planner.ts";
 
 const GOOD = JSON.stringify({ schemaVersion: "1", decision: "new", topic: "Cells", summary: "s", ops: [{ op: "add", object: { id: "c", type: "cell" } }] });
@@ -89,4 +89,34 @@ test("planner caches fresh 'new' scenes and never caches redraws", async () => {
   await planner.plan("redraw", "the plant cell has a wall", ctx, "bigger");
   assert.equal(p.calls, 2);
   assert.ok(buildUserPrompt("auto", "x".repeat(5000), ctx).length < 3500, "prompt stays bounded");
+});
+
+test("anthropic adapter (official SDK): request shape, stop reasons, error classification", async () => {
+  const seen: { url: string; body: Record<string, unknown>; headers: Headers }[] = [];
+  const respond = (status: number, body: unknown, headers: Record<string, string> = {}) =>
+    (async (url: string | URL, init: RequestInit) => {
+      seen.push({ url: String(url), body: JSON.parse(String(init.body)), headers: new Headers(init.headers) });
+      return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
+    }) as unknown as typeof fetch;
+  const msg = (stop: string, text: string) => ({ id: "msg_1", type: "message", role: "assistant", model: "claude-haiku-5-5", stop_reason: stop,
+    content: [{ type: "thinking", thinking: "", signature: "s" }, { type: "text", text }], usage: { input_tokens: 10, output_tokens: 20 } });
+  const cfg = { name: "anthropic", kind: "anthropic" as const, apiKey: "SECRET", model: "claude-haiku-5-5", baseUrl: "https://a.example", dailyLimit: 1, jsonMode: true };
+  const ok = anthropicProvider(cfg, respond(200, msg("end_turn", GOOD)));
+  const out = await ok.complete(req, 1000);
+  assert.deepEqual([out.text, out.tokensIn, out.tokensOut], [GOOD, 10, 20], "thinking blocks are skipped; text is returned");
+  assert.equal(seen[0].url, "https://a.example/v1/messages");
+  assert.ok([seen[0].headers.get("x-api-key"), seen[0].headers.get("authorization")].some((v) => v?.includes("SECRET")), "key sent in an auth header");
+  assert.equal(seen[0].body.model, "claude-haiku-5-5");
+  assert.equal(seen[0].body.temperature, undefined, "no sampling parameters");
+  assert.ok((seen[0].body.max_tokens as number) > req.maxTokens, "headroom for thinking");
+  await assert.rejects(anthropicProvider(cfg, respond(200, msg("max_tokens", "{\"partial"))).complete(req, 1000), (e) => e instanceof ProviderError && e.kind === "bad_output");
+  await assert.rejects(anthropicProvider(cfg, respond(200, { ...msg("refusal", ""), stop_details: { type: "refusal", category: "cyber" } })).complete(req, 1000),
+    (e) => e instanceof ProviderError && e.kind === "bad_output" && /refused/.test(e.message));
+  await assert.rejects(anthropicProvider(cfg, respond(429, { type: "error", error: { type: "rate_limit_error", message: "slow" } }, { "retry-after": "30" })).complete(req, 1000),
+    (e) => e instanceof ProviderError && e.kind === "rate_limit" && e.retryAfterSec === 30 && !e.message.includes("SECRET"));
+  await assert.rejects(anthropicProvider(cfg, respond(529, { type: "error", error: { type: "overloaded_error", message: "busy" } })).complete(req, 1000),
+    (e) => e instanceof ProviderError && e.kind === "transient");
+  await assert.rejects(anthropicProvider(cfg, respond(401, { type: "error", error: { type: "authentication_error", message: "bad key" } })).complete(req, 1000),
+    (e) => e instanceof ProviderError && e.kind === "auth");
+  assert.equal(anthropicProvider({ ...cfg, apiKey: "" }).configured, false);
 });

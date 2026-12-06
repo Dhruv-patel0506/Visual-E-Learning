@@ -8,7 +8,7 @@ const list = (k: string, d: string) => (env[k] ?? d).split(",").map((s) => s.tri
 
 export interface ProviderConfig {
   name: string;
-  kind: "gemini" | "openai";
+  kind: "gemini" | "openai" | "anthropic";
   apiKey: string;
   model: string;
   baseUrl: string;
@@ -21,6 +21,8 @@ function providers(): ProviderConfig[] {
   const all: Record<string, ProviderConfig> = {
     gemini: { name: "gemini", kind: "gemini", apiKey: env.GEMINI_API_KEY ?? "", model: env.GEMINI_MODEL || "gemini-3.5-flash-lite",
       baseUrl: env.GEMINI_BASE_URL || "https://generativelanguage.googleapis.com/v1beta", dailyLimit: int("GEMINI_DAILY_LIMIT", 400), jsonMode: true },
+    anthropic: { name: "anthropic", kind: "anthropic", apiKey: env.ANTHROPIC_API_KEY ?? "", model: env.ANTHROPIC_MODEL || "claude-haiku-5-5",
+      baseUrl: "", dailyLimit: int("ANTHROPIC_DAILY_LIMIT", 300), jsonMode: true },
     groq: { name: "groq", kind: "openai", apiKey: env.GROQ_API_KEY ?? "", model: env.GROQ_MODEL || "llama-3.3-70b-versatile",
       baseUrl: "https://api.groq.com/openai/v1", dailyLimit: int("GROQ_DAILY_LIMIT", 800), jsonMode: true },
     openrouter: { name: "openrouter", kind: "openai", apiKey: env.OPENROUTER_API_KEY ?? "", model: env.OPENROUTER_MODEL || "meta-llama/llama-3.3-70b-instruct:free",
@@ -30,7 +32,7 @@ function providers(): ProviderConfig[] {
       baseUrl: `https://api.cloudflare.com/client/v4/accounts/${env.CLOUDFLARE_ACCOUNT_ID ?? "missing"}/ai/v1`,
       dailyLimit: int("CLOUDFLARE_DAILY_LIMIT", 150), jsonMode: false },
   };
-  return list("AI_PROVIDERS", "gemini,groq,openrouter,cloudflare").filter((n) => all[n]).map((n) => all[n]);
+  return list("AI_PROVIDERS", "gemini,anthropic,groq,openrouter,cloudflare").filter((n) => all[n]).map((n) => all[n]);
 }
 
 export const config = {

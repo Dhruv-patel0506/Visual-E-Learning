@@ -1,6 +1,7 @@
 // Provider abstraction + router. One interface for every LLM; the router walks the configured providers in order,
 // skipping any that are cooling down or over their daily budget, and moves on after an eligible failure.
 // No retry loops: each provider is tried at most once per request. Keys stay here; nothing secret is logged.
+import Anthropic from "@anthropic-ai/sdk";
 import type { ProviderConfig } from "./config.ts";
 
 export interface CompletionRequest { system: string; user: string; maxTokens: number; temperature?: number }
@@ -88,7 +89,42 @@ export function openAiProvider(c: ProviderConfig, fetchImpl: Fetch = fetch): Pro
   };
 }
 
+/** Anthropic Claude (default model: Claude Haiku 5.5) through the official SDK. The router owns fallback and cooldowns,
+ *  so the SDK's own retries are off. No temperature: current Claude models reject non-default sampling values. */
+export function anthropicProvider(c: ProviderConfig, fetchImpl: Fetch = fetch): Provider {
+  const client = new Anthropic({ apiKey: c.apiKey || "unset", maxRetries: 0, fetch: fetchImpl, ...(c.baseUrl ? { baseURL: c.baseUrl } : {}) });
+  return {
+    name: c.name, model: c.model, configured: !!c.apiKey, dailyLimit: c.dailyLimit,
+    async complete(r, timeoutMs) {
+      let msg: Anthropic.Message;
+      try {
+        msg = await client.messages.create({
+          model: c.model,
+          max_tokens: r.maxTokens + 4000,            // headroom: adaptive thinking tokens count toward max_tokens
+          output_config: { effort: "low" },          // structured JSON drafting, not deep reasoning; keeps it fast and cheap
+          system: `${r.system}\n\nReply with the JSON object only.`,
+          messages: [{ role: "user", content: r.user }],
+        }, { timeout: timeoutMs });
+      } catch (e) { throw anthropicError(e); }
+      if (msg.stop_reason === "refusal") throw new ProviderError("bad_output", `refused${msg.stop_details?.category ? ` (${msg.stop_details.category})` : ""}`);
+      if (msg.stop_reason === "max_tokens") throw new ProviderError("bad_output", "output cut off at max_tokens");
+      const text = msg.content.map((b) => (b.type === "text" ? b.text : "")).join("");
+      if (!text) throw new ProviderError("bad_output", "empty response");
+      return { text, tokensIn: msg.usage.input_tokens, tokensOut: msg.usage.output_tokens };
+    },
+  };
+}
+function anthropicError(e: unknown): ProviderError {
+  if (e instanceof Anthropic.APIConnectionTimeoutError) return new ProviderError("transient", "timed out");
+  if (e instanceof Anthropic.APIConnectionError) return new ProviderError("transient", `network: ${e.message}`);
+  if (e instanceof Anthropic.APIError && typeof e.status === "number") {
+    return classify(e.status, e.message, e.headers?.get("retry-after") ?? null); // 429 rate limit, 401/403 auth, 5xx/529 transient
+  }
+  return new ProviderError("transient", (e as Error).message);
+}
+
 export function makeProvider(c: ProviderConfig, fetchImpl: Fetch = fetch): Provider {
+  if (c.kind === "anthropic") return anthropicProvider(c, fetchImpl);
   return c.kind === "gemini" ? geminiProvider(c, fetchImpl) : openAiProvider(c, fetchImpl);
 }
 
