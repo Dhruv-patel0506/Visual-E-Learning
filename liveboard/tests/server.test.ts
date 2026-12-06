@@ -30,6 +30,11 @@ test("server survives malformed WebSocket input and checks the teacher key", asy
     assert.equal((await lesson("wrong", { topic: "SQL" })).status, 403, "Workbench is teacher-only");
     assert.equal((await lesson(teacherKey, { topic: "" })).status, 400);
     assert.equal((await lesson(teacherKey, { topic: "SQL" })).status, 503, "no AI key configured: a clear error, not a crash");
+    const nb = await fetch(`${base}/notebooks/sql/sq-2-1.ipynb`);
+    assert.equal(nb.status, 200);
+    assert.equal(JSON.parse(await nb.text()).metadata.liveboard.lesson, "sq-2-1");
+    assert.notEqual((await fetch(`${base}/notebooks/sql/..%2F..%2Fpackage.ipynb`)).headers.get("content-type"), "application/x-ipynb+json");
+    assert.notEqual((await fetch(`${base}/notebooks/__proto__/x.ipynb`)).headers.get("content-type"), "application/x-ipynb+json");
     assert.equal((await fetch(`${base}/api/health`)).status, 200, "server is still up");
   } finally { srv.kill(); }
 });

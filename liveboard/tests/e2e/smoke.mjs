@@ -111,10 +111,13 @@ try {
   const lib = await ctx.newPage(); lib.on("pageerror", (e) => errors.push(e.message));
   await lib.goto(`${BASE}/courses`);
   await lib.getByRole("heading", { name: "Course library" }).waitFor();
-  await lib.locator(".course-card h3").nth(8).waitFor();
-  assert.equal(await lib.locator(".course-card h3").count(), 9, "nine courses in the library");
+  await lib.locator(".course-card h3").nth(13).waitFor();
+  assert.equal(await lib.locator(".course-card h3").count(), 14, "all courses in the library");
   await lib.goto(`${BASE}/courses/data-science/ds-3-2`);
   await lib.locator("svg text", { hasText: "DecisionTreeClassifier" }).first().waitFor();
+  const nbLink = lib.getByRole("link", { name: "Download .ipynb" });
+  assert.equal(await nbLink.getAttribute("href"), "/notebooks/data-science/ds-3-2.ipynb");
+  assert.equal((await fetch(`${BASE}/notebooks/data-science/ds-3-2.ipynb`)).status, 200, "notebook downloads");
   await lib.getByRole("button", { name: "Step ▶" }).click();
   if (shots) await lib.screenshot({ path: `${shots}/rehearse.png` });
   await lib.close();

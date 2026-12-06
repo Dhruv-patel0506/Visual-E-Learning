@@ -10,6 +10,7 @@ const course: Course = {
   hours: 48,
   blurb: "NumPy, probability, and the full machine-learning workflow with scikit-learn: regression, classification, clustering, evaluation, and a first neural network — every line explained and run.",
   audience: "learners who can write basic Python and know mean/median",
+  prerequisites: ["python", "data-analytics"],
   outcomes: [
     "Use NumPy arrays and vectorised maths instead of loops",
     "Explain sampling, the central limit theorem and confidence intervals",

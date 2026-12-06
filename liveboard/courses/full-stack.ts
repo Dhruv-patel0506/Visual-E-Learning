@@ -11,6 +11,7 @@ const course: Course = {
   hours: 45,
   blurb: "Put front end and back end together: architecture, Git teamwork, a complete tasks app from data model to UI, authentication across the stack, deployment and a capstone project plan.",
   audience: "learners who know basic HTML/CSS/JS and have seen a server and SQL",
+  prerequisites: ["web-frontend", "web-backend"],
   outcomes: [
     "Explain how a request travels through every layer of a web app",
     "Collaborate with Git branches, pull requests and code review",

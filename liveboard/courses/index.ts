@@ -13,6 +13,8 @@ export const COURSES: Record<string, () => Promise<{ default: Course }>> = {
   "full-stack": () => import("./full-stack.ts"),
   python: () => import("./python.ts"),
   django: () => import("./django.ts"),
+  genai: () => import("./genai.ts"),
+  devops: () => import("./devops.ts"),
   sql: () => import("./sql.ts"),
 };
 export const loadCourse = async (id: string): Promise<Course | null> => (Object.hasOwn(COURSES, id) ? (await COURSES[id]()).default : null);

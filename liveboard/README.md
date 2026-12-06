@@ -24,7 +24,7 @@ student sees in real time. It does not generate video and never runs model-writt
 | Speech capture: browser Web Speech API, or server Whisper (Groq) in 10 s clips, silent clips skipped | ✅ (needs a real mic; not covered by automated tests) |
 | Typed transcript fallback | ✅ |
 | Trigger detection: voice commands, filler/admin/repeat skipping, visual-cue score, min interval, pending buffer | ✅ tested |
-| Multi-provider router: order, per-provider cooldowns (Retry-After, auth, transient back-off), daily budgets, bad-output fallback | ✅ tested with mocked HTTP |
+| Multi-provider router (Gemini, Claude Haiku via the official Anthropic SDK, OpenAI-compatible): order, per-provider cooldowns (Retry-After, auth, transient back-off), daily budgets, bad-output fallback | ✅ tested with mocked HTTP |
 | Scene schema v1: 7 primitives + 22 templates, 6 ops, 9 effects; lenient validation (bad ops dropped, rest kept) | ✅ tested |
 | SVG + GSAP renderer: in-place updates, tweened changes, line drawing, flow animation, reduced-motion support | ✅ e2e-tested in Chromium |
 | Teacher controls: pause/resume listening, simplify, redraw, clear, step ◀ ▶, "ask for a visual", manual templates, end | ✅ |
@@ -33,7 +33,9 @@ student sees in real time. It does not generate video and never runs model-writt
 | Lesson ends at the time limit (5-minute warning) or by the teacher; summary page + JSON download | ✅ tested (simulated 60-minute lesson) |
 | Crash recovery: snapshots every 20 s, sessions restored after a restart | ✅ tested |
 | Works with **no AI at all** (templates + 5 ready-made example scenes + the whole course library) | ✅ |
-| **Course library**: 9 premade courses, taught beat by beat from the teacher view, or rehearsed alone | ✅ tested (structure, visuals, quizzes, code outputs) |
+| **Course library**: 14 premade courses (incl. Python, SQL, Django, Generative AI, Cloud & DevOps), taught beat by beat or rehearsed alone | ✅ tested (structure, visuals, quizzes, code outputs, prerequisites) |
+| **Jupyter notebooks**: 86 executed notebooks, one per coding lesson, download or "Open in Colab" from the lesson | ✅ tested (fresh, served, linked) |
+| **Workbench**: pick a topic, the AI drafts a whole lesson in the course format, checked beat by beat, then teach it | ✅ tested with mocked AI (needs a real key to use) |
 | **Live quizzes**: anonymous student answers, teacher-only tally, reveal with explanation, results in the summary | ✅ tested (unit + e2e) |
 | **Word bank**: the teacher's own topics, dragged onto the board (AI draws it, or it becomes the board title) | ✅ e2e-tested |
 | Real AI calls | ⚠️ Not tested here: no provider keys were available. The adapters are tested against mocked responses in each provider's documented format. Try it with your keys before a real class. |
@@ -47,6 +49,10 @@ cp .env.example .env    # add at least one AI key (optional — without keys you
 npm run build
 npm start               # http://localhost:8080
 ```
+
+**AI keys.** For free testing put a Google AI Studio key in `GEMINI_API_KEY`. To use Claude Haiku later, set
+`ANTHROPIC_API_KEY` (and put `anthropic` first in `AI_PROVIDERS` if it should be tried before Gemini); with both set,
+the router falls back from one to the other. Keys are read only by the server and never sent to browsers.
 
 Development with hot reload: `npm run dev` (server on 8080, Vite on 5173 proxying `/api` and `/ws`).
 
@@ -68,7 +74,13 @@ per 15 s and capped per session, 5-minute warning, automatic end with a summary,
 
 Teachers have two ways to teach, and can switch at any moment:
 
-- **Custom (workbench):** speak or type and the AI draws; or drag a topic from **My word bank** onto the board. The
+- **Workbench (AI lesson drafts):** type a topic (or pick one from the word bank), a level, a length and an audience;
+  the server's AI router drafts a full lesson — a "Recap: what you need to know" beat, the fundamentals, then current
+  industry practice — with visuals, talking points and quizzes. Every beat goes through the same checks as premade
+  courses; visuals or quizzes that fail are dropped (and counted), and code walkthroughs show **no output** because AI
+  code is never run. Preview it, **Teach this lesson** with the normal lesson player, keep it under *My lessons*
+  (this browser) or download it as JSON. Up to `AI_LESSONS_PER_SESSION` (10) drafts per session; AI keys stay on the server.
+- **Custom (live):** speak or type and the AI draws; or drag a topic from **My word bank** onto the board. The
   word bank holds the teacher's own topics on their device (browser storage, up to 200). With AI available a dropped
   topic is explained visually; without AI it becomes the board title so the teacher can talk over it and add templates.
 - **Premade course:** pick a course in the teacher view. Each lesson is a sequence of *beats*: a board visual (shown
@@ -79,24 +91,42 @@ Teachers have two ways to teach, and can switch at any moment:
 Browse at `/courses`; rehearse any lesson alone at `/courses/<course>/<lesson>` (step through code, see quiz answers).
 Start a live lesson straight into a course with `/?course=<id>&lesson=<lesson-id>`.
 
-| Course | Modules | Lessons | Beats | Quizzes | Runnable programs |
-|---|---|---|---|---|---|
-| Freelancing | 5 | 11 | 29 | 11 | 2 |
-| Content creation | 5 | 12 | 29 | 12 | 1 |
-| Digital marketing (SEO, PPC, social, influencer, email, content, affiliate, CRO, analytics) | 7 | 16 | 35 | 16 | 5 |
-| Marketing fundamentals (4Ps/7Ps, STP, pricing, brand, B2B/B2C, traditional/guerrilla, growth) | 6 | 16 | 37 | 16 | 2 |
-| Data analytics (spreadsheets, SQL, pandas, statistics, storytelling) | 6 | 17 | 39 | 17 | 18 |
-| Data science and machine learning | 8 | 15 | 33 | 15 | 17 |
-| Front-end web development | 8 | 17 | 37 | 18 | 13 |
-| Back-end development | 7 | 11 | 25 | 11 | 9 |
-| Full-stack web development | 6 | 11 | 25 | 11 | 6 |
-| **Total** | **58** | **126** | **289** | **127** | **73** |
+| Course | Takes first | Modules | Lessons | Beats | Quizzes | Runnable programs | Notebooks |
+|---|---|---|---|---|---|---|---|
+| Freelancing | – | 5 | 11 | 29 | 11 | 2 | 2 |
+| Content creation | – | 5 | 12 | 29 | 12 | 1 | 1 |
+| Digital marketing (SEO, PPC, social, influencer, email, content, affiliate, CRO, analytics) | – | 7 | 16 | 35 | 16 | 5 | 5 |
+| Marketing fundamentals (4Ps/7Ps, STP, pricing, brand, B2B/B2C, traditional/guerrilla, growth) | – | 6 | 16 | 37 | 16 | 2 | 2 |
+| Data analytics (spreadsheets, SQL, pandas, statistics, storytelling) | – | 6 | 17 | 39 | 17 | 18 | 10 |
+| Data science and machine learning | Python, Data analytics | 8 | 15 | 33 | 15 | 17 | 13 |
+| Front-end web development | – | 8 | 17 | 37 | 18 | 13 | 0 |
+| Back-end development | – | 7 | 11 | 25 | 11 | 9 | 2 |
+| Full-stack web development | Front-end, Back-end | 6 | 11 | 25 | 11 | 6 | 0 |
+| **Python** (basics → classes, type hints, generators, asyncio, packaging, pytest) | – | 7 | 17 | 35 | 17 | 22 | 15 |
+| **SQL in depth** (joins, aggregation, CTEs, recursive CTEs, window functions, transactions, indexes, JSON) | – | 7 | 16 | 38 | 16 | 25 | 14 |
+| **Django 6** (ORM, N+1, views, templates, forms, auth, security, DRF APIs, testing, deployment) | Python, SQL | 7 | 16 | 32 | 16 | 13 | 11 |
+| **Generative AI engineering** (tokens, prompting, structured output, RAG, tool use, agents/MCP, evals, safety, cost) | Python | 7 | 16 | 32 | 16 | 10 | 9 |
+| **Cloud & DevOps** (Linux, Git, Docker, CI/CD, cloud, Terraform, Kubernetes, observability, DevSecOps) | Python | 7 | 15 | 32 | 15 | 3 | 2 |
+| **Total** | | **93** | **206** | **458** | **207** | **146** | **86** |
+
+Every new course opens with a **refresher module** ("Recap: what you need to know first") and its outline page lists
+the courses to take first. Each moves from fundamentals to what the industry uses today (e.g. Django 6's tasks and
+CSP support, `uv`, Ruff, OpenTelemetry, MCP).
 
 **Code walkthroughs are real.** A `code` visual shows the whole program, then highlights one line per step with a
 note on what it does, then the output. Every runnable program (Python, JavaScript, SQL, HTML) is executed by
 `npm run courses:run`, which stores its actual output and a hash of the source in `courses/outputs.json`; the course
 test fails if any code changed without re-running. Snippets that can't run alone (CSS, JSX, shell, YAML) are marked
-and shown without output. Python examples need `pandas`, `numpy` and `scikit-learn` installed when you re-run them.
+and shown without output. Python examples need `pandas`, `numpy`, `scikit-learn`, `pydantic`, `django` and
+`djangorestframework` installed when you re-run them. Django examples are real Django (in-memory SQLite); the hidden
+setup stands in for `settings.py` and `migrate`. Generative-AI snippets that call a hosted model are shown but not run
+(they need a key and their output varies); every local example (embeddings maths, RAG retrieval, validation) runs.
+
+**Jupyter notebooks.** `npm run notebooks` turns every lesson with Python or SQL programs into
+`courses/notebooks/<course>/<lesson>.ipynb` — talking points, each program (SQL via Python's `sqlite3`), a line-by-line
+explanation — and **executes** it with `nbclient`, so all outputs are real. The lesson player links to each notebook
+(**Download .ipynb**, or **Open in Colab** straight from this public GitHub repo). A test fails if a notebook is
+missing or out of date. Needs `nbformat`, `nbclient` and `ipykernel` (plus the libraries above) when you rebuild.
 
 **Content honesty.** Examples use sample data labelled as such; tax, legal, platform and privacy rules are described
 as country- and platform-specific rather than quoted as numbers. The courses were written for this release and
@@ -107,7 +137,8 @@ reviewed by subject experts. Have a specialist review a course before selling it
 
 Courses are TypeScript files in `courses/` built with the helpers in `courses/kit.ts` (`board`, `process`, `table`,
 `code`, `quiz`…). After editing code examples run `npm run courses:run`, check the outputs still match your notes,
-then `npm test`.
+then `npm run notebooks` and `npm test`. List prerequisite course ids in `prerequisites` (the test rejects unknown ids
+and cycles).
 
 ## Deploying
 
@@ -213,8 +244,11 @@ shared/   schema.ts (scene schema + validation)  scene.ts (apply ops)  draw.ts (
 server/   index.ts (HTTP + WebSocket)  sessions.ts  triggers.ts  planner.ts  router.ts  stt.ts  config.ts
 web/src/  pages/ (Home, Teacher, Student, Summary, Courses)  renderer/SceneRenderer.ts  live.ts  speech.ts
           TemplatePicker.tsx  LessonPlayer.tsx  WordBank.tsx  Quiz.tsx
-courses/  one file per course  kit.ts (builders)  index.ts (catalogue)  outputs.json (real program outputs)
-scripts/  run-course-code.ts (runs every course program)  shoot-course.mjs (screenshots a lesson)
+courses/  one file per course  kit.ts (builders)  check.ts (beat checks)  index.ts (catalogue)
+          outputs.json (real program outputs)  notebooks.ts + notebooks/ (executed Jupyter notebooks)
+server/lessons.ts  Workbench lesson generator (prompt, checks, salvage)   web/src/Workbench.tsx (its panel)
+scripts/  run-course-code.ts (runs every course program)  build-notebooks.ts + execute_notebooks.py
+          shoot-course.mjs (screenshots a lesson)
 tests/    *.test.ts (node:test)  e2e/smoke.mjs (Playwright)
 examples/ ready-made scene plans
 ```
@@ -228,4 +262,7 @@ examples/ ready-made scene plans
 - Multilingual speech works where the speech engine supports the language; the planner prompt is English.
 - Courses are in English and not yet expert-reviewed. CSS, JSX, shell and YAML snippets are shown but not executed.
 - AI keys are configured once on the server (`.env`); per-teacher "bring your own key" is not built yet.
+- Workbench drafts are AI-written: facts can be wrong and code in them is not run. Teachers must review them; they
+  are stored only in the teacher's browser (or a downloaded JSON file).
+- The Gemini and Claude adapters were tested against mocked responses, not live keys (none were available here).
 - The word bank lives in one browser; it is not synced across a teacher's devices (no teacher accounts yet).

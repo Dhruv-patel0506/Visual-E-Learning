@@ -3,10 +3,13 @@ import { board, cmap, code, compare, flow, process, quiz, table, timeline, tree,
 // Every runnable example is real Django (and Django REST framework) on an in-memory SQLite database. The hidden setup
 // below replaces a project's settings.py and `manage.py migrate`; the code shown is what you'd write in the app files.
 const DJ = `import django
+from django.apps import AppConfig
 from django.conf import settings
+class LessonApp(AppConfig):  # this file (or notebook) acts as the app "lesson"
+    name, label, path = __name__, "lesson", "."
 settings.configure(SECRET_KEY="course-demo-only", ALLOWED_HOSTS=["testserver"], ROOT_URLCONF=__name__,
     INSTALLED_APPS=["django.contrib.contenttypes", "django.contrib.auth", "django.contrib.sessions",
-                    "rest_framework", __name__],
+                    "rest_framework", f"{__name__}.LessonApp"],
     MIDDLEWARE=["django.middleware.security.SecurityMiddleware", "django.contrib.sessions.middleware.SessionMiddleware",
                 "django.middleware.common.CommonMiddleware", "django.middleware.csrf.CsrfViewMiddleware",
                 "django.contrib.auth.middleware.AuthenticationMiddleware"],
@@ -16,11 +19,13 @@ settings.configure(SECRET_KEY="course-demo-only", ALLOWED_HOSTS=["testserver"], 
 django.setup()
 from django.core.management import call_command
 call_command("migrate", verbosity=0, run_syncdb=True)
-def create_tables():
+def create_tables():  # stands in for makemigrations + migrate: creates tables for new models only
     from django.apps import apps
     from django.db import connection
+    existing = connection.introspection.table_names()
     with connection.schema_editor() as se:
-        for m in apps.get_app_config(__name__).get_models(): se.create_model(m)
+        for m in apps.get_app_config("lesson").get_models():
+            if m._meta.db_table not in existing: se.create_model(m)
 urlpatterns = []
 `;
 const SHOP = `${DJ}

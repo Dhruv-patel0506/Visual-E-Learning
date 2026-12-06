@@ -50,7 +50,12 @@ export function CourseOutline({ id }: { id: string }) {
       <p className="muted small">{c.level} · {c.modules.length} modules · {n.lessons} lessons · {n.beats} beats · ~{Math.round(n.minutes / 60)} hours of class time · for {c.audience}</p>
       <div className="grid two">
         <section className="card"><h3>Students will be able to</h3><ul>{c.outcomes.map((o, i) => <li key={i}>{o}</li>)}</ul></section>
-        <section className="card"><h3>Tools used</h3><p>{c.tools.join(" · ")}</p></section>
+        <section className="card"><h3>Tools used</h3><p>{c.tools.join(" · ")}</p>
+          <h3>Take first</h3>
+          <p>{c.prerequisites?.length
+            ? c.prerequisites.map((p, i) => <span key={p}>{i > 0 && " · "}<a href={`/courses/${p}`}>{p.replace(/-/g, " ")}</a></span>)
+            : "No earlier course needed."}</p>
+        </section>
       </div>
       {c.modules.map((m, mi) => (
         <section key={m.id} className="card">

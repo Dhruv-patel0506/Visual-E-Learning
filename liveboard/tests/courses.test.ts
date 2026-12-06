@@ -6,11 +6,13 @@ import assert from "node:assert/strict";
 import { COURSES, loadAll } from "../courses/index.ts";
 import { RUNNABLES, outputFresh } from "../courses/kit.ts";
 import { quizProblems, visualProblems } from "../courses/check.ts";
+import { notebookSpecs } from "../courses/notebooks.ts";
+import { readFileSync } from "node:fs";
 
 test("course library: structure, visuals, quizzes", async () => {
   const courses = await loadAll(), problems: string[] = [], ids = new Set<string>();
   const check = (ok: unknown, msg: string) => { if (!ok) problems.push(msg); };
-  assert.equal(courses.length, 12);
+  assert.equal(courses.length, 14);
   const byId = new Map(courses.map((c) => [c.id, c]));
   const before = (id: string, seen: string[] = []): string[] => // every course that must come before `id` (throws on a cycle)
     (byId.get(id)?.prerequisites ?? []).flatMap((p) => { assert.ok(!seen.includes(p), `prerequisite cycle via ${p}`); return [p, ...before(p, [...seen, id])]; });
@@ -38,4 +40,14 @@ test("every code walkthrough's output is real and up to date", async () => {
   await loadAll();
   const stale = RUNNABLES.filter((r) => !outputFresh(r)).map((r) => r.id);
   assert.deepEqual(stale, [], "run `npm run courses:run` and commit courses/outputs.json");
+});
+
+test("every coding lesson has an executed notebook that matches the lesson", async () => {
+  const specs = notebookSpecs(await loadAll()), dir = new URL("../courses/notebooks/", import.meta.url);
+  const hashOf = (c: string, l: string) => { try { return JSON.parse(readFileSync(new URL(`${c}/${l}.ipynb`, dir), "utf8")).metadata.liveboard.hash; } catch { return null; } };
+  assert.deepEqual(specs.filter((s) => hashOf(s.course, s.lesson) !== s.hash).map((s) => s.lesson), [], "run `npm run notebooks` and commit courses/notebooks");
+  const index: Record<string, string[]> = {};
+  for (const s of specs) (index[s.course] ??= []).push(s.lesson);
+  assert.deepEqual(JSON.parse(readFileSync(new URL("index.json", dir), "utf8")), index);
+  assert.ok(specs.some((s) => s.course === "django") && specs.some((s) => s.course === "sql"));
 });

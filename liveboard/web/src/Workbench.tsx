@@ -13,7 +13,8 @@ const STORE = "lb-my-lessons";
 export function loadMyLessons(): AiLesson[] {
   try {
     const v = JSON.parse(localStorage.getItem(STORE) ?? "[]");
-    return Array.isArray(v) ? v.filter((l) => l && typeof l.id === "string" && typeof l.title === "string" && Array.isArray(l.beats) && l.beats.length) : [];
+    return Array.isArray(v) ? v.filter((l) => l && typeof l.id === "string" && typeof l.title === "string" && Array.isArray(l.beats) && l.beats.length
+      && l.beats.every((b: { title?: unknown; say?: unknown }) => b && typeof b.title === "string" && Array.isArray(b.say))) : [];
   } catch { return []; }
 }
 function storeMyLessons(list: AiLesson[]) { try { localStorage.setItem(STORE, JSON.stringify(list.slice(0, 30))); } catch { /* full or private mode */ } }

@@ -21,6 +21,7 @@ export interface Session {
   history: { at: number; topic: string; decision: string; source: string; provider?: string }[];
   saveTranscript: boolean; transcript: string[];       // transcript kept only if the teacher opted in
   pending: string; lastPlanAt: number; lastKeywords: string[]; aiCalls: number; ai: AiStatus; aiNote: string;
+  lessons?: number;                                   // Workbench drafts generated (counted for the per-session cap)
   planning: boolean; capturing: boolean; clients: Set<Client>; timers: NodeJS.Timeout[];
   holdTimer?: NodeJS.Timeout;                           // a deferred AI call waiting for the rate limit
   poll?: Poll;                                          // the live quiz question, if any (memory only)

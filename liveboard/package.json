@@ -14,7 +14,8 @@
     "test": "node --test \"tests/*.test.ts\"",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "e2e": "node tests/e2e/smoke.mjs",
-    "courses:run": "node scripts/run-course-code.ts"
+    "courses:run": "node scripts/run-course-code.ts",
+    "notebooks": "node scripts/build-notebooks.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "1.17.0",

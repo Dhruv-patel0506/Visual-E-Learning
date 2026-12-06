@@ -3,6 +3,10 @@
 // teacher-only; they never reach the students' screens.
 import { useEffect } from "react";
 import type { Check, Course, Lesson, Visual } from "../../courses/kit.ts";
+import NOTEBOOKS from "../../courses/notebooks/index.json" with { type: "json" };
+
+const COLAB = "https://colab.research.google.com/github/Dhruv-patel0506/Visual-E-Learning/blob/main/liveboard/courses/notebooks";
+const hasNotebook = (c: string, l: string) => Object.hasOwn(NOTEBOOKS, c) && (NOTEBOOKS as Record<string, string[]>)[c].includes(l);
 
 export const allLessons = (c: Course) => c.modules.flatMap((m) => m.lessons.map((l) => ({ module: m, lesson: l })));
 export const planOf = (v: Visual) => ({ schemaVersion: "1", decision: "new", topic: v.topic, caption: v.caption ?? "", ops: v.ops });
@@ -31,6 +35,9 @@ export function LessonPlayer({ course, lesson, beat, onLesson, onBeat, onVisual,
         </select>
       </div>
       <details className="goals"><summary>Lesson goals ({lesson.goals.length})</summary><ul>{lesson.goals.map((g, i) => <li key={i}>{g}</li>)}</ul></details>
+      {hasNotebook(course.id, lesson.id) && <p className="small notebook">📓 Jupyter notebook with every program in this lesson (outputs included):{" "}
+        <a href={`/notebooks/${course.id}/${lesson.id}.ipynb`} download>Download .ipynb</a> ·{" "}
+        <a href={`${COLAB}/${course.id}/${lesson.id}.ipynb`} target="_blank" rel="noreferrer">Open in Colab</a></p>}
       <ol className="beats" aria-label="Beats">
         {lesson.beats.map((x, i) => <li key={i}><button className={i === beat ? "on" : ""} onClick={() => onBeat(i)} title={x.title}>{i + 1}</button></li>)}
       </ol>

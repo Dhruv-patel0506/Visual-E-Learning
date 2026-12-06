@@ -1,5 +1,5 @@
 // LiveBoard server: JSON API, WebSocket for live scene updates, and the built frontend (dist/), in one process.
-import { createReadStream, existsSync, statSync } from "node:fs";
+import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { extname, join, normalize, resolve } from "node:path";
 import { WebSocketServer, type WebSocket } from "ws";
@@ -15,6 +15,9 @@ const planner = new Planner(router, new PlanCache(), { timeoutMs: config.aiTimeo
 const sessions = new Sessions(config, planner, () => router.anyAvailable);
 const stt = new SpeechToText(config.stt);
 const DIST = resolve(import.meta.dirname, "..", "dist");
+const NOTEBOOKS = resolve(import.meta.dirname, "..", "courses", "notebooks");
+// Only notebooks listed in the generated index are served, so the URL can never reach any other file.
+const NOTEBOOK_INDEX: Record<string, string[]> = existsSync(join(NOTEBOOKS, "index.json")) ? JSON.parse(readFileSync(join(NOTEBOOKS, "index.json"), "utf8")) : {};
 
 // ------------------------------------------------------------------------------------------- rate limiting
 const buckets = new Map<string, number[]>();
@@ -74,6 +77,12 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   cors(req, res);
   if (req.method === "OPTIONS") { res.writeHead(204); return res.end(); }
   const url = new URL(req.url ?? "/", "http://x"), path = url.pathname, ip = ipOf(req);
+  const nb = path.match(/^\/notebooks\/([a-z-]{1,40})\/([\w-]{1,40})\.ipynb$/);
+  if (nb && Object.hasOwn(NOTEBOOK_INDEX, nb[1]) && NOTEBOOK_INDEX[nb[1]].includes(nb[2])) {
+    res.writeHead(200, { "content-type": "application/x-ipynb+json", "content-disposition": `attachment; filename="${nb[2]}.ipynb"`,
+      "cache-control": "no-cache", ...SECURITY_HEADERS });
+    return void createReadStream(join(NOTEBOOKS, nb[1], `${nb[2]}.ipynb`)).pipe(res);
+  }
   if (!path.startsWith("/api/")) return serveStatic(req, res, path);
   // Generous: a whole school may share one IP.
   if (!allow(`api:${ip}`, 1200, 60_000)) return json(res, 429, { error: "Too many requests; slow down." });
@@ -109,8 +118,8 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       const r = parseLessonRequest(await jsonBody(req));
       if (typeof r === "string") return json(res, 400, { error: r });
       if (!router.anyAvailable) return json(res, 503, { error: "No AI provider is configured or available. Set GEMINI_API_KEY (or ANTHROPIC_API_KEY) in .env." });
-      if (!allow(`lesson:${s.id}`, config.lessonsPerSession, 24 * 3600_000)) return json(res, 429, { error: `This session already generated ${config.lessonsPerSession} lessons.` });
-      s.aiCalls++;
+      if ((s.lessons ?? 0) >= config.lessonsPerSession) return json(res, 429, { error: `This session already generated ${config.lessonsPerSession} lessons.` });
+      s.lessons = (s.lessons ?? 0) + 1; s.aiCalls++; // counted on the session: a time-window limiter would reset when idle
       try { return json(res, 200, await generateLesson(router, r)); }
       catch (e) { console.error("lesson generation failed:", (e as Error).message); return json(res, 502, { error: "The AI could not produce a usable lesson. Try again or rephrase the topic." }); }
     }
