@@ -93,6 +93,20 @@ try {
   });
   await student.locator("svg text", { hasText: "Diffusion" }).waitFor();
 
+  // Workbench: without an AI key the server says so; a saved AI lesson is taught with the normal lesson player.
+  await teacher.getByLabel("Lesson topic").fill("SQL joins");
+  await teacher.getByRole("button", { name: "Generate lesson" }).click();
+  await teacher.locator(".workbench .error", { hasText: "GEMINI_API_KEY" }).waitFor();
+  await teacher.evaluate(() => localStorage.setItem("lb-my-lessons", JSON.stringify([{ id: "ai-e2e", title: "Joins draft", minutes: 20, goals: ["g"], beats: [
+    { title: "Recap", say: ["a", "b"], visual: { topic: "Joins", ops: [{ op: "add", object: { id: "p", type: "process", steps: ["FROM", "JOIN", "WHERE"] } }] } },
+    { title: "Inner join", say: ["a", "b"] }] }])));
+  await teacher.reload();
+  await teacher.locator(".chip.live").waitFor();
+  await teacher.locator(".workbench summary").click();
+  await teacher.getByRole("button", { name: "Teach", exact: true }).click();
+  await student.locator("svg text", { hasText: "WHERE" }).waitFor();
+  await teacher.getByRole("button", { name: "Leave the course" }).click();
+
   // Library and rehearsal pages: all courses listed; a code walkthrough renders and steps.
   const lib = await ctx.newPage(); lib.on("pageerror", (e) => errors.push(e.message));
   await lib.goto(`${BASE}/courses`);

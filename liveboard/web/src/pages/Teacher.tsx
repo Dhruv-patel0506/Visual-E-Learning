@@ -9,6 +9,7 @@ import type { Check, Course, Visual } from "../../../courses/kit.ts";
 import { LessonPlayer, allLessons, planOf } from "../LessonPlayer.tsx";
 import { TeacherQuiz } from "../Quiz.tsx";
 import { DRAG_TYPE, WordBank, useWordBank } from "../WordBank.tsx";
+import { MY_COURSE, Workbench, loadMyLessons, myCourse } from "../Workbench.tsx";
 import { browserSpeechSupported, startBrowserSpeech, startServerSpeech, type Capture, type Engine } from "../speech.ts";
 
 const HASH = new URLSearchParams(location.hash.slice(1));
@@ -28,9 +29,12 @@ function loadPlace(id: string): Place | null {
 function useCourseNav(id: string) {
   const [place, setPlace] = useState<Place | null>(() => loadPlace(id));
   const [course, setCourse] = useState<Course | null>(null);
-  useEffect(() => { if (place?.course) loadCourse(place.course).then(setCourse); else setCourse(null); }, [place?.course]);
+  useEffect(() => {
+    if (place?.course === MY_COURSE) setCourse(myCourse(loadMyLessons())); // re-read: the Workbench may have just saved one
+    else if (place?.course) loadCourse(place.course).then(setCourse); else setCourse(null);
+  }, [place?.course, place?.lesson]);
   useEffect(() => { try { sessionStorage.setItem(placeKey(id), JSON.stringify(place)); } catch { /* ignore */ } }, [id, place]);
-  const lesson = course ? (allLessons(course).find((x) => x.lesson.id === place?.lesson) ?? allLessons(course)[0]).lesson : null;
+  const lesson = course ? (allLessons(course).find((x) => x.lesson.id === place?.lesson) ?? allLessons(course)[0])?.lesson ?? null : null;
   return { place, course, lesson, set: setPlace };
 }
 const mmss = (ms: number) => { const s = Math.max(0, Math.round(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
@@ -128,6 +132,7 @@ export function Teacher({ id }: { id: string }) {
               </section>
             )}
             {nav.course && <p className="small"><button onClick={() => nav.set(null)}>Leave the course</button></p>}
+            {!ended && <Workbench session={id} teacherKey={key} topics={bank.words} onTeach={(l) => nav.set({ course: MY_COURSE, lesson: l, beat: 0 })} />}
           </section>
 
           <aside className="side">

@@ -4,6 +4,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { extname, join, normalize, resolve } from "node:path";
 import { WebSocketServer, type WebSocket } from "ws";
 import { config } from "./config.ts";
+import { generateLesson, parseLessonRequest } from "./lessons.ts";
 import { Planner, PlanCache } from "./planner.ts";
 import { makeProvider, Router } from "./router.ts";
 import { Sessions, type Session } from "./sessions.ts";
@@ -104,6 +105,15 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     if (action === "/scene" && req.method === "GET") return json(res, 200, { session: sessions.publicInfo(s), scene: s.scene, quiz: sessions.quizFor(s) });
     if (action === "/vote" && req.method === "POST") { const b = await jsonBody(req); sessions.vote(s, b.voter, b.id, b.choice); return json(res, 200, { ok: true }); }
     if (!teacherOnly(s, req)) return json(res, 403, { error: "Teacher key required." });
+    if (action === "/lesson" && req.method === "POST") { // Workbench: draft a whole lesson with the AI router
+      const r = parseLessonRequest(await jsonBody(req));
+      if (typeof r === "string") return json(res, 400, { error: r });
+      if (!router.anyAvailable) return json(res, 503, { error: "No AI provider is configured or available. Set GEMINI_API_KEY (or ANTHROPIC_API_KEY) in .env." });
+      if (!allow(`lesson:${s.id}`, config.lessonsPerSession, 24 * 3600_000)) return json(res, 429, { error: `This session already generated ${config.lessonsPerSession} lessons.` });
+      s.aiCalls++;
+      try { return json(res, 200, await generateLesson(router, r)); }
+      catch (e) { console.error("lesson generation failed:", (e as Error).message); return json(res, 502, { error: "The AI could not produce a usable lesson. Try again or rephrase the topic." }); }
+    }
     if (action === "/end" && req.method === "POST") return json(res, 200, sessions.end(s));
     if (action === "/transcribe" && req.method === "POST") {
       if (!allow(`stt:${s.id}`, 15, 60_000)) return json(res, 429, { error: "Too many audio chunks; wait a moment." });

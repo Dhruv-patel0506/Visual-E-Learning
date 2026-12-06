@@ -13,7 +13,7 @@ test("server survives malformed WebSocket input and checks the teacher key", asy
   const srv = spawn(process.execPath, ["server/index.ts"], { env: { PATH: process.env.PATH, PORT: String(port), DATA_DIR: mkdtempSync(join(tmpdir(), "lb-srv-")) }, stdio: ["ignore", "pipe", "pipe"] });
   try {
     await new Promise<void>((ok, fail) => { srv.stdout!.on("data", (d) => String(d).includes("LiveBoard on") && ok()); srv.on("exit", fail); });
-    const { session } = await (await fetch(`${base}/api/sessions`, { method: "POST", headers: { "content-type": "application/json" }, body: '{"consent":true}' })).json();
+    const { session, teacherKey } = await (await fetch(`${base}/api/sessions`, { method: "POST", headers: { "content-type": "application/json" }, body: '{"consent":true}' })).json();
     const ws = `ws://localhost:${port}/ws?session=${session.id}`;
     const closeCode = (msgs: string[], opts?: WebSocket.ClientOptions) => new Promise<number>((ok) => {
       const w = new WebSocket(ws, opts);
@@ -25,6 +25,11 @@ test("server survives malformed WebSocket input and checks the teacher key", asy
     await closeCode([], { headers: { origin: "garbage" } });
     await new Promise<void>((ok) => request(`${base}/ws?session=x`, { headers: { connection: "Upgrade", upgrade: "websocket", origin: "::bad" } }).on("error", () => ok()).on("close", () => ok()).end());
     assert.equal(await closeCode(['{"t":"join","role":"teacher","key":"wrong"}']), 4403);
+    const lesson = (key: string, b: object) => fetch(`${base}/api/sessions/${session.id}/lesson`, { method: "POST",
+      headers: { "content-type": "application/json", "x-teacher-key": key }, body: JSON.stringify(b) });
+    assert.equal((await lesson("wrong", { topic: "SQL" })).status, 403, "Workbench is teacher-only");
+    assert.equal((await lesson(teacherKey, { topic: "" })).status, 400);
+    assert.equal((await lesson(teacherKey, { topic: "SQL" })).status, 503, "no AI key configured: a clear error, not a crash");
     assert.equal((await fetch(`${base}/api/health`)).status, 200, "server is still up");
   } finally { srv.kill(); }
 });

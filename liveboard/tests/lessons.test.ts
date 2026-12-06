@@ -1,0 +1,54 @@
+// Workbench lesson generator: model output is checked beat by beat; bad parts are dropped, code output is never trusted.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { acceptLesson, generateLesson, parseLessonRequest, type LessonRequest } from "../server/lessons.ts";
+import { Router, ProviderError, type Provider } from "../server/router.ts";
+
+const REQ: LessonRequest = { topic: "SQL joins", level: "beginner", minutes: 30, audience: "" };
+const beat = (title: string, extra: object = {}) => ({ title, say: ["first point", "second point"], terms: ["JOIN"], ...extra });
+const GOOD = {
+  title: "SQL joins", goals: ["Combine tables"], prerequisites: ["SELECT basics"],
+  beats: [
+    beat("Recap: what you need to know", { visual: { topic: "Tables", ops: [{ op: "add", object: { id: "t", type: "table", columns: ["id", "name"], rows: [["1", "Ana"]] } }] } }),
+    beat("Inner join", { visual: { topic: "Join", caption: "claims", ops: [{ op: "add", object: { id: "c", type: "code", language: "sql",
+      lines: [{ code: "SELECT * FROM a JOIN b ON a.id = b.a_id;", note: "match rows" }], output: ["made-up output"] } }] },
+      check: { question: "Which rows does INNER JOIN keep?", options: ["Matches only", "All left rows"], answer: 0, why: "Only matching pairs." } }),
+    beat("Bad visual", { visual: { topic: "x", ops: [{ op: "add", object: { id: "z", type: "hologram" } }] },
+      check: { question: "q?", options: ["only one"], answer: 3, why: "" } }),
+    { title: "too thin", say: ["one"] },
+    beat("Summary"),
+  ],
+};
+
+test("acceptLesson keeps valid beats, drops invalid parts, and strips model-claimed code output", () => {
+  const { lesson, dropped } = acceptLesson("```json\n" + JSON.stringify(GOOD) + "\n```", REQ);
+  assert.equal(lesson.beats.length, 4, "the beat with one talking point is dropped");
+  assert.match(lesson.id, /^ai-[0-9a-f]{12}$/);
+  assert.equal(lesson.aiGenerated, true);
+  assert.deepEqual(lesson.prerequisites, ["SELECT basics"]);
+  const code = (lesson.beats[1].visual!.ops[0] as { object: { output: string[] } }).object;
+  assert.deepEqual(code.output, [], "code output the model claims is never shown");
+  assert.match(lesson.beats[1].visual!.caption!, /not run/);
+  assert.ok(lesson.beats[1].check);
+  assert.equal(lesson.beats[2].visual, undefined); assert.equal(lesson.beats[2].check, undefined);
+  assert.equal(dropped.length, 3, dropped.join(" | "));
+});
+
+test("acceptLesson rejects junk and lessons with fewer than 3 usable beats (so the router tries the next provider)", () => {
+  assert.throws(() => acceptLesson("no json here", REQ), (e: unknown) => e instanceof ProviderError && e.kind === "bad_output");
+  assert.throws(() => acceptLesson(JSON.stringify({ beats: [beat("a"), beat("b")] }), REQ), /only 2 usable beats/);
+});
+
+test("parseLessonRequest clamps input", () => {
+  assert.equal(typeof parseLessonRequest({ topic: " " }), "string");
+  assert.deepEqual(parseLessonRequest({ topic: "Django ORM", level: "expert", minutes: 500, audience: 42 }),
+    { topic: "Django ORM", level: "beginner", minutes: 90, audience: "42" });
+});
+
+test("generateLesson falls back to the next provider when the first returns an unusable lesson", async () => {
+  const mk = (name: string, text: string): Provider => ({ name, model: `${name}-m`, configured: true, dailyLimit: 10,
+    async complete() { return { text, tokensIn: 1, tokensOut: 1 }; } });
+  const r = await generateLesson(new Router([mk("gemini", "{\"beats\":[]}"), mk("anthropic", JSON.stringify(GOOD))]), REQ);
+  assert.equal(r.provider, "anthropic");
+  assert.equal(r.lesson.beats.length, 4);
+});
