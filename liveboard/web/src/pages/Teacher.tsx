@@ -14,6 +14,7 @@ import { saveBoard } from "../saveBoard.ts";
 import { LessonPlayer, allLessons, planOf } from "../LessonPlayer.tsx";
 import { TeacherQuiz } from "../Quiz.tsx";
 import { DRAG_TYPE, WordBank, useWordBank } from "../WordBank.tsx";
+import { Explainer, type ExplainSeed } from "../Explainer.tsx";
 import { MY_COURSE, Workbench, loadMyLessons, myCourse } from "../Workbench.tsx";
 import { browserSpeechSupported, startBrowserSpeech, startServerSpeech, type Capture, type Engine } from "../speech.ts";
 
@@ -109,6 +110,7 @@ export function Teacher({ id }: { id: string }) {
       setOverlayNote(r.cached ? "" : `3D overlay by ${r.provider}. Check it before relying on it.`);
     } catch (err) { setOverlayNote((err as Error).message); }
   };
+  const [seed, setSeed] = useState<ExplainSeed | null>(null); // "Explain live" on a premade beat
   const quiz = (c: Check) => { setQuizAnswer(c.answer); send({ t: "poll", poll: c }); };
   /** A word-bank topic dropped on the board: AI draws it; without AI, the topic becomes the board's title to talk over. */
   const teachTopic = (topic: string) => {
@@ -162,7 +164,8 @@ export function Teacher({ id }: { id: string }) {
                 onLesson={(l) => nav.set({ course: nav.course!.id, lesson: l, beat: 0 })} onBeat={(b) => nav.set({ ...nav.place!, lesson: nav.lesson!.id, beat: b })}
                 onVisual={showVisual} onQuiz={quiz} onTerm={bank.add}
                 onLab={ended ? undefined : (lab) => send({ t: "lab", lab: lab?.id ?? null, custom: lab?.custom })} openLab={live.lab} labStats={live.labStats}
-                live={ended ? undefined : { session: id, teacherKey: key }} onOverlay={ended ? undefined : (b) => void overlayFor(b)} />
+                live={ended ? undefined : { session: id, teacherKey: key }} onOverlay={ended ? undefined : (b) => void overlayFor(b)}
+                onExplain={ended ? undefined : (b) => setSeed({ topic: b.title, source: b.say.join("\n"), n: (seed?.n ?? 0) + 1 })} />
             ) : (
               <section className="card"><h3>Teach from a premade course</h3>
                 <div className="row"><select defaultValue="" onChange={(e) => e.target.value && nav.set({ course: e.target.value, lesson: "", beat: 0 })} aria-label="Course">
@@ -171,6 +174,7 @@ export function Teacher({ id }: { id: string }) {
               </section>
             )}
             {nav.course && <p className="small"><button onClick={() => nav.set(null)}>Leave the course</button></p>}
+            {!ended && <Explainer session={id} teacherKey={key} send={send} onQuiz={quiz} seed={seed} />}
             {!ended && <Workbench session={id} teacherKey={key} topics={bank.words} onTeach={(l) => nav.set({ course: MY_COURSE, lesson: l, beat: 0 })} />}
           </section>
 

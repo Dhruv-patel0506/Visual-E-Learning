@@ -1,0 +1,253 @@
+// Live Explainer: the AI teaches by drawing while a voice narrates, part after part, for minutes or hours.
+//  - Topic course: a topic and a length (15 min to 4 h) -> a sequential plan of ~5-minute parts.
+//  - Transcript course: a lecture transcript (any language, .txt/.srt/.vtt) -> English text, key-concept table and a
+//    plan that follows the lecture; each part is taught from its own paragraphs, in more depth, with drawings.
+//  - Quick explain: one topic or question, one part.
+// Parts are drawn ahead in the background (the next two), so teaching runs on without waits. A question asked
+// mid-course is answered with its own drawing, then the course continues where it was. Narration uses this device's
+// voices (nothing is sent anywhere). With "Show on students' screens" the drawing and caption follow on every screen.
+import { useEffect, useRef, useState } from "react";
+import { api } from "./api.ts";
+import { parseScene, type Scene } from "../../shared/sketch.ts";
+import type { Check } from "../../courses/kit.ts";
+import { SketchStage } from "./Sketch.tsx";
+
+interface Part { title: string; goal: string; module: string; paras?: [number, number] }
+interface Course {
+  title: string; summary: string; parts: Part[]; level: string;
+  concepts: { term: string; meaning: string; example: string }[]; language?: string; paragraphs?: string[];
+}
+type Slot = Scene | { error: string } | "loading";
+const STORE = "lb-explainer", isScene = (v: Slot | undefined): v is Scene => !!v && typeof v === "object" && "steps" in v;
+export interface ExplainSeed { topic: string; source: string; n: number }
+
+function load(): { course: Course; scenes: Record<number, Scene>; part: number } | null {
+  try {
+    const v = JSON.parse(localStorage.getItem(STORE) ?? "null");
+    if (!v?.course?.parts?.length) return null;
+    const scenes: Record<number, Scene> = {};
+    for (const [k, s] of Object.entries(v.scenes ?? {})) { const r = parseScene(s); if ("scene" in r) scenes[Number(k)] = r.scene; }
+    return { course: v.course, scenes, part: Math.min(v.part ?? 0, v.course.parts.length - 1) };
+  } catch { return null; }
+}
+function store(course: Course | null, scenes: Record<number, Slot>, part: number) {
+  const ok = Object.fromEntries(Object.entries(scenes).filter(([, s]) => isScene(s)));
+  try { localStorage.setItem(STORE, JSON.stringify(course ? { course, scenes: ok, part } : null)); } catch { /* full or private mode */ }
+}
+function download(course: Course, scenes: Record<number, Slot>) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([JSON.stringify({ course, scenes: Object.fromEntries(Object.entries(scenes).filter(([, s]) => isScene(s))) }, null, 1)], { type: "application/json" }));
+  a.download = `${course.title.replace(/[^\w-]+/g, "-").toLowerCase() || "course"}.explainer.json`;
+  a.click(); URL.revokeObjectURL(a.href);
+}
+const sentences = (t: string) => t.match(/[^.!?]+[.!?]*\s*/g) ?? [t];
+
+export function Explainer({ session, teacherKey, send, onQuiz, seed }:
+  { session: string; teacherKey: string; send(m: object): void; onQuiz?(c: Check): void; seed?: ExplainSeed | null }) {
+  const saved = useRef(load());
+  const [mode, setMode] = useState<"topic" | "transcript" | "quick">("topic");
+  const [topic, setTopic] = useState(""), [level, setLevel] = useState("beginner"), [hours, setHours] = useState(1);
+  const [text, setText] = useState(""), [busy, setBusy] = useState(""), [error, setError] = useState("");
+  const [course, setCourse] = useState<Course | null>(saved.current?.course ?? null);
+  const [scenes, setScenes] = useState<Record<number, Slot>>(saved.current?.scenes ?? {});
+  const [part, setPart] = useState(saved.current?.part ?? 0), [step, setStep] = useState(0), [playing, setPlaying] = useState(false);
+  const [detour, setDetour] = useState<{ q: string; scene: Scene | null; step: number } | null>(null), [question, setQuestion] = useState("");
+  const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]), [voice, setVoice] = useState(""), [rate, setRate] = useState(1), [mute, setMute] = useState(false);
+  const [onScreens, setOnScreens] = useState(false), [threeD, setThreeD] = useState(true);
+  const stage = useRef<HTMLDivElement>(null), queue = useRef(Promise.resolve()), asked = useRef(new Set<number>());
+  const post = <T,>(path: string, body: object) => api<T>(`/api/sessions/${session}/${path}`, { method: "POST",
+    headers: { "content-type": "application/json", "x-teacher-key": teacherKey }, body: JSON.stringify(body) });
+
+  const scene = detour ? detour.scene : isScene(scenes[part]) ? scenes[part] as Scene : null;
+  const at = detour ? detour.step : step;
+  useEffect(() => store(course, scenes, part), [course, scenes, part]);
+
+  // Voices of this device (English first), loaded asynchronously by most browsers.
+  useEffect(() => {
+    if (typeof speechSynthesis === "undefined") return;
+    const get = () => setVoices(speechSynthesis.getVoices().filter((v) => v.lang.toLowerCase().startsWith("en")));
+    get(); speechSynthesis.addEventListener("voiceschanged", get);
+    return () => speechSynthesis.removeEventListener("voiceschanged", get);
+  }, []);
+
+  // A part from a premade lesson ("Explain live" on a beat): explain it right away.
+  useEffect(() => { if (seed) { setMode("quick"); setTopic(seed.topic); void start({ title: seed.topic, goal: "", module: "" }, seed.source); stage.current?.scrollIntoView({ behavior: "smooth" }); } }, [seed?.n]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /** A quick explain plays at once; a planned course waits for the teacher to press play. */
+  function begin(c: Course, first: Record<number, Slot> = {}, play = false) {
+    asked.current.clear(); retries.current.clear(); setCourse(c); setScenes(first); setPart(0); setStep(0); setDetour(null); setPlaying(play);
+  }
+  async function start(single?: Part, source = "") {
+    setError(""); setPlaying(false);
+    if (single) return begin({ title: single.title, summary: "", parts: [single], concepts: [], level, ...(source ? { paragraphs: [source] } : {}) }, {}, true);
+    setBusy(mode === "transcript" ? "Translating and structuring the transcript…" : "Planning the course…");
+    try {
+      type Out = { plan: Omit<Course, "level">; language?: string; paragraphs?: string[] };
+      const r = mode === "transcript" ? await post<Out>("transcript", { text, level }) : await post<Out>("plan", { topic, level, hours });
+      const extra = r.paragraphs ? { language: r.language, paragraphs: r.paragraphs } : {};
+      begin({ ...r.plan, level, ...extra });
+    } catch (e) { setError((e as Error).message); } finally { setBusy(""); }
+  }
+
+  // Draw the current part and the next two in the background, one request at a time.
+  const sourceOf = (c: Course, p: Part) => !c.paragraphs ? "" : p.paras ? c.paragraphs.slice(p.paras[0] - 1, p.paras[1]).join("\n\n").slice(0, 12000) : c.paragraphs.join("\n\n").slice(0, 12000);
+  const fetchPart = (i: number) => {
+    if (!course || i >= course.parts.length || asked.current.has(i) || isScene(scenes[i])) return;
+    asked.current.add(i);
+    const c = course, p = c.parts[i];
+    setScenes((s) => ({ ...s, [i]: "loading" }));
+    queue.current = queue.current.then(() => post<{ scene: Scene }>("explain", { topic: p.title, goal: p.goal, level: c.level, course: c.parts.length > 1 ? c.title : "",
+      part: i + 1, of: c.parts.length, covered: c.parts.slice(0, i).map((x) => x.title), source: sourceOf(c, p) })
+      .then((r) => setScenes((s) => ({ ...s, [i]: r.scene })))
+      .catch((e) => {
+        asked.current.delete(i); setScenes((s) => ({ ...s, [i]: { error: (e as Error).message } }));
+        const n = (retries.current.get(i) ?? 0) + 1; // the AI is often briefly busy: try again on its own, a few times
+        retries.current.set(i, n);
+        if (n <= 3) setTimeout(() => fetchRef.current(i), 20_000);
+      }));
+  };
+  const retries = useRef(new Map<number, number>()), fetchRef = useRef(fetchPart);
+  fetchRef.current = fetchPart;
+  useEffect(() => { if (course) [part, part + 1, part + 2].forEach(fetchPart); }, [course, part]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const next = () => {
+    if (!scene) return;
+    if (at < scene.steps.length - 1) return detour ? setDetour({ ...detour, step: at + 1 }) : setStep(at + 1);
+    if (detour) return setDetour(null);                              // question answered: back to the course
+    if (course && part < course.parts.length - 1) { setPart(part + 1); setStep(0); } else setPlaying(false);
+  };
+  const prev = () => (detour ? setDetour({ ...detour, step: Math.max(0, at - 1) }) : step > 0 ? setStep(step - 1) : part > 0 && (setPart(part - 1), setStep(0)));
+
+  // Autopilot: narrate the step (sentence by sentence: long utterances stall in some browsers), then move on.
+  useEffect(() => {
+    if (!playing || !scene) return;
+    let alive = true, timer: ReturnType<typeof setTimeout> | undefined;
+    const say = scene.steps[at].say, done = () => { if (alive) timer = setTimeout(next, 700); };
+    if (mute || typeof speechSynthesis === "undefined") timer = setTimeout(next, Math.max(4000, say.split(/\s+/).length * 400 / rate));
+    else {
+      speechSynthesis.cancel();
+      const parts = sentences(say), v = voices.find((x) => x.name === voice);
+      parts.forEach((t, i) => {
+        const u = new SpeechSynthesisUtterance(t);
+        u.rate = rate; u.lang = v?.lang ?? "en-US"; if (v) u.voice = v;
+        if (i === parts.length - 1) u.onend = u.onerror = done;
+        speechSynthesis.speak(u);
+      });
+    }
+    return () => { alive = false; clearTimeout(timer); if (typeof speechSynthesis !== "undefined") speechSynthesis.cancel(); };
+  }, [playing, scene, at, mute, voice, rate]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Students' screens follow the drawing.
+  const shown = useRef<Scene | null>(null);
+  useEffect(() => {
+    if (!onScreens) { if (shown.current) send({ t: "explain", scene: null }); shown.current = null; return; }
+    if (!scene) return;
+    if (shown.current !== scene) { shown.current = scene; send({ t: "explain", scene, step: at }); } else send({ t: "explain_step", step: at });
+  }, [onScreens, scene, at]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  async function ask(e: React.FormEvent) {
+    e.preventDefault();
+    const q = question.trim();
+    if (!q || !course) return;
+    setQuestion(""); setDetour({ q, scene: null, step: 0 });
+    try {
+      const p = course.parts[part];
+      const r = await post<{ scene: Scene }>("explain", { topic: p.title, question: q, level: course.level, course: course.title, part: part + 1,
+        of: course.parts.length, covered: course.parts.slice(0, part + 1).map((x) => x.title), source: sourceOf(course, p) });
+      setDetour({ q, scene: r.scene, step: 0 }); setPlaying(true);
+    } catch (err) { setDetour(null); setError((err as Error).message); }
+  }
+  function open(f: File) {
+    f.text().then((t) => {
+      if (/\.json$/i.test(f.name)) {
+        const v = JSON.parse(t), c = v.course as Course, got: Record<number, Slot> = {};
+        if (!c?.title || !Array.isArray(c.parts) || !c.parts.every((p) => typeof p?.title === "string")) throw new Error("not a saved explainer course");
+        for (const [k, s] of Object.entries(v.scenes ?? {})) { const r = parseScene(s); if ("scene" in r) got[Number(k)] = r.scene; }
+        begin({ ...c, concepts: Array.isArray(c.concepts) ? c.concepts : [] }, got);
+      } else { setMode("transcript"); setText(t.slice(0, 120_000)); }
+    }).catch((e) => setError(`Could not open ${f.name}: ${(e as Error).message}`));
+  }
+
+  const slot = scenes[part], modules = course ? [...new Set(course.parts.map((p) => p.module))] : [];
+  return (
+    <section className="card explainer">
+      <h3>🎬 Live Explainer: the AI teaches by drawing</h3>
+      <div className="row tabs" role="tablist">
+        {([["topic", "Topic → course"], ["transcript", "Transcript → course"], ["quick", "Quick explain"]] as const).map(([m, label]) =>
+          <button key={m} role="tab" aria-selected={mode === m} className={mode === m ? "on" : ""} onClick={() => setMode(m)}>{label}</button>)}
+      </div>
+      <form onSubmit={(e) => { e.preventDefault(); void (mode === "quick" ? start({ title: topic.trim(), goal: "", module: "" }) : start()); }}>
+        {mode === "transcript" ? <>
+          <textarea value={text} onChange={(e) => setText(e.target.value)} rows={6} maxLength={120_000} aria-label="Lecture transcript"
+            placeholder="Paste a lecture transcript in any language, or open a .txt / .srt / .vtt file. It is translated into English, structured into a course, and taught part by part with drawings." />
+          <p className="small muted">{text.length.toLocaleString()}/120,000 characters. Names of people in the room are replaced by roles.</p>
+        </> : <div className="row">
+          <input value={topic} onChange={(e) => setTopic(e.target.value)} maxLength={160} aria-label="Explainer topic"
+            placeholder={mode === "quick" ? "Topic or question, e.g. How can an F-35B hover?" : "Course topic, e.g. How a language model is built"} />
+        </div>}
+        <div className="row">
+          <select value={level} onChange={(e) => setLevel(e.target.value)} aria-label="Explainer level">
+            <option value="beginner">Beginner (no background)</option><option value="intermediate">Intermediate</option><option value="advanced">Advanced</option>
+          </select>
+          {mode === "topic" && <select value={hours} onChange={(e) => setHours(Number(e.target.value))} aria-label="Course length">
+            {[0.25, 0.5, 1, 2, 3, 4].map((h) => <option key={h} value={h}>{h < 1 ? `${h * 60} minutes` : `${h} hour${h > 1 ? "s" : ""}`}</option>)}
+          </select>}
+          <label className="small file">📂 Open file<input type="file" accept=".txt,.srt,.vtt,.md,.json" onChange={(e) => { const f = e.target.files?.[0]; if (f) open(f); e.target.value = ""; }} /></label>
+          <span className="grow" />
+          <button className="primary" disabled={!!busy || (mode === "transcript" ? text.trim().length < 40 : topic.trim().length < 2)}>
+            {busy || (mode === "quick" ? "Explain it" : mode === "transcript" ? "Translate & build course" : "Plan the course")}</button>
+        </div>
+      </form>
+      {error && <p className="error small">{error}</p>}
+
+      {course && <>
+        <div className="row"><strong>{course.title}</strong><span className="muted small">{course.parts.length} part{course.parts.length > 1 ? "s" : ""} · about {course.parts.length * 5} min
+          {course.language ? ` · transcript language: ${course.language}` : ""}</span><span className="grow" />
+          <button onClick={() => download(course, scenes)}>Download course</button>
+          <button onClick={() => { if (onScreens) send({ t: "explain", scene: null }); shown.current = null; setOnScreens(false); setPlaying(false); setCourse(null); setScenes({}); }} aria-label="Close the course">✕</button></div>
+        {course.summary && <p className="small">{course.summary}</p>}
+        {course.parts.length > 1 && <div className="flowmap" aria-label="Course flow">
+          {modules.map((m) => <div key={m} className="lane"><h4>{m || "Course"}</h4><ol>
+            {course.parts.map((p, i) => p.module === m && <li key={i}><button className={i === part && !detour ? "on" : ""} title={p.goal}
+              onClick={() => { setDetour(null); setPart(i); setStep(0); }}>{isScene(scenes[i]) ? "✓" : scenes[i] === "loading" ? "…" : scenes[i] ? "⚠" : "○"} {i + 1}. {p.title}</button></li>)}
+          </ol></div>)}
+        </div>}
+        {course.concepts.length > 0 && <details className="small"><summary>Key concepts ({course.concepts.length})</summary>
+          <table className="concepts"><thead><tr><th>Term</th><th>Meaning</th><th>Example</th></tr></thead>
+            <tbody>{course.concepts.map((c) => <tr key={c.term}><td><strong>{c.term}</strong></td><td>{c.meaning}</td><td>{c.example}</td></tr>)}</tbody></table></details>}
+        {course.language && course.paragraphs && <details className="small"><summary>English transcript ({course.paragraphs.length} paragraphs)</summary>
+          <div className="english">{course.paragraphs.map((p, i) => <p key={i}><span className="muted">P{i + 1}</span> {p}</p>)}</div></details>}
+
+        <div ref={stage} className="explain-stage">
+          {detour && <p className="small notice">❓ {detour.q}{detour.scene ? "" : " · drawing the answer…"}</p>}
+          {scene ? <SketchStage scene={scene} step={at} show3d={threeD} />
+            : <div className="sketch-wait">{slot && typeof slot === "object" && "error" in slot
+              ? <p className="error">{slot.error}{(retries.current.get(part) ?? 0) <= 3 ? " Retrying in 20 s…" : ""} <button onClick={() => { retries.current.delete(part); fetchPart(part); }}>Try again now</button></p>
+              : <p className="muted">✏️ Drawing part {part + 1}: {course.parts[part].title}…</p>}</div>}
+        </div>
+        <div className="row controls">
+          <button onClick={prev} aria-label="Previous step">⏮</button>
+          <button className="primary" onClick={() => setPlaying(!playing)} disabled={!scene && !playing}>{playing ? "⏸ Pause" : "▶ Play"}</button>
+          <button onClick={next} disabled={!scene} aria-label="Next step">⏭</button>
+          <span className="small">{scene ? `Step ${at + 1}/${scene.steps.length}` : ""} · part {part + 1}/{course.parts.length}</span>
+          <span className="grow" />
+          <select value={voice} onChange={(e) => setVoice(e.target.value)} aria-label="Voice"><option value="">Default voice</option>
+            {voices.map((v) => <option key={v.name} value={v.name}>{v.name}</option>)}</select>
+          <select value={rate} onChange={(e) => setRate(Number(e.target.value))} aria-label="Speed">{[0.8, 0.9, 1, 1.1, 1.25].map((r) => <option key={r} value={r}>{r}×</option>)}</select>
+          <label className="small"><input type="checkbox" checked={mute} onChange={(e) => setMute(e.target.checked)} /> Mute</label>
+          {scene?.overlay && <label className="small"><input type="checkbox" checked={threeD} onChange={(e) => setThreeD(e.target.checked)} /> 3D</label>}
+          <label className="small"><input type="checkbox" checked={onScreens} onChange={(e) => setOnScreens(e.target.checked)} /> Show on students' screens</label>
+          <button onClick={() => stage.current?.requestFullscreen?.()} aria-label="Full screen">⛶</button>
+        </div>
+        {scene?.check && <div className="row small">Check: {scene.check.question}
+          {onQuiz && <button onClick={() => onQuiz(scene.check!)}>❓ Ask the class</button>}</div>}
+        <form className="row" onSubmit={ask}>
+          <input value={question} onChange={(e) => setQuestion(e.target.value)} maxLength={400} aria-label="Ask the explainer"
+            placeholder="Ask anything, e.g. “I still don't get why the loop stops” — answered with a drawing, then the course continues" />
+          <button disabled={!question.trim() || !!detour}>Ask</button>
+        </form>
+        <p className="small muted">AI-generated: check facts and code before relying on them. Narration uses this device's voice.</p>
+      </>}
+    </section>
+  );
+}

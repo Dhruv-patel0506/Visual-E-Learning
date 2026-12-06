@@ -5,6 +5,8 @@ import { extname, join, normalize, resolve } from "node:path";
 import { WebSocketServer, type WebSocket } from "ws";
 import { config } from "./config.ts";
 import { OverlayMaker, parseOverlayRequest } from "./overlay.ts";
+import { Explainer, MAX_TRANSCRIPT, parsePlanRequest, parseSceneRequest } from "./explainer.ts";
+import { LEVELS } from "./lessons.ts";
 import { generateLesson, parseLessonRequest, savedLessonProblem } from "./lessons.ts";
 import { Planner, PlanCache } from "./planner.ts";
 import { makeProvider, Router } from "./router.ts";
@@ -23,6 +25,7 @@ const meter: Meter | undefined = tenants ? {
 } : undefined;
 const sessions = new Sessions(config, planner, () => router.anyAvailable, meter);
 const overlays = new OverlayMaker();
+const explainer = new Explainer();
 const labs = await loadLabs(), sandbox = new SqlSandbox(config.sandboxConcurrency);
 const stt = new SpeechToText(config.stt);
 const DIST = resolve(import.meta.dirname, "..", "dist");
@@ -67,6 +70,13 @@ async function body(req: IncomingMessage, max: number): Promise<Buffer> {
 async function jsonBody(req: IncomingMessage, max = 64_000): Promise<Record<string, unknown>> {
   try { const v = JSON.parse((await body(req, max)).toString("utf8") || "{}"); return v && typeof v === "object" ? v : {}; }
   catch (e) { throw Object.assign(new Error((e as { status?: number }).status ? (e as Error).message : "invalid JSON"), { status: (e as { status?: number }).status ?? 400 }); }
+}
+/** The checks every AI request passes: a provider is up, the per-session cap, the institution's quota. */
+async function aiGate(s: Session, capped: string | false): Promise<{ status: number; error: string } | null> {
+  if (!router.anyAvailable) return { status: 503, error: "No AI provider is configured or available. Set GEMINI_API_KEY (or ANTHROPIC_API_KEY) in .env." };
+  if (capped) return { status: 429, error: capped };
+  const denied = meter && s.institutionId ? await meter.deny(s) : "";
+  return denied ? { status: 402, error: denied } : null;
 }
 const teacherOnly = (s: Session, req: IncomingMessage) => sessions.isTeacher(s, req.headers["x-teacher-key"]);
 
@@ -148,16 +158,14 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     if (action === "" && req.method === "GET") return json(res, 200, sessions.publicInfo(s));
     // Polling fallback for students whose network blocks WebSockets: the board, the live quiz, and voting.
     if (action === "/scene" && req.method === "GET") return json(res, 200, { session: sessions.publicInfo(s), scene: s.scene, quiz: sessions.quizFor(s), lab: s.lab ?? null,
-      overlay: s.overlay ?? null, ink: s.ink ?? [] });
+      overlay: s.overlay ?? null, ink: s.ink ?? [], explain: s.explain ?? null });
     if (action === "/vote" && req.method === "POST") { const b = await jsonBody(req); sessions.vote(s, b.voter, b.id, b.choice); return json(res, 200, { ok: true }); }
     if (!teacherOnly(s, req)) return json(res, 403, { error: "Teacher key required." });
     if (action === "/lesson" && req.method === "POST") { // Workbench: draft a whole lesson with the AI router
       const r = parseLessonRequest(await jsonBody(req));
       if (typeof r === "string") return json(res, 400, { error: r });
-      if (!router.anyAvailable) return json(res, 503, { error: "No AI provider is configured or available. Set GEMINI_API_KEY (or ANTHROPIC_API_KEY) in .env." });
-      if ((s.lessons ?? 0) >= config.lessonsPerSession) return json(res, 429, { error: `This session already generated ${config.lessonsPerSession} lessons.` });
-      const denied = meter && s.institutionId ? await meter.deny(s) : "";
-      if (denied) return json(res, 402, { error: denied });
+      const stop = await aiGate(s, (s.lessons ?? 0) >= config.lessonsPerSession && `This session already generated ${config.lessonsPerSession} lessons.`);
+      if (stop) return json(res, stop.status, { error: stop.error });
       s.lessons = (s.lessons ?? 0) + 1; s.aiCalls++; // counted on the session: a time-window limiter would reset when idle
       try {
         const out = await generateLesson(router, r, { sandbox, overlays });
@@ -181,6 +189,36 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
         if (s.institutionId) meter?.record(s, "board", { provider: out.provider, tokensIn: out.tokensIn, tokensOut: out.tokensOut });
         return json(res, 200, out);
       } catch (e) { console.error("overlay failed:", (e as Error).message); return json(res, 502, { error: "The AI could not make a usable 3D overlay. Try again." }); }
+    }
+    if (action === "/explain" && req.method === "POST") { // Live Explainer: one narrated, animated part
+      const r = parseSceneRequest(await jsonBody(req, 64_000));
+      if (typeof r === "string") return json(res, 400, { error: r });
+      const hit = explainer.cachedScene(r);
+      if (hit) return json(res, 200, { scene: hit, provider: "cache", cached: true });
+      const stop = await aiGate(s, (s.scenes ?? 0) >= config.scenesPerSession && `This lesson already made ${config.scenesPerSession} explainer parts.`);
+      if (stop) return json(res, stop.status, { error: stop.error });
+      s.scenes = (s.scenes ?? 0) + 1; s.aiCalls++;
+      try {
+        const out = await explainer.scene(router, r);
+        if (s.institutionId) meter?.record(s, "board", { provider: out.provider, tokensIn: out.tokensIn, tokensOut: out.tokensOut });
+        return json(res, 200, { scene: out.scene, provider: out.provider, model: out.model, cached: false });
+      } catch (e) { console.error("explainer scene failed:", (e as Error).message); return json(res, 502, { error: "The AI could not draw this part. Try again." }); }
+    }
+    if ((action === "/plan" || action === "/transcript") && req.method === "POST") { // a course plan from a topic or a lecture transcript
+      const b = await jsonBody(req, action === "/plan" ? 16_000 : MAX_TRANSCRIPT * 4);
+      const level = LEVELS.find((l) => l === b.level) ?? "beginner";
+      const plan = action === "/plan" ? parsePlanRequest(b) : null, text = typeof b.text === "string" ? b.text.trim() : "";
+      if (typeof plan === "string") return json(res, 400, { error: plan });
+      if (!plan && text.length < 40) return json(res, 400, { error: "Paste or upload a transcript (at least a few sentences)." });
+      if (!plan && text.length > MAX_TRANSCRIPT) return json(res, 400, { error: `The transcript is too long (max ${MAX_TRANSCRIPT} characters, about 3 hours of speech). Split it.` });
+      const stop = await aiGate(s, (s.lessons ?? 0) >= config.lessonsPerSession && `This session already planned ${config.lessonsPerSession} courses or lessons.`);
+      if (stop) return json(res, stop.status, { error: stop.error });
+      s.lessons = (s.lessons ?? 0) + 1; s.aiCalls++;
+      try {
+        const { tokensIn, tokensOut, ...out } = plan ? await explainer.plan(router, plan) : await explainer.transcript(router, text, level);
+        if (s.institutionId) meter?.record(s, "lesson", { provider: out.provider, tokensIn, tokensOut });
+        return json(res, 200, out);
+      } catch (e) { console.error(`explainer ${action} failed:`, (e as Error).message); return json(res, 502, { error: "The AI could not build the course plan. Try again." }); }
     }
     if (action === "/library") { // the institution's shared lessons (institutions mode only)
       const inst = s.institutionId;
@@ -288,6 +326,8 @@ function onSocket(ws: WebSocket, sessionId: string, ip: string) {
     if (m.t === "poll_close") return sessions.closePoll(s);
     if (m.t === "capture") return sessions.setCapturing(s, m.on === true);
     if (m.t === "overlay") { const err = sessions.setOverlay(s, m.overlay ?? null); if (err) send({ t: "error", text: `3D overlay not valid: ${err}` }); return; }
+    if (m.t === "explain") { const err = sessions.setExplain(s, m.scene ?? null, m.step); if (err) send({ t: "error", text: `Explainer scene not valid: ${err}` }); return; }
+    if (m.t === "explain_step") return sessions.explainStep(s, m.step);
     if (m.t === "ink") { const err = sessions.addInk(s, m.stroke); if (err) send({ t: "error", text: `Drawing not saved: ${err}` }); return; }
     if (m.t === "ink_erase") return sessions.eraseInk(s, m.ids);
     if (m.t === "ink_clear") return sessions.clearInk(s);

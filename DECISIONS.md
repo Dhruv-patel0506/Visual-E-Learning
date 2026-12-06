@@ -63,5 +63,15 @@ connection. Like board visuals, the AI returns data in a closed schema (shapes, 
 numbers), validated on the server before anyone sees it; overlays are cached by beat so repeats cost nothing. The
 desktop overlay over other apps (VS Code, DBeaver) and screen reading are not built (see the review of that design).
 
+## D16 — The Live Explainer draws 2D scenes step by step, with 3D as a companion
+Real-time teaching graphics (as in HeyClicky) are mostly diagrams that build up while a voice explains, so the core is a
+narrated 2D scene: elements appear at their step and are drawn in, with flow lines, tables, arrays and code walks. The
+AI returns data in a closed schema (shared/sketch.ts); freehand shapes are SVG path data limited to path commands and
+numbers, rendered by React as an attribute, never markup. Parsing is lenient (bad elements are dropped, unknown keys
+stripped) because small models vary, but a scene must have 6+ steps, and a shown program must be walked. Code is only
+offered for programming topics (keyword check) and never executed; walks are labelled as predictions. Long courses are
+planned up front and drawn part by part ahead of playback, which keeps each AI call small and lets teaching run for
+hours. Narration is browser speech synthesis: free, private and instant, at the cost of voice quality.
+
 ## D5 — Vendored front-end libraries (Plotly 2.35.2, math.js 13.2.0, KaTeX 0.16.11)
 Lessons work offline and on static hosts, and no third-party CDN is involved at view time. Math expressions are evaluated with math.js `compile`, after a symbol allow-list check on both the server and the client.

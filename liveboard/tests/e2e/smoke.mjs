@@ -58,7 +58,7 @@ try {
   await teacher.locator(".log .lines p", { hasText: "heart pumps" }).waitFor();
 
   // Premade course: choose one, its first beat's visual reaches the student; walk to a beat with a quiz and run it.
-  await teacher.getByLabel("Course").selectOption("data-analytics");
+  await teacher.getByLabel("Course", { exact: true }).selectOption("data-analytics");
   await teacher.getByRole("button", { name: "Show visual again" }).waitFor();
   await student.waitForFunction(() => document.querySelectorAll("svg g[data-id]").length > 0);
   for (let i = 0; i < 12 && !(await teacher.getByRole("button", { name: "❓ Ask the class" }).isVisible()); i++)
@@ -128,6 +128,24 @@ try {
   await teacher.getByRole("button", { name: "Close the lab" }).click();
   await student.getByLabel("SQL query").waitFor({ state: "detached" });
   await teacher.getByRole("button", { name: "Leave the course" }).click();
+
+  // Live Explainer, no AI needed: a saved course opens, steps draw in, and students' screens follow the drawing.
+  const scene = { title: "Heart pump", steps: ["Blood returns through the veins.", "The right side pumps it to the lungs.", "The left side pumps it to the body."].map((say, i) => ({ say, focus: i ? [`a${i}`] : [] })),
+    elements: [{ id: "heart", kind: "path", d: "M500 200 C 420 120 300 200 380 300 L 500 420 L 620 300 C 700 200 580 120 500 200 Z", color: "red", fill: true, at: 0 },
+      { id: "a1", kind: "arrow", points: [[380, 300], [200, 300]], flow: true, label: "to the lungs", color: "sky", at: 1 },
+      { id: "a2", kind: "arrow", points: [[620, 300], [820, 300]], flow: true, label: "to the body", color: "red", at: 2 }] };
+  await teacher.locator(".explainer input[type=file]").setInputFiles({ name: "heart.explainer.json", mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify({ course: { title: "Circulation", summary: "", level: "beginner", concepts: [], parts: [{ title: "Heart pump", goal: "", module: "Heart" }] }, scenes: { 0: scene } })) });
+  await teacher.locator(".explain-stage svg.sketch").waitFor();
+  await teacher.getByLabel("Show on students' screens").check();
+  await student.locator(".sketch-stage .caption", { hasText: "Blood returns through the veins." }).waitFor();
+  await teacher.getByLabel("Next step").click();
+  await student.locator("svg.sketch text", { hasText: "to the lungs" }).waitFor();
+  await student.locator(".sketch-stage .caption", { hasText: "pumps it to the lungs" }).waitFor();
+  if (shots) await student.screenshot({ path: `${shots}/student-explainer.png` });
+  await teacher.getByLabel("Show on students' screens").uncheck();
+  await student.locator(".sketch-stage").waitFor({ state: "detached" });
+  await teacher.getByRole("button", { name: "Close the course" }).click();
 
   // SQL lab: the teacher opens the beat's lab for the class; a student edits and runs it; the teacher sees the count.
   await teacher.getByLabel("Course", { exact: true }).selectOption("sql");

@@ -273,6 +273,30 @@ examples/ ready-made scene plans
   frame and the ink, plus a JSON file with the same data). **💾 Save** does it any time; students have the same button.
 - **🔊 Read aloud** reads the beat's talking points with the device's own voice (speech synthesis; nothing is sent).
 
+## Live Explainer: the AI teaches by drawing
+
+A narrated, animated whiteboard that teaches on its own, like a live explainer video (Teacher page, "🎬 Live Explainer").
+
+- **Topic → course**: a topic and a length (15 minutes to 4 hours) become a sequential plan of ~5-minute parts, from
+  what a non-specialist knows to how professionals use it (for algorithms: intuition → by hand → each stage → maths
+  in plain words → code line by line → what the library does inside → a project → pitfalls).
+- **Transcript → course**: paste or open a lecture transcript (`.txt`, `.srt`, `.vtt`) in any language. It is cleaned
+  and translated into English (chunks in parallel, usually seconds), names of people in the room become roles, and you
+  get the English text, a key-concept table, and a course flow where each part is taught from its own paragraphs.
+- **Quick explain**: one topic or question, one part. "🎬 Explain live" on any premade course beat does the same.
+
+Each part is a scene: 6-14 narrated steps and a drawing that builds up with them: freehand outlines of the real thing
+(an aircraft, a heart and its vessels), animated flow lines (air, blood, data), tables, NumPy-style arrays, and, for
+programming topics only, a program walked line by line with the variables after each line. Scenes can carry a 3D model
+and a quiz question for the class. Narration uses the device's own voices (choose voice and speed; nothing is sent
+anywhere); "Show on students' screens" puts the drawing and caption on every student's device. The next two parts are
+drawn in the background while one plays, a busy AI is retried automatically, and a question typed mid-course is answered
+with its own drawing before the course continues. Courses are kept in the browser and can be downloaded and reopened.
+
+Limits: code walks are the AI's prediction, not a run, and the player says so. The narration language is English.
+Drawing quality depends on the model; check facts before class. `AI_SCENES_PER_SESSION` (default 150) caps scenes per
+lesson; `SESSION_MAX_MINUTES` now defaults to 240 so a long course fits in one live lesson.
+
 ## Institutions, seats and SQL labs
 
 **Institutions mode** (set `DATABASE_URL`, PostgreSQL 14+): starting a lesson needs a seat key from the institution's
@@ -319,5 +343,5 @@ that only that institution's seats can see.
 - AI keys are configured once on the server (`.env`); per-teacher "bring your own key" is not built yet.
 - Workbench drafts are AI-written: facts can be wrong and code in them is not run. Teachers must review them; they
   are stored only in the teacher's browser (or a downloaded JSON file).
-- The Gemini and Claude adapters were tested against mocked responses, not live keys (none were available here).
+- Gemini is tested live (OpenAI-compatible endpoint); the Claude adapter only against mocked responses.
 - The word bank lives in one browser; it is not synced across a teacher's devices (no teacher accounts yet).

@@ -3,6 +3,7 @@
 // length whether or not any AI provider is reachable: the board simply stays as it is or uses manual templates.
 import { MAX_STROKES, Stroke } from "../shared/ink.ts";
 import { parseOverlay, type Overlay } from "../shared/overlay.ts";
+import { parseScene, type Scene } from "../shared/sketch.ts";
 import type { Lab } from "./sandbox.ts";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -28,6 +29,8 @@ export interface Session {
   customLabs?: Map<string, Lab>;
   overlay?: Overlay | null;                           // the 3D overlay over the board, if any
   overlays?: number;                                  // AI overlays generated this lesson (cache misses)
+  explain?: { scene: Scene; step: number } | null;    // the Live Explainer scene on every screen, and its step
+  scenes?: number;                                    // Live Explainer scenes generated (cache misses)
   ink?: Stroke[];                                     // the teacher's whiteboard strokes                      // AI-written labs the teacher opened in this lesson
   labStats?: Record<string, { runs: number; errors: number; matched: number }>; // anonymous counts per lab
   institutionId?: string; seatId?: string;            // set when the lesson was started with an institution seat
@@ -109,6 +112,7 @@ export class Sessions {
     this.broadcast(s, this.status(s));
     if (s.lab) c.send({ t: "lab", lab: s.lab });
     if (s.overlay) c.send({ t: "overlay", overlay: s.overlay });
+    if (s.explain) c.send({ t: "explain", ...s.explain });
     if (s.ink?.length) c.send({ t: "ink_all", strokes: s.ink });
     if (s.poll) { c.send(this.pollMsg(s.poll)); if (s.poll.revealed) c.send(this.revealMsg(s.poll)); }
     if (s.status === "ended") c.send({ t: "ended", summary: this.summaryOf(s, c.role === "teacher") });
@@ -266,6 +270,21 @@ export class Sessions {
     const r = parseOverlay(v);
     if ("error" in r) return r.error;
     s.overlay = r.overlay; this.broadcast(s, { t: "overlay", overlay: r.overlay }); return "";
+  }
+
+  /** Shows (or removes, with null) a Live Explainer scene on every screen at a step. Returns a problem message. */
+  setExplain(s: Session, scene: unknown, step: unknown): string {
+    if (scene === null) { s.explain = null; this.broadcast(s, { t: "explain", scene: null, step: 0 }); return ""; }
+    const r = parseScene(scene);
+    if ("error" in r) return r.error;
+    const at = Math.min(r.scene.steps.length - 1, Math.max(0, Math.floor(Number(step)) || 0));
+    s.explain = { scene: r.scene, step: at }; this.broadcast(s, { t: "explain", ...s.explain }, "student"); return "";
+  }
+  /** Moves the shown scene to another step (cheap: no scene resent). */
+  explainStep(s: Session, step: unknown) {
+    if (!s.explain) return;
+    s.explain.step = Math.min(s.explain.scene.steps.length - 1, Math.max(0, Math.floor(Number(step)) || 0));
+    this.broadcast(s, { t: "explain_step", step: s.explain.step }, "student");
   }
 
   // Whiteboard ink: finished strokes only (bounded per lesson); students get each one as it lands.

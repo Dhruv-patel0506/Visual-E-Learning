@@ -1,0 +1,105 @@
+// Live Explainer scene, version 1: a narrated, step-by-step animated drawing (the HeyClicky-style "real-time graphic").
+// The AI returns data only. Each element appears at a narration step ("at") and is drawn in by the browser; each step
+// can highlight elements, walk a code listing line by line (with the variables after that line), or print output.
+// Freehand outlines (a jet, a heart, veins) are SVG path data restricted to path commands and numbers, rendered as an
+// attribute by React: no markup, no scripts, no URLs. Board units: x 0..1000, y 0..600.
+// Parsing is lenient where it is safe: unknown keys are stripped and empty placeholders ("", null, {}) ignored.
+import { z } from "zod";
+import { Color, CodeText, Id, Label, clamp } from "./schema.ts";
+import { Overlay } from "./overlay.ts";
+
+const X = z.number().finite().transform((n) => clamp(n, 0, 1000));
+const Y = z.number().finite().transform((n) => clamp(n, 0, 600));
+const Pt = z.tuple([X, Y]);
+const At = z.number().int().min(0).max(19).default(0);
+const obj = z.object; // strips unknown keys: nothing unexpected is kept, and a stray field does not lose the element
+const common = { id: Id, at: At, color: Color.default("ink") };
+/** SVG path data: commands and numbers only, starting with a move. */
+export const PathData = z.string().max(4000).regex(/^\s*[Mm][MmLlHhVvCcSsQqTtAaZz0-9.,\s+-]*$/, "path data: commands and numbers only");
+
+export const ELEMENTS = ["box", "circle", "text", "arrow", "path", "table", "code", "array"] as const;
+const Element = z.discriminatedUnion("kind", [
+  obj({ ...common, kind: z.literal("box"), x: X, y: Y, w: X, h: Y, label: Label(60).optional(), fill: z.boolean().default(false) }),
+  obj({ ...common, kind: z.literal("circle"), x: X, y: Y, r: z.number().finite().transform((n) => clamp(n, 4, 300)),
+    label: Label(60).optional(), fill: z.boolean().default(false) }),
+  obj({ ...common, kind: z.literal("text"), x: X, y: Y, text: Label(120), size: z.enum(["sm", "md", "lg"]).default("md") }),
+  // A connector through 2-8 points; "flow" animates dashes along it (blood, air, data moving).
+  obj({ ...common, kind: z.literal("arrow"), points: z.array(Pt).min(2).max(8), label: Label(40).optional(),
+    curve: z.boolean().default(false), flow: z.boolean().default(false), head: z.boolean().default(true) }),
+  // A freehand outline: the shape of the real thing (aircraft, organ, vessel, machine part).
+  obj({ ...common, kind: z.literal("path"), d: PathData, fill: z.boolean().default(false), flow: z.boolean().default(false),
+    label: Label(40).optional(), lx: X.optional(), ly: Y.optional() }),
+  obj({ ...common, kind: z.literal("table"), x: X, y: Y, w: X.default(400), title: Label(60).optional(),
+    columns: z.array(Label(24)).min(1).max(6), rows: z.array(z.array(Label(32)).max(6)).max(8), highlight: z.number().int().min(-1).max(7).default(-1) }),
+  obj({ ...common, kind: z.literal("code"), x: X, y: Y, w: X.default(520), language: Label(20).default("python"),
+    lines: z.array(CodeText(90)).min(1).max(18) }),
+  // A row of cells: a list, a NumPy array, a tensor slice, a stack.
+  obj({ ...common, kind: z.literal("array"), x: X, y: Y, cells: z.array(Label(12)).min(1).max(16), label: Label(40).optional(),
+    index: z.boolean().default(true) }),
+]);
+export type SketchElement = z.infer<typeof Element>;
+
+const Step = obj({
+  say: Label(600),                                                      // what the narrator says (also the caption)
+  focus: z.array(Id).max(6).default([]),                                // elements to highlight now
+  line: z.number().int().min(1).max(18).optional(),                     // code walk: the line running now (1-based)
+  vars: z.record(z.string().regex(/^[A-Za-z_][\w.[\]]{0,23}$/), Label(40)).optional(), // variables after that line
+  out: Label(80).optional(),                                            // a line the program prints at this step
+});
+export type SketchStep = z.infer<typeof Step>;
+
+const Check = obj({ question: Label(200), options: z.array(Label(100)).min(2).max(4), answer: z.number().int().min(0).max(3), why: Label(300) })
+  .refine((c) => c.answer < c.options.length, "answer must index an option");
+
+export const MAX_SCENE_JSON = 56_000;
+export interface Scene {
+  title: string; steps: SketchStep[]; elements: SketchElement[];
+  overlay?: Overlay; check?: z.infer<typeof Check>; dropped: number;
+}
+
+/** Drops empty placeholder values the model fills in ("line": "", "vars": {}, "label": null). */
+const compact = (v: unknown) => (v && typeof v === "object" && !Array.isArray(v)
+  ? Object.fromEntries(Object.entries(v).filter(([, x]) => x !== "" && x !== null && !(typeof x === "object" && !Array.isArray(x) && !Object.keys(x as object).length)))
+  : v);
+
+/** Validates a scene leniently: elements that fail are dropped (and counted), the scene fails only when too little is left. */
+export function parseScene(v: unknown): { scene: Scene } | { error: string } {
+  const o = v as Record<string, unknown> | null;
+  if (!o || typeof o !== "object") return { error: "not an object" };
+  const title = Label(80).safeParse(o.title);
+  if (!title.success || !title.data) return { error: "missing title" };
+  const steps = (Array.isArray(o.steps) ? o.steps : []).slice(0, 20).flatMap((s) => { const r = Step.safeParse(compact(s)); return r.success && r.data.say ? [r.data] : []; });
+  if (steps.length < 2) return { error: "needs 2+ narration steps" };
+  const ids = new Set<string>(), elements: SketchElement[] = [];
+  let dropped = 0;
+  for (const e of (Array.isArray(o.elements) ? o.elements : []).slice(0, 60)) {
+    const r = Element.safeParse(compact(e));
+    if (!r.success || ids.has(r.data.id) || elements.length >= 40) { dropped++; continue; }
+    ids.add(r.data.id); elements.push({ ...r.data, at: Math.min(r.data.at, steps.length - 1) });
+  }
+  if (elements.length < 1) return { error: "no usable drawing elements" };
+  for (const s of steps) s.focus = s.focus.filter((f) => ids.has(f));
+  const scene: Scene = { title: title.data, steps, elements, dropped };
+  if (o.overlay !== undefined) { const r = Overlay.safeParse(o.overlay); if (r.success) scene.overlay = r.data; else dropped++; }
+  if (o.check !== undefined) { const r = Check.safeParse(o.check); if (r.success) scene.check = r.data; else dropped++; }
+  // Must fit one live message (the WebSocket limit is 64 kB): the longest freehand paths go first.
+  while (JSON.stringify(scene).length > MAX_SCENE_JSON && scene.elements.some((e) => e.kind === "path")) {
+    const longest = scene.elements.reduce((a, e) => (e.kind === "path" && (a.kind !== "path" || e.d.length > a.d.length) ? e : a));
+    scene.elements = scene.elements.filter((e) => e !== longest); dropped++;
+  }
+  if (!scene.elements.length) return { error: "no usable drawing elements" };
+  scene.dropped = dropped;
+  return { scene };
+}
+
+export const SKETCH_CATALOGUE = `DRAWING (board x 0..1000 left->right, y 0..600 top->bottom; leave a 30px margin)
+Every element: {"id":"a-z0-9_-","kind":...,"at":step index when it appears (0-based),"color":one of ${Color.options.join("|")}}
+- box: "x","y","w","h","label","fill":bool          - circle: "x","y","r","label","fill":bool
+- text: "x","y","text"(<=120),"size":"sm|md|lg"
+- arrow: "points":[[x,y],...2-8],"label","curve":bool,"flow":bool (animated movement along it),"head":bool
+- path: "d":SVG path data (M L C Q A Z and numbers only, <=4000 chars),"fill":bool,"flow":bool,"label","lx","ly"
+  Use path to DRAW THE REAL THING: an aircraft side view, a heart with chambers, branching veins, a neuron, a gear,
+  a circuit board. Recognisable outlines built from a few curves, then label the parts with text or arrows.
+- table: "x","y","w","title","columns":[<=6],"rows":[[<=6 cells] x <=8],"highlight":row index
+- code: "x","y","w","language","lines":[<=18 lines, <=90 chars]  (one code element per scene)
+- array: "x","y","cells":[<=16 short values],"label","index":bool (a list / NumPy array / tensor row)`;

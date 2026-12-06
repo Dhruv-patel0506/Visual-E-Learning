@@ -58,6 +58,25 @@ test("server survives malformed WebSocket input and checks the teacher key", asy
     assert.deepEqual(teacher.got.filter((m) => m.t === "labstats").at(-1), { t: "labstats", id: "da/select-where", runs: 1, errors: 0, matched: 1 });
     assert.equal(student.got.some((m) => m.t === "labstats"), false, "lab stats are for the teacher only");
     assert.equal((await (await fetch(`${base}/api/sessions/${session.id}/scene`)).json()).lab.id, "da/select-where");
+
+    // Live Explainer: teacher-only AI endpoints refuse politely; a drawn scene and its steps reach students.
+    const ai = (path: string, b: object, key = teacherKey) => fetch(`${base}/api/sessions/${session.id}/${path}`, { method: "POST",
+      headers: { "content-type": "application/json", "x-teacher-key": key }, body: JSON.stringify(b) });
+    assert.equal((await ai("explain", { topic: "Loops" }, "wrong")).status, 403);
+    assert.equal((await ai("explain", { topic: "" })).status, 400);
+    assert.equal((await ai("explain", { topic: "Loops" })).status, 503);
+    assert.equal((await ai("transcript", { text: "too short" })).status, 400);
+    assert.equal((await ai("plan", { topic: "Loops", hours: 3 })).status, 503);
+    const sk = { title: "Loops", steps: [{ say: "First." }, { say: "Then.", focus: ["a"] }], elements: [{ id: "a", kind: "box", x: 10, y: 10, w: 100, h: 50, at: 1 }] };
+    teacher.w.send(JSON.stringify({ t: "explain", scene: { ...sk, elements: [{ id: "x", kind: "path", d: "M0 0 <script>" }] }, step: 0 }));
+    teacher.w.send(JSON.stringify({ t: "explain", scene: sk, step: 0 }));
+    teacher.w.send(JSON.stringify({ t: "explain_step", step: 9 }));
+    await new Promise((r) => setTimeout(r, 200));
+    assert.match(String(teacher.got.find((m) => m.t === "error")?.text), /Explainer scene not valid/);
+    const shown = student.got.filter((m) => m.t === "explain");
+    assert.equal(shown.length, 1, "only the valid scene reaches students");
+    assert.equal(student.got.filter((m) => m.t === "explain_step").at(-1)?.step, 1, "step clamped to the scene");
+    assert.equal((await (await fetch(`${base}/api/sessions/${session.id}/scene`)).json()).explain.scene.title, "Loops");
     teacher.w.close(); student.w.close();
   } finally { srv.kill(); }
 });

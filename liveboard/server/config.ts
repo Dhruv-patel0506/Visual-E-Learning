@@ -53,11 +53,12 @@ export const config = {
   aiMinIntervalSec: int("AI_MIN_INTERVAL_SEC", 15, 0, 600),   // per session: at most one automatic AI call per N seconds
   aiMaxCallsPerSession: int("AI_MAX_CALLS_PER_SESSION", 120, 0, 2000),
   lessonsPerSession: int("AI_LESSONS_PER_SESSION", 10, 0, 100),
-  overlaysPerSession: int("AI_OVERLAYS_PER_SESSION", 60, 0, 500),   // AI 3D overlays (cached repeats are free)    // Workbench lesson drafts (large requests)
+  overlaysPerSession: int("AI_OVERLAYS_PER_SESSION", 60, 0, 500),   // AI 3D overlays (cached repeats are free)
+  scenesPerSession: int("AI_SCENES_PER_SESSION", 150, 0, 1000),     // Live Explainer parts (a 4-hour course is ~48; cached repeats are free)
   aiMaxOutputTokens: int("AI_MAX_OUTPUT_TOKENS", 2500, 256, 8192),
   stt: { provider: env.STT_PROVIDER || (env.GROQ_API_KEY ? "groq" : "none"), apiKey: env.GROQ_API_KEY ?? "",
     model: env.GROQ_STT_MODEL || "whisper-large-v3-turbo", dailyLimit: int("STT_DAILY_LIMIT", 1800) },
-  sessionMaxMinutes: int("SESSION_MAX_MINUTES", 60, 5, 180),
+  sessionMaxMinutes: int("SESSION_MAX_MINUTES", 240, 5, 300),
   maxActiveSessions: int("MAX_ACTIVE_SESSIONS", 25, 1, 1000),
   maxClientsPerSession: int("MAX_CLIENTS_PER_SESSION", 200, 2, 5000),
   logTranscripts: env.LOG_TRANSCRIPTS === "true",  // off by default: lesson speech is never written to logs
