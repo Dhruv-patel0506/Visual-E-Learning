@@ -160,7 +160,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       if (denied) return json(res, 402, { error: denied });
       s.lessons = (s.lessons ?? 0) + 1; s.aiCalls++; // counted on the session: a time-window limiter would reset when idle
       try {
-        const out = await generateLesson(router, r, sandbox);
+        const out = await generateLesson(router, r, { sandbox, overlays });
         if (s.institutionId) meter?.record(s, "lesson", { provider: out.provider, tokensIn: out.tokensIn, tokensOut: out.tokensOut });
         return json(res, 200, { lesson: out.lesson, dropped: out.dropped, provider: out.provider, model: out.model });
       }

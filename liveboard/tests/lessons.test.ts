@@ -67,7 +67,7 @@ test("AI-written SQL labs are run: a broken one gets one repair, one still broke
     return calls.length === 1 ? { text: JSON.stringify(lesson), tokensIn: 100, tokensOut: 200 }
       : { text: JSON.stringify({ labs: [{ beat: 2, setup: SETUP, solution: "SELECT id FROM o;" }, { beat: 1, setup: "x", solution: "y" }] }), tokensIn: 5, tokensOut: 7 };
   } };
-  const r = await generateLesson(new Router([p]), REQ, new SqlSandbox(2));
+  const r = await generateLesson(new Router([p]), REQ, { sandbox: new SqlSandbox(2) });
   assert.equal(calls.length, 2, "one repair call for all failures");
   assert.match(calls[1], /syntax error/);
   assert.equal(r.lesson.beats[0].lab?.solution, "SELECT id FROM o WHERE amount > 20;", "a passing lab is not touched by the repair");
@@ -78,4 +78,20 @@ test("AI-written SQL labs are run: a broken one gets one repair, one still broke
   calls.length = 0;
   const bare = await generateLesson(new Router([p]), REQ);
   assert.ok(bare.lesson.beats.every((b) => !b.lab), "no sandbox, no labs");
+});
+
+test("teaching beats the model left without a 3D overlay get one; recap and summary don't", async () => {
+  const { OverlayMaker } = await import("../server/overlay.ts");
+  const OV = { title: "Idea", primitives: [{ id: "a", shape: "node", label: "A" }] };
+  const lesson = { title: "L", beats: [beat("Recap"), beat("Has one", { overlay: { ...OV, title: "Own" } }), beat("Missing"), beat("Summary")] };
+  const users: string[] = [];
+  const p: Provider = { name: "gemini", model: "g", configured: true, dailyLimit: 10, async complete(req) {
+    users.push(req.user);
+    return users.length === 1 ? { text: JSON.stringify(lesson), tokensIn: 100, tokensOut: 200 } : { text: JSON.stringify(OV), tokensIn: 3, tokensOut: 4 };
+  } };
+  const r = await generateLesson(new Router([p]), REQ, { overlays: new OverlayMaker() });
+  assert.deepEqual(r.lesson.beats.map((b) => b.overlay?.title ?? null), [null, "Own", "Idea", null]);
+  assert.equal(users.length, 2, "one overlay call, for the one missing beat");
+  assert.match(users[1], /TOPIC: Missing/);
+  assert.deepEqual([r.tokensIn, r.tokensOut], [103, 204], "overlay calls are metered");
 });

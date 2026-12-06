@@ -19,7 +19,21 @@ function labelSprite(text: string, color: string): THREE.Sprite {
   return s;
 }
 
-function mesh(p: Primitive): THREE.Object3D {
+/** Half width and half height of a shape on screen (world units), for label placement and arrow ends. */
+function extent(p: Primitive): [number, number] {
+  const s = p.size;
+  switch (p.shape) {
+    case "node": return [s * 0.9, s * 0.4];
+    case "stack": return [s * 0.8, s * 0.55];
+    case "torus": return [s / 2 + s / 7, s / 2 + s / 7];
+    case "label": return [0.3, 0.08];
+    default: return [s / 2, s / 2];
+  }
+}
+
+/** `beside`: put the label next to the shape instead of below it ("right" or "left": away from its arrows), because an
+ *  arrow leaves it at an angle and a label below would sit on that arrow. */
+function mesh(p: Primitive, beside: "" | "left" | "right"): THREE.Object3D {
   const color = PALETTE[p.color], mat = () => new THREE.MeshStandardMaterial({ color, roughness: 0.45, metalness: 0.1, transparent: true, opacity: 0.92 });
   const s = p.size, g = new THREE.Group();
   switch (p.shape) {
@@ -35,18 +49,35 @@ function mesh(p: Primitive): THREE.Object3D {
       break;
     }
   }
-  if (p.label) { const l = labelSprite(p.label, "#111827"); l.position.y = p.shape === "label" ? 0 : -(s * (p.shape === "stack" ? 0.75 : 0.5) + 0.12); g.add(l); }
+  if (p.label) {
+    const l = labelSprite(p.label, "#111827"), [hw, hh] = extent(p);
+    if (p.shape === "label") { /* the label is the shape */ }
+    else if (beside === "right") { l.center.set(0, 0.5); l.position.x = hw + 0.08; }
+    else if (beside === "left") { l.center.set(1, 0.5); l.position.x = -(hw + 0.08); }
+    else l.position.y = -(hh + 0.12);
+    g.add(l);
+  }
   g.position.set(p.x * STAGE.x, p.y * STAGE.y, p.z * STAGE.z);
   g.userData = { base: g.position.clone(), animate: p.animate, phase: Math.random() * Math.PI * 2 };
   return g;
 }
 
-function arrow(from: THREE.Vector3, to: THREE.Vector3, hex: string): THREE.Object3D {
-  const dir = to.clone().sub(from), len = Math.max(0.01, dir.length() - 0.35), g = new THREE.Group(), m = new THREE.MeshStandardMaterial({ color: hex });
+/** Distance from a shape's centre to its edge along a direction (so arrows start and end at the edge). */
+function edge(p: Primitive, d: THREE.Vector3): number {
+  const [hw, hh] = extent(p), ax = Math.abs(d.x) || 1e-6, ay = Math.abs(d.y) || 1e-6;
+  return Math.min(hw / ax, hh / ay) + 0.04;
+}
+
+function arrow(a: Primitive, b: Primitive, from: THREE.Vector3, to: THREE.Vector3, hex: string): THREE.Object3D {
+  const unit = to.clone().sub(from).normalize(), start = edge(a, unit), end = edge(b, unit);
+  const dir = to.clone().sub(from), len = Math.max(0.14, dir.length() - start - end), g = new THREE.Group();
+  // drawn over labels (and shapes) so a label can never hide the flow
+  const m = new THREE.MeshBasicMaterial({ color: hex, depthTest: false });
   const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, Math.max(0.01, len - 0.12), 12), m); shaft.position.y = (len - 0.12) / 2;
   const head = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.12, 16), m); head.position.y = len - 0.06;
+  shaft.renderOrder = head.renderOrder = 20;
   g.add(shaft, head);
-  g.position.copy(from.clone().add(dir.clone().normalize().multiplyScalar(0.175)));
+  g.position.copy(from.clone().add(unit.clone().multiplyScalar(start)));
   g.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
   return g;
 }
@@ -71,9 +102,18 @@ export class OverlayScene {
   show(o: Overlay | null) {
     this.clear();
     if (!o) return;
-    const byId = new Map<string, THREE.Object3D>();
-    for (const p of o.primitives) if (p.shape !== "arrow") { const m = mesh(p); byId.set(p.id, m); this.root.add(m); }
-    for (const p of o.primitives) if (p.shape === "arrow") this.root.add(arrow(byId.get(p.from!)!.position, byId.get(p.to!)!.position, PALETTE[p.color]));
+    const prim = new Map(o.primitives.map((p) => [p.id, p])), byId = new Map<string, THREE.Object3D>();
+    // For each shape: does an arrow leave it at an angle (not flat), and which way do its arrows point overall?
+    const steep = new Set<string>(), pull = new Map<string, number>();
+    for (const p of o.primitives) if (p.shape === "arrow") {
+      const a = prim.get(p.from!)!, b = prim.get(p.to!)!, dx = (b.x - a.x) * STAGE.x, dy = (b.y - a.y) * STAGE.y;
+      if (Math.abs(dy) > 0.45 * Math.abs(dx)) { steep.add(a.id); steep.add(b.id); }
+      pull.set(a.id, (pull.get(a.id) ?? 0) + dx); pull.set(b.id, (pull.get(b.id) ?? 0) - dx);
+    }
+    const side = (id: string) => (!steep.has(id) ? "" : (pull.get(id) ?? 0) > 0.01 ? "left" : "right");
+    for (const p of o.primitives) if (p.shape !== "arrow") { const m = mesh(p, side(p.id)); byId.set(p.id, m); this.root.add(m); }
+    for (const p of o.primitives) if (p.shape === "arrow")
+      this.root.add(arrow(prim.get(p.from!)!, prim.get(p.to!)!, byId.get(p.from!)!.position, byId.get(p.to!)!.position, PALETTE[p.color]));
   }
 
   private animate(t: number) {

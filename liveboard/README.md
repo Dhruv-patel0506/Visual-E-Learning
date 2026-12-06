@@ -152,7 +152,8 @@ for the live part. One container serves the API, WebSocket and frontend.
   `docker compose exec app node scripts/admin.ts …` (see the file's header), and check the deployment with
   `SMOKE_URL=https://your-host SMOKE_SEAT=lbs_… npm run smoke` (starts and ends one lesson, runs a lab, checks the
   sandbox blocks ATTACH; needs no AI key). PostgreSQL is not published outside the compose network.
-- **Render**: `render.yaml` is a blueprint (Docker, free plan). Set the keys in the dashboard. Free instances sleep
+- **Render** (one click): [Deploy to Render](https://render.com/deploy?repo=https://github.com/Dhruv-patel0506/visual-e-learning)
+  uses `render.yaml` at the repo root (Docker, free plan) and asks for `GEMINI_API_KEY`. Free instances sleep
   when idle and lose `/data` on redeploy — fine for a pilot, not for daily classes.
 - Put it behind HTTPS (browsers only allow microphone access on HTTPS or localhost). Set `TRUST_PROXY=true` behind a
   proxy so rate limits see real client IPs.
