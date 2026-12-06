@@ -5,7 +5,12 @@ import { TemplatePicker } from "../TemplatePicker.tsx";
 import { SummaryView } from "./SummaryPage.tsx";
 import { api, keyFor, saveKey } from "../api.ts";
 import { COURSES, loadCourse } from "../../../courses/index.ts";
-import type { Check, Course, Visual } from "../../../courses/kit.ts";
+import type { Beat, Check, Course, Visual } from "../../../courses/kit.ts";
+import type { Overlay } from "../../../shared/overlay.ts";
+import type { Stroke } from "../../../shared/ink.ts";
+import { Overlay3D } from "../Overlay3D.tsx";
+import { InkLayer, InkToolbar, type Pen } from "../InkLayer.tsx";
+import { saveBoard } from "../saveBoard.ts";
 import { LessonPlayer, allLessons, planOf } from "../LessonPlayer.tsx";
 import { TeacherQuiz } from "../Quiz.tsx";
 import { DRAG_TYPE, WordBank, useWordBank } from "../WordBank.tsx";
@@ -78,6 +83,32 @@ export function Teacher({ id }: { id: string }) {
   function stopMic() { cap.current?.stop(); cap.current = null; send({ t: "capture", on: false }); }
   const control = (action: string, text = "") => send({ t: "control", action, text });
   const showVisual = (v: Visual) => send({ t: "manual", plan: planOf(v) });
+  // Whiteboard: strokes show locally at once and go to everyone; undo removes this teacher's own last stroke.
+  const [pen, setPen] = useState<Pen>({ tool: "off", color: "#dc2626", width: 4 });
+  const mine = useRef<string[]>([]), saved = useRef(false);
+  const addStroke = (s: Stroke) => {
+    mine.current.push(s.id); live.setInk((k) => [...k, s]); send({ t: "ink", stroke: s });
+  };
+  const erase = (ids: string[]) => { const gone = new Set(ids); live.setInk((k) => k.filter((s) => !gone.has(s.id))); send({ t: "ink_erase", ids }); };
+  const undo = () => { const have = new Set(live.ink.map((s) => s.id)); let id; while ((id = mine.current.pop()) && !have.has(id)); if (id) erase([id]); };
+  const save = () => saveBoard({ subject: info?.subject ?? "", scene: live.scene, ink: live.ink, overlay: live.overlay,
+    overlayCanvas: document.querySelector<HTMLCanvasElement>(".teacher canvas.overlay3d") });
+  const endLesson = async () => { saved.current = true; await save().catch(() => {}); send({ t: "end" }); };
+  // Lesson ended some other way (time limit): still save the board to this device, once.
+  useEffect(() => { if (ended && !saved.current && live.scene.version > 0) { saved.current = true; void save().catch(() => {}); } }, [ended]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 3D overlay for a beat: the beat's own (Workbench lessons) or one the AI makes from its talking points (cached).
+  const [overlayNote, setOverlayNote] = useState("");
+  const overlayFor = async (b: Beat) => {
+    if (b.overlay) return send({ t: "overlay", overlay: b.overlay });
+    setOverlayNote("Making a 3D overlay…");
+    try {
+      const r = await api<{ overlay: Overlay; provider: string; cached: boolean }>(`/api/sessions/${id}/overlay`, { method: "POST",
+        headers: { "content-type": "application/json", "x-teacher-key": key }, body: JSON.stringify({ topic: b.title, points: b.say }) });
+      send({ t: "overlay", overlay: r.overlay });
+      setOverlayNote(r.cached ? "" : `3D overlay by ${r.provider}. Check it before relying on it.`);
+    } catch (err) { setOverlayNote((err as Error).message); }
+  };
   const quiz = (c: Check) => { setQuizAnswer(c.answer); send({ t: "poll", poll: c }); };
   /** A word-bank topic dropped on the board: AI draws it; without AI, the topic becomes the board's title to talk over. */
   const teachTopic = (topic: string) => {
@@ -96,7 +127,7 @@ export function Teacher({ id }: { id: string }) {
         <span className="chip">👥 {info?.students ?? 0}</span>
         <span className={`chip ai-${status?.ai ?? "idle"}`}>AI: {status?.ai ?? "…"}{status ? ` · ${status.aiCalls} calls` : ""}</span>
         <span className="grow" />
-        {!ended && <button className="danger" onClick={() => { if (confirm("End the lesson for everyone?")) send({ t: "end" }); }}>End lesson</button>}
+        {!ended && <button className="danger" onClick={() => { if (confirm("End the lesson for everyone? The board is saved to this device.")) void endLesson(); }}>End lesson</button>}
       </header>
 
       {ended && live.summary ? <SummaryView s={live.summary} /> : (
@@ -104,8 +135,14 @@ export function Teacher({ id }: { id: string }) {
           <section className="stage">
             <div className={`dropzone ${over ? "over" : ""}`} onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)}
               onDrop={(e) => { e.preventDefault(); setOver(false); teachTopic(e.dataTransfer.getData(DRAG_TYPE)); }}>
-              <Board scene={live.scene} event={live.event} />
+              <Board scene={live.scene} event={live.event}>
+                <Overlay3D overlay={live.overlay} />
+                <InkLayer strokes={live.ink} pen={pen} onStroke={addStroke} onErase={erase} />
+              </Board>
             </div>
+            <InkToolbar pen={pen} setPen={setPen} onUndo={undo} onSave={() => void save()}
+              onClear={() => { if (live.ink.length && confirm("Clear all drawings for everyone?")) send({ t: "ink_clear" }); }} />
+            {(live.overlay || overlayNote) && <p className="small row">{overlayNote}{live.overlay && <button onClick={() => send({ t: "overlay", overlay: null })}>Remove 3D overlay</button>}</p>}
             <div className="row controls">
               <button onClick={() => control("prev")} title="Previous step">◀ Step</button>
               <button onClick={() => control("next")} title="Next step">Step ▶</button>
@@ -125,7 +162,7 @@ export function Teacher({ id }: { id: string }) {
                 onLesson={(l) => nav.set({ course: nav.course!.id, lesson: l, beat: 0 })} onBeat={(b) => nav.set({ ...nav.place!, lesson: nav.lesson!.id, beat: b })}
                 onVisual={showVisual} onQuiz={quiz} onTerm={bank.add}
                 onLab={ended ? undefined : (lab) => send({ t: "lab", lab: lab?.id ?? null, custom: lab?.custom })} openLab={live.lab} labStats={live.labStats}
-                live={ended ? undefined : { session: id, teacherKey: key }} />
+                live={ended ? undefined : { session: id, teacherKey: key }} onOverlay={ended ? undefined : (b) => void overlayFor(b)} />
             ) : (
               <section className="card"><h3>Teach from a premade course</h3>
                 <div className="row"><select defaultValue="" onChange={(e) => e.target.value && nav.set({ course: e.target.value, lesson: "", beat: 0 })} aria-label="Course">

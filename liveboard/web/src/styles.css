@@ -65,3 +65,12 @@ a.button.primary { background: var(--accent); color: #fff; }
 .lab-table { overflow-x: auto; margin-top: .5rem; } .lab-table table { border-collapse: collapse; font-size: .85rem; }
 .lab-table th, .lab-table td { border: 1px solid #8884; padding: .2rem .5rem; text-align: left; white-space: nowrap; }
 .chip.good { background: #1a7f3c; color: #fff; }
+
+.board-stack { position: relative; }
+.board-stack > canvas { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 12px; }
+canvas.overlay3d { cursor: grab; touch-action: none; } canvas.overlay3d.hidden { display: none; }
+canvas.ink { pointer-events: none; } canvas.ink.drawing { pointer-events: auto; cursor: crosshair; touch-action: none; }
+.overlay-title { position: absolute; left: 12px; top: 8px; margin: 0; padding: .2rem .6rem; border-radius: 8px; background: #fffd; color: #111827; font-size: .9rem; pointer-events: none; }
+.inkbar { flex-wrap: wrap; gap: .3rem; align-items: center; } .inkbar button { padding: .3rem .5rem; } .inkbar button.on { outline: 2px solid var(--accent, #2563eb); }
+.inkbar .swatch { width: 1.6rem; height: 1.6rem; padding: 0; border: 1px solid #8886; border-radius: 50%; }
+.inkbar .sep { width: 1px; align-self: stretch; background: #8884; margin: 0 .2rem; }

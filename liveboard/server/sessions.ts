@@ -1,6 +1,8 @@
 // Live teaching sessions: authoritative scene state, transcript pipeline, AI planning (rate-limited, one call at a
 // time), manual templates, timers, and persistence of compact summaries. A session keeps running for its full
 // length whether or not any AI provider is reachable: the board simply stays as it is or uses manual templates.
+import { MAX_STROKES, Stroke } from "../shared/ink.ts";
+import { parseOverlay, type Overlay } from "../shared/overlay.ts";
 import type { Lab } from "./sandbox.ts";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -23,7 +25,10 @@ export interface Session {
   saveTranscript: boolean; transcript: string[];       // transcript kept only if the teacher opted in
   pending: string; lastPlanAt: number; lastKeywords: string[]; aiCalls: number; ai: AiStatus; aiNote: string;
   lab?: { id: string; starter: string } | null;       // the SQL lab open for the class, if any
-  customLabs?: Map<string, Lab>;                      // AI-written labs the teacher opened in this lesson
+  customLabs?: Map<string, Lab>;
+  overlay?: Overlay | null;                           // the 3D overlay over the board, if any
+  overlays?: number;                                  // AI overlays generated this lesson (cache misses)
+  ink?: Stroke[];                                     // the teacher's whiteboard strokes                      // AI-written labs the teacher opened in this lesson
   labStats?: Record<string, { runs: number; errors: number; matched: number }>; // anonymous counts per lab
   institutionId?: string; seatId?: string;            // set when the lesson was started with an institution seat
   lessons?: number;                                   // Workbench drafts generated (counted for the per-session cap)
@@ -103,6 +108,8 @@ export class Sessions {
     c.send({ t: "hello", role: c.role, session: this.publicInfo(s), scene: s.scene, summary: c.role === "teacher" ? s.summary : undefined });
     this.broadcast(s, this.status(s));
     if (s.lab) c.send({ t: "lab", lab: s.lab });
+    if (s.overlay) c.send({ t: "overlay", overlay: s.overlay });
+    if (s.ink?.length) c.send({ t: "ink_all", strokes: s.ink });
     if (s.poll) { c.send(this.pollMsg(s.poll)); if (s.poll.revealed) c.send(this.revealMsg(s.poll)); }
     if (s.status === "ended") c.send({ t: "ended", summary: this.summaryOf(s, c.role === "teacher") });
     return true;
@@ -252,6 +259,31 @@ export class Sessions {
       if (s.status === "live") this.broadcast(s, this.status(s));
     }
   }
+
+  /** Shows (or removes, with null) a 3D overlay on every screen. Returns a problem message for an invalid one. */
+  setOverlay(s: Session, v: unknown): string {
+    if (v === null) { s.overlay = null; this.broadcast(s, { t: "overlay", overlay: null }); return ""; }
+    const r = parseOverlay(v);
+    if ("error" in r) return r.error;
+    s.overlay = r.overlay; this.broadcast(s, { t: "overlay", overlay: r.overlay }); return "";
+  }
+
+  // Whiteboard ink: finished strokes only (bounded per lesson); students get each one as it lands.
+  addInk(s: Session, v: unknown): string {
+    const r = Stroke.safeParse(v);
+    if (!r.success) return r.error.issues[0].message;
+    const ink = (s.ink ??= []);
+    if (ink.length >= MAX_STROKES) return `the board holds at most ${MAX_STROKES} strokes: clear some first`;
+    if (ink.some((x) => x.id === r.data.id)) return "";
+    ink.push(r.data); this.broadcast(s, { t: "ink", stroke: r.data }); return "";
+  }
+  eraseInk(s: Session, ids: unknown) {
+    if (!Array.isArray(ids) || !s.ink) return;
+    const gone = new Set(ids.filter((x) => typeof x === "string").slice(0, 500));
+    s.ink = s.ink.filter((x) => !gone.has(x.id));
+    this.broadcast(s, { t: "ink_erase", ids: [...gone] });
+  }
+  clearInk(s: Session) { s.ink = []; this.broadcast(s, { t: "ink_all", strokes: [] }); }
 
   /** Opens (or closes, with null) a SQL lab on every student's screen. */
   setLab(s: Session, lab: Lab | null) {

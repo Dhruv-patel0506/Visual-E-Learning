@@ -99,7 +99,10 @@ try {
   await teacher.locator(".workbench .error", { hasText: "GEMINI_API_KEY" }).waitFor();
   await teacher.evaluate(() => localStorage.setItem("lb-my-lessons", JSON.stringify([{ id: "ai-e2e", title: "Joins draft", minutes: 20, goals: ["g"], beats: [
     { title: "Recap", say: ["a", "b"], visual: { topic: "Joins", ops: [{ op: "add", object: { id: "p", type: "process", steps: ["FROM", "JOIN", "WHERE"] } }] },
-      lab: { setup: "CREATE TABLE t (n INT); INSERT INTO t VALUES (1), (2);", solution: "SELECT n FROM t WHERE n > 1;" } },
+      lab: { setup: "CREATE TABLE t (n INT); INSERT INTO t VALUES (1), (2);", solution: "SELECT n FROM t WHERE n > 1;" },
+      overlay: { title: "Join pipeline", primitives: [{ id: "a", shape: "node", x: -0.6, y: 0, z: 0, size: 0.3, color: "blue", label: "orders", animate: "none" },
+        { id: "b", shape: "stack", x: 0.6, y: 0, z: 0, size: 0.3, color: "green", label: "result", animate: "pulse", layers: 3 },
+        { id: "c", shape: "arrow", x: 0, y: 0, z: 0, size: 0.25, color: "orange", animate: "none", from: "a", to: "b" }] } },
     { title: "Inner join", say: ["a", "b"] }] }])));
   await teacher.reload();
   await teacher.locator(".chip.live").waitFor();
@@ -107,6 +110,17 @@ try {
   await teacher.getByRole("button", { name: "Teach", exact: true }).click();
   await student.locator("svg text", { hasText: "WHERE" }).waitFor();
   await teacher.getByText("AI-written lab").waitFor();
+  // 3D overlay: the beat's own overlay reaches the student, drawn with WebGL.
+  await teacher.getByRole("button", { name: "🧊 3D overlay" }).click();
+  await student.locator(".overlay-title", { hasText: "Join pipeline" }).waitFor();
+  await student.waitForFunction(() => { // something was drawn: the 3D canvas is not empty
+    const c = document.querySelector("canvas.overlay3d"); if (!c || !c.width) return false;
+    const x = document.createElement("canvas"); x.width = 64; x.height = 40; const g = x.getContext("2d"); g.drawImage(c, 0, 0, 64, 40);
+    return g.getImageData(0, 0, 64, 40).data.some((v, i) => i % 4 === 3 && v > 0);
+  });
+  if (shots) await student.screenshot({ path: `${shots}/student-3d-overlay.png` });
+  await teacher.getByRole("button", { name: "Remove 3D overlay" }).click();
+  await student.locator(".overlay-title").waitFor({ state: "detached" });
   await teacher.getByRole("button", { name: "🧪 Open lab for class" }).click();
   await student.getByRole("button", { name: /Run/ }).click();
   await student.getByText("✓ matches the lesson's answer").waitFor();
@@ -118,6 +132,8 @@ try {
   // SQL lab: the teacher opens the beat's lab for the class; a student edits and runs it; the teacher sees the count.
   await teacher.getByLabel("Course", { exact: true }).selectOption("sql");
   await teacher.getByLabel("Lesson", { exact: true }).selectOption("sq-2-1");
+  await teacher.getByRole("button", { name: "🧊 3D overlay" }).click(); // premade beat: the AI makes it; no key here
+  await teacher.getByText(/No AI provider is configured/).waitFor();
   await teacher.getByRole("button", { name: "🧪 Open lab for class" }).click();
   await student.getByLabel("SQL query").waitFor();
   await student.getByRole("button", { name: /Run/ }).click();
@@ -146,10 +162,40 @@ try {
   if (shots) await lib.screenshot({ path: `${shots}/rehearse.png` });
   await lib.close();
 
+  // Whiteboard: draw with the mouse, a shape, undo, erase; every change reaches the server (and students).
+  const ink = async () => (await (await fetch(`${BASE}/api/sessions/${id}/scene`)).json()).ink;
+  const drag = async (from, to) => {
+    await teacher.locator("canvas.ink").scrollIntoViewIfNeeded();
+    const box = await teacher.locator("canvas.ink").boundingBox();
+    await teacher.mouse.move(box.x + box.width * from[0], box.y + box.height * from[1]); await teacher.mouse.down();
+    for (let i = 1; i <= 8; i++) await teacher.mouse.move(box.x + box.width * (from[0] + (to[0] - from[0]) * i / 8), box.y + box.height * (from[1] + (to[1] - from[1]) * i / 8));
+    await teacher.mouse.up();
+  };
+  const until = async (n) => { for (let i = 0; i < 40 && (await ink()).length !== n; i++) await teacher.waitForTimeout(100); assert.equal((await ink()).length, n); };
+  await teacher.getByRole("button", { name: "Pen", exact: true }).click();
+  await drag([0.1, 0.2], [0.4, 0.3]);
+  await until(1);
+  assert.equal((await ink())[0].tool, "pen");
+  await teacher.getByRole("button", { name: "Colour #2563eb" }).click();
+  await teacher.getByRole("button", { name: "Rectangle" }).click();
+  await drag([0.5, 0.5], [0.8, 0.8]);
+  await until(2);
+  assert.deepEqual([(await ink())[1].tool, (await ink())[1].color], ["rect", "#2563eb"]);
+  await teacher.getByRole("button", { name: "↶ Undo" }).click();
+  await until(1);
+  await teacher.getByRole("button", { name: /Eraser/ }).click();
+  await drag([0.25, 0.1], [0.25, 0.4]);
+  await until(0);
+  await teacher.getByRole("button", { name: "Pen", exact: true }).click();
+  await drag([0.2, 0.6], [0.3, 0.7]);
+  await until(1);
+  if (shots) await student.screenshot({ path: `${shots}/student-ink.png` });
+
   // Clear, then end the lesson: both sides see the end state; the summary has no transcript for students.
-  await teacher.getByRole("button", { name: "Clear" }).click();
+  await teacher.getByRole("button", { name: "Clear", exact: true }).click();
   await student.waitForFunction(() => document.querySelectorAll("svg g[data-id]").length === 0);
   teacher.once("dialog", (d) => d.accept());
+  const downloads = []; teacher.on("download", (d) => downloads.push(d));
   await teacher.getByRole("button", { name: "End lesson" }).click();
   await teacher.getByText("Lesson summary").waitFor();
   await student.getByText("The lesson has ended").waitFor();
@@ -157,6 +203,14 @@ try {
   const sum = await (await fetch(`${BASE}/api/sessions/${id}/summary`)).json();
   assert.equal(sum.transcript, undefined);
   assert.ok(sum.visuals.length >= 7, "summary lists the visuals shown");
+  // Ending saved the board to the teacher's device: an image and the data (with the ink).
+  for (let i = 0; i < 50 && downloads.length < 2; i++) await teacher.waitForTimeout(100);
+  const files = Object.fromEntries(downloads.map((d) => [d.suggestedFilename().split(".").pop(), d]));
+  assert.match(files.png?.suggestedFilename() ?? "", /^liveboard-science-demo-.*\.png$/);
+  const { readFileSync } = await import("node:fs");
+  const png = readFileSync(await files.png.path()), saved = JSON.parse(readFileSync(await files.json.path(), "utf8"));
+  assert.equal(png.subarray(1, 4).toString(), "PNG");
+  assert.equal(saved.ink.length, 1);
   assert.deepEqual(errors, [], "no page errors");
   console.log(`e2e smoke passed (${sum.visuals.length} visuals)`);
 } finally {

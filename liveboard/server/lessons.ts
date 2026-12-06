@@ -7,6 +7,7 @@ import { randomBytes } from "node:crypto";
 import type { Beat, Lesson } from "../courses/kit.ts";
 import { quizProblems, visualProblems } from "../courses/check.ts";
 import { sanitizeText } from "../shared/schema.ts";
+import { OVERLAY_CATALOGUE, parseOverlay } from "../shared/overlay.ts";
 import { CATALOGUE } from "./planner.ts";
 import { ProviderError, type Router } from "./router.ts";
 import { customLab, type SqlSandbox } from "./sandbox.ts";
@@ -27,7 +28,10 @@ OUTPUT: one JSON object, nothing else (no prose, no markdown fences):
    "visual":{"topic":"<=80 chars","caption":"<=160 chars","ops":[{"op":"add","object":{"id":"...","type":"...",...}}]},
    "check":{"question":"<=200 chars","options":["<=100 chars", 2-4 items],"answer":<index of the right option>,"why":"<=300 chars"},
    "terms":["<=40 chars", 0-6 items],
+   "overlay":{"title":"...","primitives":[...]},
    "lab":{"setup":"SQLite CREATE TABLE + INSERT statements, at most 30 rows","solution":"one SELECT that answers the beat's task"}}]}
+"overlay" is optional: a small 3D scene (format below) for beats where seeing structure in 3D helps (layers, flows,
+architectures, data structures). Give one to about a third of the beats, not to recaps or summaries.
 "lab" is optional and only for SQL lessons: a hands-on exercise students run on their own screens. Use SQLite syntax,
 small realistic data, and a solution that returns rows. Leave it out for anything else.
 
@@ -45,6 +49,8 @@ VISUALS: "ops" only add objects ({"op":"add","object":{...}}); every object has 
 Prefer one template per visual. For code use the "code" template with short lines (<=90 chars, <=16 lines) and a note per line;
 never include "output" (code is not run). Keep every label within its limit; text that is too long is rejected.
 ${CATALOGUE}
+
+${OVERLAY_CATALOGUE}
 
 RULES
 - Accuracy first: standard, verifiable facts only. No invented statistics, quotes, prices, dates or sources.
@@ -106,6 +112,10 @@ export function acceptLesson(text: string, req: LessonRequest): { lesson: Genera
       const c = rb.check as Beat["check"] & object;
       const p = quizProblems(c);
       if (p.length) dropped.push(`${at} quiz: ${p[0].slice(0, 160)}`); else beat.check = { question: c.question, options: c.options, answer: c.answer, why: c.why ?? "" };
+    }
+    if (rb.overlay !== undefined) {
+      const o = parseOverlay(rb.overlay);
+      if ("error" in o) dropped.push(`${at} 3D overlay: ${o.error.slice(0, 160)}`); else beat.overlay = o.overlay;
     }
     const lab = customLab(rb.lab);
     if (lab) beat.lab = { setup: lab.setup, solution: lab.reference };

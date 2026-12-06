@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { applyOps, emptyScene, type SceneState } from "../../shared/scene.ts";
 import type { Op } from "../../shared/schema.ts";
+import type { Overlay } from "../../shared/overlay.ts";
+import type { Stroke } from "../../shared/ink.ts";
 
 export interface SessionInfo { id: string; subject: string; status: "live" | "ended"; createdAt: number; endsAt: number; endedAt: number; students: number }
 export interface Status { ai: "idle" | "thinking" | "unavailable"; note: string; capturing: boolean; students: number; aiCalls: number; endsAt: number }
@@ -34,6 +36,8 @@ export function useLive(sessionId: string, role: "teacher" | "student", teacherK
   const [tally, setTally] = useState<{ counts: number[]; total: number } | null>(null);
   const [reveal, setReveal] = useState<Reveal | null>(null);
   const [lab, setLab] = useState<Lab | null>(null);
+  const [overlay, setOverlay] = useState<Overlay | null>(null);
+  const [ink, setInk] = useState<Stroke[]>([]);
   const [labStats, setLabStats] = useState<Record<string, LabStats>>({});
   const ws = useRef<WebSocket | null>(null);
   const sceneRef = useRef<SceneState>(emptyScene());
@@ -54,7 +58,9 @@ export function useLive(sessionId: string, role: "teacher" | "student", teacherK
         try {
           const r = await fetch(`/api/sessions/${sessionId}/scene`);
           if (r.status === 404) { setConn("closed"); setError("This session doesn't exist or has closed."); clearInterval(poll); return; }
-          const d = await r.json() as { session: SessionInfo; scene: SceneState; quiz: { poll: Poll; reveal: Reveal | null } | null; lab: Lab | null };
+          const d = await r.json() as { session: SessionInfo; scene: SceneState; quiz: { poll: Poll; reveal: Reveal | null } | null; lab: Lab | null;
+            overlay: Overlay | null; ink: Stroke[] };
+          setOverlay(d.overlay); setInk(d.ink);
           setLab((l) => (l?.id === d.lab?.id ? l : d.lab));
           setPoll((p) => (p?.id === d.quiz?.poll.id ? p : d.quiz?.poll ?? null));
           setReveal(d.quiz?.reveal ?? null);
@@ -92,6 +98,10 @@ export function useLive(sessionId: string, role: "teacher" | "student", teacherK
           case "tally": setTally({ counts: m.counts, total: m.total }); break;
           case "reveal": setReveal(m); break;
           case "lab": setLab(m.lab); break;
+          case "overlay": setOverlay(m.overlay); break;
+          case "ink": setInk((k) => (k.some((s) => s.id === m.stroke.id) ? k : [...k, m.stroke])); break;
+          case "ink_all": setInk(m.strokes); break;
+          case "ink_erase": { const gone = new Set<string>(m.ids); setInk((k) => k.filter((s) => !gone.has(s.id))); break; }
           case "labstats": setLabStats((s) => ({ ...s, [m.id]: { runs: m.runs, errors: m.errors, matched: m.matched } })); break;
           case "ended": setSummary(m.summary); setInfo((i) => (i ? { ...i, status: "ended" } : i)); break;
         }
@@ -119,5 +129,5 @@ export function useLive(sessionId: string, role: "teacher" | "student", teacherK
     else void fetch(`/api/sessions/${sessionId}/vote`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(m) }).catch(() => {});
   }, [sessionId]);
 
-  return { conn, info, scene, event, status, lines, notes, summary, error, send, vote, poll, tally, reveal, lab, labStats };
+  return { conn, info, scene, event, status, lines, notes, summary, error, send, vote, poll, tally, reveal, lab, labStats, overlay, ink, setInk };
 }

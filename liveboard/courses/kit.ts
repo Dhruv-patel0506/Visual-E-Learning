@@ -2,6 +2,7 @@
 // the same schema as AI output), so a course beat can be shown on the live board with no AI at all.
 // Code walkthroughs are real programs: `npm run courses:run` executes each one and stores its actual output in
 // outputs.json (with a hash of the source), and a test fails if any output is missing or stale.
+import type { Overlay } from "../shared/overlay.ts";
 import outputs from "./outputs.json" with { type: "json" };
 
 export interface Check { question: string; options: string[]; answer: number; why: string }
@@ -12,6 +13,7 @@ export interface Beat {
   visual?: Visual;      // shown on the shared board
   check?: Check;        // a quiz question students answer from their own screen
   terms?: string[];     // key terms the teacher can drop into their word bank
+  overlay?: Overlay;    // a 3D overlay over the board (Workbench lessons; premade beats get one from the AI on demand)
   lab?: { setup: string; solution: string }; // Workbench only: an AI-written SQL lab that passed the sandbox check
 }
 export interface Lesson { id: string; title: string; minutes: number; goals: string[]; beats: Beat[] }

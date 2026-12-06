@@ -57,5 +57,11 @@ that would need sticky routing anyway, so Redis would add a service without remo
 Python slim image plus the Node binary from the build stage (same Debian release): the SQL lab runner needs Python,
 and this avoids installing packages at build time. Verified with `docker compose` and `npm run smoke`.
 
+## D15 — The 3D overlay is in the browser, over the shared board
+Teacher and students already share the board, so the overlay is a Three.js layer on it, driven by the same live
+connection. Like board visuals, the AI returns data in a closed schema (shapes, palette colours, animations, bounded
+numbers), validated on the server before anyone sees it; overlays are cached by beat so repeats cost nothing. The
+desktop overlay over other apps (VS Code, DBeaver) and screen reading are not built (see the review of that design).
+
 ## D5 — Vendored front-end libraries (Plotly 2.35.2, math.js 13.2.0, KaTeX 0.16.11)
 Lessons work offline and on static hosts, and no third-party CDN is involved at view time. Math expressions are evaluated with math.js `compile`, after a symbol allow-list check on both the server and the client.

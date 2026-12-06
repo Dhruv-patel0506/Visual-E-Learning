@@ -1,7 +1,7 @@
 // Teach from a premade course: pick a lesson, move beat by beat. Each beat shows its visual on the board (live:
 // every student sees it), gives the teacher their talking points, and can launch a quiz. Talking points are
 // teacher-only; they never reach the students' screens.
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { runnableFor, type Beat, type Check, type Course, type Lesson, type Visual } from "../../courses/kit.ts";
 import { SqlLab } from "./SqlLab.tsx";
 import NOTEBOOKS from "../../courses/notebooks/index.json" with { type: "json" };
@@ -28,10 +28,26 @@ interface Props {
   onLesson(id: string): void; onBeat(i: number): void; onVisual(v: Visual): void;
   onQuiz?(c: Check): void; onTerm?(t: string): void;
   /** Live lessons: open (or close, with null) the beat's SQL lab on students' screens. */
+  /** Live lessons: show a 3D overlay for this beat (its own, or one the AI makes). */
+  onOverlay?(b: Beat): void;
   onLab?(lab: BeatLab | null): void; openLab?: { id: string; starter: string } | null; live?: { session: string; teacherKey: string }; labStats?: Record<string, { runs: number; errors: number; matched: number }>;
 }
 
-export function LessonPlayer({ course, lesson, beat, onLesson, onBeat, onVisual, onQuiz, onTerm, onLab, openLab, labStats, live }: Props) {
+/** Reads the beat aloud with the device's own voice (speech synthesis: nothing is sent to LiveBoard). */
+function ReadAloud({ text }: { text: string }) {
+  const [on, setOn] = useState(false);
+  useEffect(() => () => { if (on) speechSynthesis.cancel(); }, [on]);
+  if (typeof speechSynthesis === "undefined") return null;
+  const toggle = () => {
+    if (on) { speechSynthesis.cancel(); setOn(false); return; }
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = navigator.language || "en-US"; u.rate = 0.95; u.onend = u.onerror = () => setOn(false);
+    speechSynthesis.cancel(); speechSynthesis.speak(u); setOn(true);
+  };
+  return <button onClick={toggle} title="Read the talking points aloud on this device">{on ? "⏹ Stop" : "🔊 Read aloud"}</button>;
+}
+
+export function LessonPlayer({ course, lesson, beat, onLesson, onBeat, onVisual, onQuiz, onTerm, onLab, openLab, labStats, live, onOverlay }: Props) {
   const b = lesson.beats[beat], lab = labOf(b);
   const isOpen = !!lab && !!openLab && (lab.id ? openLab.id === lab.id : openLab.id.startsWith("ai-") && openLab.starter === lab.starter);
   const stats = isOpen ? labStats?.[openLab!.id] : undefined, list = allLessons(course), at = list.findIndex((x) => x.lesson.id === lesson.id);
@@ -65,6 +81,8 @@ export function LessonPlayer({ course, lesson, beat, onLesson, onBeat, onVisual,
           <button onClick={() => go(beat - 1)} disabled={at === 0 && beat === 0}>◀ Back</button>
           {b.visual && <button onClick={() => onVisual(b.visual!)}>Show visual again</button>}
           {b.check && onQuiz && <button onClick={() => onQuiz(b.check!)}>❓ Ask the class</button>}
+          {onOverlay && <button onClick={() => onOverlay(b)} title={b.overlay ? "Show this beat's 3D overlay" : "The AI makes a 3D overlay from this beat's talking points"}>🧊 3D overlay</button>}
+          <ReadAloud key={`${lesson.id}-${beat}`} text={[b.title, ...b.say].join(". ")} />
           {lab && onLab && <button onClick={() => onLab(isOpen ? null : lab)}>{isOpen ? "Close the lab" : "🧪 Open lab for class"}</button>}
           <span className="grow" />
           <button className="primary" onClick={() => go(beat + 1)} disabled={at === list.length - 1 && beat === lesson.beats.length - 1}>

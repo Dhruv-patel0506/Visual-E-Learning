@@ -258,6 +258,20 @@ tests/    *.test.ts (node:test)  e2e/smoke.mjs (Playwright)
 examples/ ready-made scene plans
 ```
 
+## 3D overlays, whiteboard and read-aloud
+
+- **3D overlay:** on any beat press **🧊 3D overlay**. Workbench lessons carry their own overlays (the AI writes them
+  with the lesson); for premade course beats the AI router (Gemini first, Claude Haiku when its key is set) makes one
+  from the beat's talking points. Every student sees it over the board (Three.js, loaded only when needed) and can
+  drag to turn it. Overlays are a closed set of shapes, colours and animations, validated like board visuals; the same
+  beat is generated once and then served from a cache for free. `AI_OVERLAYS_PER_SESSION` caps new ones per lesson.
+- **Whiteboard:** pen (pressure-sensitive with a stylus; touches are ignored while a pen is in use), highlighter,
+  line, arrow, rectangle, ellipse, eraser, 8 colours plus any custom colour, line width, undo, clear. Students see each
+  finished stroke.
+- **Saved to the device:** ending the lesson saves the board on the teacher's device (a PNG with the board, the 3D
+  frame and the ink, plus a JSON file with the same data). **💾 Save** does it any time; students have the same button.
+- **🔊 Read aloud** reads the beat's talking points with the device's own voice (speech synthesis; nothing is sent).
+
 ## Institutions, seats and SQL labs
 
 **Institutions mode** (set `DATABASE_URL`, PostgreSQL 14+): starting a lesson needs a seat key from the institution's

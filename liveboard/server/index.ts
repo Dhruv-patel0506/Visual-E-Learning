@@ -4,6 +4,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { extname, join, normalize, resolve } from "node:path";
 import { WebSocketServer, type WebSocket } from "ws";
 import { config } from "./config.ts";
+import { OverlayMaker, parseOverlayRequest } from "./overlay.ts";
 import { generateLesson, parseLessonRequest, savedLessonProblem } from "./lessons.ts";
 import { Planner, PlanCache } from "./planner.ts";
 import { makeProvider, Router } from "./router.ts";
@@ -21,6 +22,7 @@ const meter: Meter | undefined = tenants ? {
   record: (s, kind, u) => void tenants.record(s.institutionId!, s.seatId, s.id, kind, u),
 } : undefined;
 const sessions = new Sessions(config, planner, () => router.anyAvailable, meter);
+const overlays = new OverlayMaker();
 const labs = await loadLabs(), sandbox = new SqlSandbox(config.sandboxConcurrency);
 const stt = new SpeechToText(config.stt);
 const DIST = resolve(import.meta.dirname, "..", "dist");
@@ -145,7 +147,8 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     if (!s) return json(res, 404, { error: "Session not found or already closed." });
     if (action === "" && req.method === "GET") return json(res, 200, sessions.publicInfo(s));
     // Polling fallback for students whose network blocks WebSockets: the board, the live quiz, and voting.
-    if (action === "/scene" && req.method === "GET") return json(res, 200, { session: sessions.publicInfo(s), scene: s.scene, quiz: sessions.quizFor(s), lab: s.lab ?? null });
+    if (action === "/scene" && req.method === "GET") return json(res, 200, { session: sessions.publicInfo(s), scene: s.scene, quiz: sessions.quizFor(s), lab: s.lab ?? null,
+      overlay: s.overlay ?? null, ink: s.ink ?? [] });
     if (action === "/vote" && req.method === "POST") { const b = await jsonBody(req); sessions.vote(s, b.voter, b.id, b.choice); return json(res, 200, { ok: true }); }
     if (!teacherOnly(s, req)) return json(res, 403, { error: "Teacher key required." });
     if (action === "/lesson" && req.method === "POST") { // Workbench: draft a whole lesson with the AI router
@@ -162,6 +165,22 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
         return json(res, 200, { lesson: out.lesson, dropped: out.dropped, provider: out.provider, model: out.model });
       }
       catch (e) { console.error("lesson generation failed:", (e as Error).message); return json(res, 502, { error: "The AI could not produce a usable lesson. Try again or rephrase the topic." }); }
+    }
+    if (action === "/overlay" && req.method === "POST") { // AI 3D overlay for a beat (shown with the "overlay" WS message)
+      const r = parseOverlayRequest(await jsonBody(req));
+      if (typeof r === "string") return json(res, 400, { error: r });
+      const hit = overlays.cached(r);
+      if (hit) return json(res, 200, hit);
+      if (!router.anyAvailable) return json(res, 503, { error: "No AI provider is configured or available. Set GEMINI_API_KEY (or ANTHROPIC_API_KEY) in .env." });
+      if ((s.overlays ?? 0) >= config.overlaysPerSession) return json(res, 429, { error: `This lesson already made ${config.overlaysPerSession} 3D overlays.` });
+      const denied = meter && s.institutionId ? await meter.deny(s) : "";
+      if (denied) return json(res, 402, { error: denied });
+      s.overlays = (s.overlays ?? 0) + 1; s.aiCalls++;
+      try {
+        const out = await overlays.make(router, r);
+        if (s.institutionId) meter?.record(s, "board", { provider: out.provider, tokensIn: out.tokensIn, tokensOut: out.tokensOut });
+        return json(res, 200, out);
+      } catch (e) { console.error("overlay failed:", (e as Error).message); return json(res, 502, { error: "The AI could not make a usable 3D overlay. Try again." }); }
     }
     if (action === "/library") { // the institution's shared lessons (institutions mode only)
       const inst = s.institutionId;
@@ -241,7 +260,7 @@ function onSocket(ws: WebSocket, sessionId: string, ip: string) {
   let msgs = 0; // per connection: a whole school often shares one IP, so per-IP limits would block real classes
   const msgReset = setInterval(() => { msgs = 0; }, 10_000);
   ws.on("message", (data) => {
-    if (++msgs > 40) return send({ t: "error", text: "too many messages" });
+    if (++msgs > (client?.role === "teacher" ? 300 : 40)) return send({ t: "error", text: "too many messages" }); // teachers: one message per pen stroke
     let m: Record<string, unknown>;
     try { m = JSON.parse(String(data)); } catch { return send({ t: "error", text: "invalid message" }); }
     if (!m || typeof m !== "object" || Array.isArray(m)) return send({ t: "error", text: "invalid message" });
@@ -268,6 +287,10 @@ function onSocket(ws: WebSocket, sessionId: string, ip: string) {
     if (m.t === "reveal") return sessions.reveal(s);
     if (m.t === "poll_close") return sessions.closePoll(s);
     if (m.t === "capture") return sessions.setCapturing(s, m.on === true);
+    if (m.t === "overlay") { const err = sessions.setOverlay(s, m.overlay ?? null); if (err) send({ t: "error", text: `3D overlay not valid: ${err}` }); return; }
+    if (m.t === "ink") { const err = sessions.addInk(s, m.stroke); if (err) send({ t: "error", text: `Drawing not saved: ${err}` }); return; }
+    if (m.t === "ink_erase") return sessions.eraseInk(s, m.ids);
+    if (m.t === "ink_clear") return sessions.clearInk(s);
     if (m.t === "lab") { // open a course SQL lab on students' screens (null closes it)
       return sessions.setLab(s, (typeof m.lab === "string" ? labs.get(m.lab) : customLab(m.custom)) ?? null);
     }

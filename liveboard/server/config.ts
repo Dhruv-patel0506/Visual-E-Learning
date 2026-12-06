@@ -49,7 +49,8 @@ export const config = {
   aiTimeoutMs: int("AI_TIMEOUT_MS", 20000, 2000, 120000),
   aiMinIntervalSec: int("AI_MIN_INTERVAL_SEC", 15, 0, 600),   // per session: at most one automatic AI call per N seconds
   aiMaxCallsPerSession: int("AI_MAX_CALLS_PER_SESSION", 120, 0, 2000),
-  lessonsPerSession: int("AI_LESSONS_PER_SESSION", 10, 0, 100),    // Workbench lesson drafts (large requests)
+  lessonsPerSession: int("AI_LESSONS_PER_SESSION", 10, 0, 100),
+  overlaysPerSession: int("AI_OVERLAYS_PER_SESSION", 60, 0, 500),   // AI 3D overlays (cached repeats are free)    // Workbench lesson drafts (large requests)
   aiMaxOutputTokens: int("AI_MAX_OUTPUT_TOKENS", 2500, 256, 8192),
   stt: { provider: env.STT_PROVIDER || (env.GROQ_API_KEY ? "groq" : "none"), apiKey: env.GROQ_API_KEY ?? "",
     model: env.GROQ_STT_MODEL || "whisper-large-v3-turbo", dailyLimit: int("STT_DAILY_LIMIT", 1800) },
