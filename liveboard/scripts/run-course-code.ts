@@ -11,7 +11,7 @@ import { RUNNABLES, type Runnable } from "../courses/kit.ts";
 const dir = mkdtempSync(join(tmpdir(), "lb-code-"));
 const SQL_RUNNER = `
 import sqlite3, sys
-db = sqlite3.connect(":memory:")
+db = sqlite3.connect(":memory:", isolation_level=None)  # autocommit: BEGIN/COMMIT/ROLLBACK in lessons behave as written
 db.executescript(open(sys.argv[1]).read())
 buf = ""
 for line in open(sys.argv[2]).read().splitlines(keepends=True):

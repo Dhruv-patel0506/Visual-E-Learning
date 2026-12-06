@@ -3,15 +3,21 @@
 // actually running that exact code (npm run courses:run).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { loadAll } from "../courses/index.ts";
+import { COURSES, loadAll } from "../courses/index.ts";
 import { RUNNABLES, outputFresh } from "../courses/kit.ts";
 import { quizProblems, visualProblems } from "../courses/check.ts";
 
 test("course library: structure, visuals, quizzes", async () => {
   const courses = await loadAll(), problems: string[] = [], ids = new Set<string>();
   const check = (ok: unknown, msg: string) => { if (!ok) problems.push(msg); };
-  assert.equal(courses.length, 9);
+  assert.equal(courses.length, 12);
+  const byId = new Map(courses.map((c) => [c.id, c]));
+  const before = (id: string, seen: string[] = []): string[] => // every course that must come before `id` (throws on a cycle)
+    (byId.get(id)?.prerequisites ?? []).flatMap((p) => { assert.ok(!seen.includes(p), `prerequisite cycle via ${p}`); return [p, ...before(p, [...seen, id])]; });
   for (const c of courses) {
+    check(Object.hasOwn(COURSES, c.id), `${c.id}: registered under its own id`);
+    for (const p of c.prerequisites ?? []) check(byId.has(p) && p !== c.id, `${c.id}: unknown prerequisite ${p}`);
+    before(c.id);
     check(c.modules.length >= 4, `${c.id}: at least 4 modules`);
     check(c.outcomes.length >= 3 && c.tools.length >= 1 && c.blurb, `${c.id}: outline`);
     for (const m of c.modules) for (const l of m.lessons) {

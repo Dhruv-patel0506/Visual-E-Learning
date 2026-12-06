@@ -11,6 +11,9 @@ export const COURSES: Record<string, () => Promise<{ default: Course }>> = {
   "web-frontend": () => import("./web-frontend.ts"),
   "web-backend": () => import("./web-backend.ts"),
   "full-stack": () => import("./full-stack.ts"),
+  python: () => import("./python.ts"),
+  django: () => import("./django.ts"),
+  sql: () => import("./sql.ts"),
 };
 export const loadCourse = async (id: string): Promise<Course | null> => (Object.hasOwn(COURSES, id) ? (await COURSES[id]()).default : null);
 export const loadAll = async () => (await Promise.all(Object.values(COURSES).map((l) => l()))).map((m) => m.default);

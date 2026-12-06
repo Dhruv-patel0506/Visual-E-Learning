@@ -18,6 +18,7 @@ export interface Module { id: string; title: string; lessons: Lesson[] }
 export interface Course {
   id: string; title: string; category: string; level: string; hours: number; blurb: string;
   audience: string; outcomes: string[]; tools: string[]; modules: Module[];
+  prerequisites?: string[]; // ids of courses to take first (each course also opens with a refresher module)
 }
 
 export interface Runnable { id: string; language: string; source: string; setup: string; hash: string }
