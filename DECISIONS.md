@@ -33,5 +33,17 @@ Lessons of the courses a student is enrolled in stay free (the institution provi
 ## D10 — Training data only with institution opt-in
 Exports include only institutions that opted in (audited), and are versioned with checksums and split by lecture. Rule-based baseline outputs are excluded by default, because training on them would teach the model the rules' mistakes.
 
+## D11 — LiveBoard tenancy lives in PostgreSQL and is optional
+Institutions, seats and usage events are three tables owned by LiveBoard (`liveboard/server/tenants.ts`). Seat tokens are
+stored as SHA-256 hashes and shown once. Without `DATABASE_URL` the app runs in open mode, so single teachers and the
+test suite need no database. Quotas are a soft cap checked before each AI call (calls already running finish), and
+usage rows are append-only so the monthly total is a query, not a shared counter row under contention.
+
+## D12 — SQL labs run in a throwaway Python process, not in the Node server
+Each run is `python3 -I` with rlimits (CPU, memory, no file writes), a fresh in-memory SQLite, an authorizer and a VM
+step budget; the lab setup and reference answer come from the course on the server. A process per run costs ~30 ms
+but means a hostile or runaway query can't block the event loop or see other runs. Python labs wait for container
+isolation.
+
 ## D5 — Vendored front-end libraries (Plotly 2.35.2, math.js 13.2.0, KaTeX 0.16.11)
 Lessons work offline and on static hosts, and no third-party CDN is involved at view time. Math expressions are evaluated with math.js `compile`, after a symbol allow-list check on both the server and the client.

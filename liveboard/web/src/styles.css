@@ -60,3 +60,8 @@ label { display: grid; gap: .25rem; margin: .6rem 0; } label.check { display: fl
 .lessons li { margin: .6rem 0; } .lessons .row { margin: .2rem 0; }
 a.button { display: inline-block; padding: .5rem .8rem; border-radius: 8px; text-decoration: none; border: 1px solid var(--line); }
 a.button.primary { background: var(--accent); color: #fff; }
+
+.lab textarea { width: 100%; font-family: ui-monospace, monospace; font-size: .9rem; }
+.lab-table { overflow-x: auto; margin-top: .5rem; } .lab-table table { border-collapse: collapse; font-size: .85rem; }
+.lab-table th, .lab-table td { border: 1px solid #8884; padding: .2rem .5rem; text-align: left; white-space: nowrap; }
+.chip.good { background: #1a7f3c; color: #fff; }

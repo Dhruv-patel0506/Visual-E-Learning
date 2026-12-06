@@ -21,6 +21,9 @@ export interface Session {
   history: { at: number; topic: string; decision: string; source: string; provider?: string }[];
   saveTranscript: boolean; transcript: string[];       // transcript kept only if the teacher opted in
   pending: string; lastPlanAt: number; lastKeywords: string[]; aiCalls: number; ai: AiStatus; aiNote: string;
+  lab?: { id: string; starter: string } | null;       // the SQL lab open for the class, if any
+  labStats?: Record<string, { runs: number; errors: number; matched: number }>; // anonymous counts per lab
+  institutionId?: string; seatId?: string;            // set when the lesson was started with an institution seat
   lessons?: number;                                   // Workbench drafts generated (counted for the per-session cap)
   planning: boolean; capturing: boolean; clients: Set<Client>; timers: NodeJS.Timeout[];
   holdTimer?: NodeJS.Timeout;                           // a deferred AI call waiting for the rate limit
@@ -37,15 +40,21 @@ const MAX_VOTERS = 1000;
 export const PollInput = z.strictObject({ question: Label(200), options: z.array(Label(100)).min(2).max(6),
   answer: z.number().int().min(0).max(5), why: Label(300).default("") }).refine((p) => p.answer < p.options.length, "answer must be one of the options");
 
+/** Institution metering (tenants.ts): may this session's institution make an AI call, and record what one used. */
+export interface Meter {
+  deny(s: Session): Promise<string>;
+  record(s: Session, kind: "board" | "lesson" | "sandbox", u?: { provider?: string; tokensIn?: number; tokensOut?: number }): void;
+}
+
 const MAX_PENDING = 3000, MAX_CONCEPTS = 20, MAX_HISTORY = 100;
 const hash = (s: string) => createHash("sha256").update(s).digest();
 const now = () => Date.now();
 
 export class Sessions {
   private map = new Map<string, Session>();
-  private cfg: Config; private planner: Planner; private aiAvailable: () => boolean;
-  constructor(cfg: Config, planner: Planner, aiAvailable: () => boolean) {
-    this.cfg = cfg; this.planner = planner; this.aiAvailable = aiAvailable;
+  private cfg: Config; private planner: Planner; private aiAvailable: () => boolean; meter?: Meter;
+  constructor(cfg: Config, planner: Planner, aiAvailable: () => boolean, meter?: Meter) {
+    this.cfg = cfg; this.planner = planner; this.aiAvailable = aiAvailable; this.meter = meter;
     mkdirSync(join(cfg.dataDir, "live"), { recursive: true });
     mkdirSync(join(cfg.dataDir, "summaries"), { recursive: true });
     this.restore();
@@ -55,13 +64,13 @@ export class Sessions {
 
   get activeCount() { return [...this.map.values()].filter((s) => s.status === "live").length; }
 
-  create(subject: string, minutes: number, saveTranscript: boolean): { session: Session; teacherKey: string } {
+  create(subject: string, minutes: number, saveTranscript: boolean, seat?: { institutionId: string; seatId: string }): { session: Session; teacherKey: string } {
     if (this.activeCount >= this.cfg.maxActiveSessions) throw new Error("The server is at its live-session limit; try again soon.");
     const id = randomBytes(9).toString("base64url"), teacherKey = randomBytes(24).toString("base64url");
     const s: Session = { id, keyHash: hash(teacherKey).toString("hex"), subject: sanitizeText(subject, 80), createdAt: now(),
       endsAt: now() + Math.min(minutes, this.cfg.sessionMaxMinutes) * 60_000, endedAt: 0, status: "live", scene: emptyScene(),
       summary: "", concepts: [], history: [], saveTranscript, transcript: [], pending: "", lastPlanAt: 0, lastKeywords: [],
-      aiCalls: 0, ai: "idle", aiNote: "", planning: false, capturing: false, clients: new Set(), timers: [], quizzes: [] };
+      aiCalls: 0, ai: "idle", aiNote: "", planning: false, capturing: false, clients: new Set(), timers: [], quizzes: [], ...seat };
     this.map.set(id, s);
     this.arm(s);
     this.snapshot(s);
@@ -69,6 +78,7 @@ export class Sessions {
   }
 
   get(id: string) { return this.map.get(id); }
+  liveForSeat(seatId: string) { return [...this.map.values()].filter((s) => s.status === "live" && s.seatId === seatId).length; }
 
   isTeacher(s: Session, key: unknown): boolean {
     if (typeof key !== "string" || !key) return false;
@@ -90,6 +100,7 @@ export class Sessions {
     s.clients.add(c);
     c.send({ t: "hello", role: c.role, session: this.publicInfo(s), scene: s.scene, summary: c.role === "teacher" ? s.summary : undefined });
     this.broadcast(s, this.status(s));
+    if (s.lab) c.send({ t: "lab", lab: s.lab });
     if (s.poll) { c.send(this.pollMsg(s.poll)); if (s.poll.revealed) c.send(this.revealMsg(s.poll)); }
     if (s.status === "ended") c.send({ t: "ended", summary: this.summaryOf(s, c.role === "teacher") });
     return true;
@@ -220,7 +231,10 @@ export class Sessions {
     this.broadcast(s, this.status(s));
     const usedSpeech = speech;
     try {
+      const denied = this.meter && s.institutionId ? await this.meter.deny(s) : "";
+      if (denied) { s.ai = "idle"; s.aiNote = denied; s.aiCalls--; return; }
       const r = await this.planner.plan(mode, usedSpeech, { subject: s.subject, summary: s.summary, concepts: s.concepts, board: describeScene(s.scene) }, request);
+      if (!r.cached && s.institutionId) this.meter?.record(s, "board", { provider: r.provider, tokensIn: r.tokensIn, tokensOut: r.tokensOut });
       if (s.status !== "live") return;
       s.pending = s.pending.startsWith(usedSpeech) ? s.pending.slice(usedSpeech.length).trim() : ""; // speech after the call stays queued
       s.ai = "idle"; s.aiNote = r.plan.decision === "none" ? "no new visual needed" : r.cached ? "reused a saved scene" : "";
@@ -235,6 +249,15 @@ export class Sessions {
       s.planning = false;
       if (s.status === "live") this.broadcast(s, this.status(s));
     }
+  }
+
+  /** Opens (or closes, with null) a SQL lab on every student's screen. */
+  setLab(s: Session, lab: { id: string; starter: string } | null) { s.lab = lab; this.broadcast(s, { t: "lab", lab }); }
+  /** Counts a lab run (no student identity) and shows the teacher where the class is stuck. */
+  labRun(s: Session, id: string, r: { ok: boolean; matchesReference?: boolean }) {
+    const st = ((s.labStats ??= {})[id] ??= { runs: 0, errors: 0, matched: 0 });
+    st.runs++; if (!r.ok) st.errors++; if (r.matchesReference) st.matched++;
+    this.broadcast(s, { t: "labstats", id, ...st }, "teacher");
   }
 
   setCapturing(s: Session, on: boolean) { s.capturing = on; this.broadcast(s, this.status(s)); }
@@ -262,7 +285,7 @@ export class Sessions {
     return { id: s.id, subject: s.subject, startedAt: s.createdAt, endedAt: s.endedAt || now(),
       minutes: Math.round(((s.endedAt || now()) - s.createdAt) / 60_000), lessonSummary: s.summary,
       visuals: s.history.filter((h) => h.decision !== "none").map((h) => ({ at: h.at, topic: h.topic, source: h.source })),
-      aiCalls: s.aiCalls, quizzes: s.quizzes, finalScene: s.scene, transcript: withTranscript && s.saveTranscript ? s.transcript : undefined };
+      aiCalls: s.aiCalls, quizzes: s.quizzes, labs: s.labStats ?? {}, finalScene: s.scene, transcript: withTranscript && s.saveTranscript ? s.transcript : undefined };
   }
 
   private snapshot(s: Session) {

@@ -253,6 +253,34 @@ tests/    *.test.ts (node:test)  e2e/smoke.mjs (Playwright)
 examples/ ready-made scene plans
 ```
 
+## Institutions, seats and SQL labs
+
+**Institutions mode** (set `DATABASE_URL`, PostgreSQL 14+): starting a lesson needs a seat key from the institution's
+administrator, and every AI call (board visuals, Workbench drafts) and lab run is recorded per institution. When the
+monthly token allowance is used up, AI stops for that institution with a clear message; templates and courses keep
+working. Without `DATABASE_URL` LiveBoard runs in open mode as before.
+
+```bash
+npm run admin -- institution:create demo-uni "Demo University" department 10 2000000
+```
+```bash
+npm run admin -- seat:issue demo-uni "CS dept - seat 1"
+```
+```bash
+npm run admin -- usage
+```
+
+Seats are licences, not people: a seat has a label and a secret key (`lbs_…`) that is printed once; only its SHA-256
+hash is stored. `seat:revoke`, `suspend` and `activate` take effect on the next request. No student data is stored.
+`GET /api/admin/institutions` (admin token) returns the same monthly report.
+
+**SQL labs:** every SQL walkthrough in the course library is also a lab. The teacher presses *Open lab for class* on the
+beat; students edit the query and run it, and see whether their result matches the lesson's. The teacher sees
+anonymous counts (runs, matched, errors). Each run gets a fresh in-memory SQLite database built from the course's own
+setup (never from the request) in a separate process with CPU, memory, step and output limits, no file writes, and
+ATTACH, PRAGMA (except schema lookups) and extensions blocked. Python labs are not offered: running student Python
+safely needs container isolation (or in-browser Pyodide); the notebooks cover Python practice for now.
+
 ## Known limitations / next steps
 
 - Browser speech recognition stops after silences in Chrome; LiveBoard restarts it, but gaps of a second can occur.

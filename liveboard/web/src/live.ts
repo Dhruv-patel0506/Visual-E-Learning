@@ -10,6 +10,8 @@ export interface Summary { id: string; subject: string; minutes: number; lessonS
   aiCalls: number; reason?: string; finalScene: SceneState; transcript?: string[]; quizzes?: { question: string; answered: number; correct: number }[] }
 export interface SceneEvent { ops: Op[]; seq: number }
 export interface Poll { id: string; question: string; options: string[] }
+export interface Lab { id: string; starter: string }
+export interface LabStats { runs: number; errors: number; matched: number }
 export interface Reveal { id: string; answer: number; why: string; counts: number[]; total: number }
 /** A random id this tab uses for quiz votes, so reconnecting doesn't count twice. Anonymous: never tied to a name. */
 function voterId(): string {
@@ -31,6 +33,8 @@ export function useLive(sessionId: string, role: "teacher" | "student", teacherK
   const [poll, setPoll] = useState<Poll | null>(null);
   const [tally, setTally] = useState<{ counts: number[]; total: number } | null>(null);
   const [reveal, setReveal] = useState<Reveal | null>(null);
+  const [lab, setLab] = useState<Lab | null>(null);
+  const [labStats, setLabStats] = useState<Record<string, LabStats>>({});
   const ws = useRef<WebSocket | null>(null);
   const sceneRef = useRef<SceneState>(emptyScene());
   const seq = useRef(0);
@@ -50,7 +54,8 @@ export function useLive(sessionId: string, role: "teacher" | "student", teacherK
         try {
           const r = await fetch(`/api/sessions/${sessionId}/scene`);
           if (r.status === 404) { setConn("closed"); setError("This session doesn't exist or has closed."); clearInterval(poll); return; }
-          const d = await r.json() as { session: SessionInfo; scene: SceneState; quiz: { poll: Poll; reveal: Reveal | null } | null };
+          const d = await r.json() as { session: SessionInfo; scene: SceneState; quiz: { poll: Poll; reveal: Reveal | null } | null; lab: Lab | null };
+          setLab((l) => (l?.id === d.lab?.id ? l : d.lab));
           setPoll((p) => (p?.id === d.quiz?.poll.id ? p : d.quiz?.poll ?? null));
           setReveal(d.quiz?.reveal ?? null);
           setInfo(d.session);
@@ -86,6 +91,8 @@ export function useLive(sessionId: string, role: "teacher" | "student", teacherK
           case "poll": setPoll(m.poll); setTally(null); setReveal(null); break;
           case "tally": setTally({ counts: m.counts, total: m.total }); break;
           case "reveal": setReveal(m); break;
+          case "lab": setLab(m.lab); break;
+          case "labstats": setLabStats((s) => ({ ...s, [m.id]: { runs: m.runs, errors: m.errors, matched: m.matched } })); break;
           case "ended": setSummary(m.summary); setInfo((i) => (i ? { ...i, status: "ended" } : i)); break;
         }
       };
@@ -112,5 +119,5 @@ export function useLive(sessionId: string, role: "teacher" | "student", teacherK
     else void fetch(`/api/sessions/${sessionId}/vote`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(m) }).catch(() => {});
   }, [sessionId]);
 
-  return { conn, info, scene, event, status, lines, notes, summary, error, send, vote, poll, tally, reveal };
+  return { conn, info, scene, event, status, lines, notes, summary, error, send, vote, poll, tally, reveal, lab, labStats };
 }

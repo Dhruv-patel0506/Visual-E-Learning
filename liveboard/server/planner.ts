@@ -74,7 +74,7 @@ const MODE_HINT: Record<PlanMode, string> = {
 };
 
 export interface PlanContext { subject: string; summary: string; concepts: string[]; board: string }
-export interface PlanResult { plan: ScenePlan; provider: string; model: string; cached: boolean; dropped: string[] }
+export interface PlanResult { plan: ScenePlan; provider: string; model: string; cached: boolean; dropped: string[]; tokensIn: number; tokensOut: number }
 
 export function buildUserPrompt(mode: PlanMode, speech: string, ctx: PlanContext, request = ""): string {
   return [
@@ -139,12 +139,12 @@ export class Planner {
     const boardEmpty = ctx.board === "(empty board)";
     if ((mode === "request" || boardEmpty) && mode !== "redraw") {
       const hit = this.cache.get(k);
-      if (hit) return { plan: { ...hit, summary: ctx.summary || hit.summary }, provider: "cache", model: "", cached: true, dropped: [] };
+      if (hit) return { plan: { ...hit, summary: ctx.summary || hit.summary }, provider: "cache", model: "", cached: true, dropped: [], tokensIn: 0, tokensOut: 0 };
     }
-    const { value, provider, model } = await this.router.complete(
+    const { value, provider, model, completion } = await this.router.complete(
       { system: SYSTEM_PROMPT, user: buildUserPrompt(mode, speech, ctx, request), maxTokens: this.opts.maxTokens },
       acceptPlan, this.opts.timeoutMs);
     if (value.plan.decision === "new") this.cache.set(k, value.plan);
-    return { plan: value.plan, provider, model, cached: false, dropped: value.dropped };
+    return { plan: value.plan, provider, model, cached: false, dropped: value.dropped, tokensIn: completion.tokensIn, tokensOut: completion.tokensOut };
   }
 }

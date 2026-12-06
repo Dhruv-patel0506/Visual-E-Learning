@@ -7,12 +7,21 @@ import { config } from "./config.ts";
 import { generateLesson, parseLessonRequest } from "./lessons.ts";
 import { Planner, PlanCache } from "./planner.ts";
 import { makeProvider, Router } from "./router.ts";
-import { Sessions, type Session } from "./sessions.ts";
+import { loadLabs, SqlSandbox } from "./sandbox.ts";
+import { Sessions, type Meter, type Session } from "./sessions.ts";
+import { Tenants } from "./tenants.ts";
 import { SpeechToText } from "./stt.ts";
 
 const router = new Router(config.providers.map((p) => makeProvider(p)), config.disabledProviders);
 const planner = new Planner(router, new PlanCache(), { timeoutMs: config.aiTimeoutMs, maxTokens: config.aiMaxOutputTokens });
-const sessions = new Sessions(config, planner, () => router.anyAvailable);
+// Institutions mode (DATABASE_URL set): lessons need a seat key and AI use is metered per institution.
+const tenants = config.databaseUrl ? await Tenants.connect(config.databaseUrl) : null;
+const meter: Meter | undefined = tenants ? {
+  deny: (s) => tenants.denyAi(s.institutionId!),
+  record: (s, kind, u) => void tenants.record(s.institutionId!, s.seatId, s.id, kind, u),
+} : undefined;
+const sessions = new Sessions(config, planner, () => router.anyAvailable, meter);
+const labs = await loadLabs(), sandbox = new SqlSandbox(config.sandboxConcurrency);
 const stt = new SpeechToText(config.stt);
 const DIST = resolve(import.meta.dirname, "..", "dist");
 const NOTEBOOKS = resolve(import.meta.dirname, "..", "courses", "notebooks");
@@ -40,7 +49,7 @@ function cors(req: IncomingMessage, res: ServerResponse) {
   if (origin && config.allowedOrigins.includes(origin)) {
     res.setHeader("access-control-allow-origin", origin);
     res.setHeader("vary", "Origin");
-    res.setHeader("access-control-allow-headers", "content-type, x-teacher-key");
+    res.setHeader("access-control-allow-headers", "content-type, x-teacher-key, authorization");
     res.setHeader("access-control-allow-methods", "GET, POST, PUT, OPTIONS");
   }
 }
@@ -88,7 +97,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   if (!allow(`api:${ip}`, 1200, 60_000)) return json(res, 429, { error: "Too many requests; slow down." });
 
   if (path === "/api/health") return json(res, 200, { ok: true, activeSessions: sessions.activeCount,
-    ai: router.report().map(({ name, configured, available, status }) => ({ name, configured, available, status })), stt: stt.available,
+    ai: router.report().map(({ name, configured, available, status }) => ({ name, configured, available, status })), stt: stt.available, institutions: !!tenants,
     limits: { sessionMaxMinutes: config.sessionMaxMinutes, aiMinIntervalSec: config.aiMinIntervalSec } });
 
   if (path === "/api/sessions" && req.method === "POST") {
@@ -96,10 +105,33 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     const b = await jsonBody(req);
     if (b.consent !== true) return json(res, 400, { error: "The teacher must accept the audio and privacy notice first." });
     const minutes = Number(b.minutes) > 0 ? Number(b.minutes) : config.sessionMaxMinutes;
+    let seat: { institutionId: string; seatId: string } | undefined;
+    if (tenants) {
+      const found = await tenants.seat(String(req.headers.authorization ?? "").replace(/^Bearer /, ""));
+      if (!found) return json(res, 401, { error: "Enter your institution's seat key to start a lesson." });
+      if (!found.active) return json(res, 403, { error: "Your institution's licence is not active. Contact your administrator." });
+      if (sessions.liveForSeat(found.seatId) >= config.seatsLiveMax) return json(res, 429, { error: `This seat already has ${config.seatsLiveMax} live lessons. End one first.` });
+      seat = { institutionId: found.institutionId, seatId: found.seatId };
+    }
     try {
-      const { session, teacherKey } = sessions.create(String(b.subject ?? ""), minutes, b.saveTranscript === true);
+      const { session, teacherKey } = sessions.create(String(b.subject ?? ""), minutes, b.saveTranscript === true, seat);
       return json(res, 201, { session: sessions.publicInfo(session), teacherKey });
     } catch (e) { return json(res, 503, { error: (e as Error).message }); }
+  }
+
+  if (path === "/api/labs/sql" && req.method === "POST") { // SQL labs (students and teachers)
+    const b = await jsonBody(req), lab = typeof b.lab === "string" ? labs.get(b.lab) : undefined;
+    if (!lab) return json(res, 404, { error: "Unknown lab." });
+    if (typeof b.query !== "string" || !b.query.trim()) return json(res, 400, { error: "Write a query first." });
+    const s = typeof b.session === "string" ? sessions.get(b.session) : undefined;
+    if (s && s.status !== "live") return json(res, 409, { error: "This lesson has ended." });
+    if (!s && tenants) return json(res, 403, { error: "Labs run inside a live lesson started with an institution seat." });
+    // A whole class may share one IP, so live lessons are limited per session; practice outside a lesson per IP.
+    if (!(s ? allow(`lab:${s.id}`, 600, 60_000) : allow(`lab:${ip}`, 30, 60_000))) return json(res, 429, { error: "Too many runs; wait a moment." });
+    const r = await sandbox.run(lab, b.query);
+    if (s && !sessions.isTeacher(s, req.headers["x-teacher-key"])) sessions.labRun(s, lab.id, r); // class stats: students only
+    if (s?.institutionId) meter?.record(s, "sandbox");
+    return json(res, 200, r);
   }
 
   const m = path.match(/^\/api\/sessions\/([A-Za-z0-9_-]{6,40})(\/[a-z]+)?$/);
@@ -111,7 +143,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     if (!s) return json(res, 404, { error: "Session not found or already closed." });
     if (action === "" && req.method === "GET") return json(res, 200, sessions.publicInfo(s));
     // Polling fallback for students whose network blocks WebSockets: the board, the live quiz, and voting.
-    if (action === "/scene" && req.method === "GET") return json(res, 200, { session: sessions.publicInfo(s), scene: s.scene, quiz: sessions.quizFor(s) });
+    if (action === "/scene" && req.method === "GET") return json(res, 200, { session: sessions.publicInfo(s), scene: s.scene, quiz: sessions.quizFor(s), lab: s.lab ?? null });
     if (action === "/vote" && req.method === "POST") { const b = await jsonBody(req); sessions.vote(s, b.voter, b.id, b.choice); return json(res, 200, { ok: true }); }
     if (!teacherOnly(s, req)) return json(res, 403, { error: "Teacher key required." });
     if (action === "/lesson" && req.method === "POST") { // Workbench: draft a whole lesson with the AI router
@@ -119,8 +151,14 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       if (typeof r === "string") return json(res, 400, { error: r });
       if (!router.anyAvailable) return json(res, 503, { error: "No AI provider is configured or available. Set GEMINI_API_KEY (or ANTHROPIC_API_KEY) in .env." });
       if ((s.lessons ?? 0) >= config.lessonsPerSession) return json(res, 429, { error: `This session already generated ${config.lessonsPerSession} lessons.` });
+      const denied = meter && s.institutionId ? await meter.deny(s) : "";
+      if (denied) return json(res, 402, { error: denied });
       s.lessons = (s.lessons ?? 0) + 1; s.aiCalls++; // counted on the session: a time-window limiter would reset when idle
-      try { return json(res, 200, await generateLesson(router, r)); }
+      try {
+        const out = await generateLesson(router, r);
+        if (s.institutionId) meter?.record(s, "lesson", { provider: out.provider, tokensIn: out.tokensIn, tokensOut: out.tokensOut });
+        return json(res, 200, { lesson: out.lesson, dropped: out.dropped, provider: out.provider, model: out.model });
+      }
       catch (e) { console.error("lesson generation failed:", (e as Error).message); return json(res, 502, { error: "The AI could not produce a usable lesson. Try again or rephrase the topic." }); }
     }
     if (action === "/end" && req.method === "POST") return json(res, 200, sessions.end(s));
@@ -140,6 +178,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   if (path.startsWith("/api/admin/")) {
     if (!config.adminToken || req.headers.authorization !== `Bearer ${config.adminToken}`) return json(res, 401, { error: "Admin token required." });
     if (path === "/api/admin/providers" && req.method === "GET") return json(res, 200, router.report());
+    if (path === "/api/admin/institutions" && req.method === "GET") return tenants ? json(res, 200, await tenants.report()) : json(res, 404, { error: "Institutions mode is off (no DATABASE_URL)." });
     const p = path.match(/^\/api\/admin\/providers\/([a-z]+)$/);
     if (p && req.method === "PUT") { const b = await jsonBody(req); return router.setEnabled(p[1], b.enabled === true) ? json(res, 200, router.report()) : json(res, 404, { error: "unknown provider" }); }
   }
@@ -209,6 +248,10 @@ function onSocket(ws: WebSocket, sessionId: string, ip: string) {
     if (m.t === "reveal") return sessions.reveal(s);
     if (m.t === "poll_close") return sessions.closePoll(s);
     if (m.t === "capture") return sessions.setCapturing(s, m.on === true);
+    if (m.t === "lab") { // open a course SQL lab on students' screens (null closes it)
+      const lab = typeof m.lab === "string" ? labs.get(m.lab) : undefined;
+      return sessions.setLab(s, lab ? { id: lab.id, starter: lab.reference } : null);
+    }
     if (m.t === "end") return void sessions.end(s);
   };
   ws.on("close", () => { clearTimeout(authTimer); clearInterval(ping); clearInterval(msgReset); if (client) sessions.leave(s, client); });

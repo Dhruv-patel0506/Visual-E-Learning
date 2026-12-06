@@ -40,6 +40,9 @@ export const config = {
   host: env.HOST || "0.0.0.0",
   allowedOrigins: list("ALLOWED_ORIGINS", ""),     // empty: same-origin only (frontend served by this server)
   dataDir: env.DATA_DIR || "data",
+  databaseUrl: env.DATABASE_URL || "",             // PostgreSQL: enables institutions, seats and usage metering
+  seatsLiveMax: int("SEAT_MAX_LIVE_SESSIONS", 2, 1, 50), // live lessons one seat may run at once (stops seat sharing)
+  sandboxConcurrency: int("SANDBOX_CONCURRENCY", 4, 1, 64), // SQL lab processes running at once (about one per CPU)
   adminToken: env.ADMIN_TOKEN || "",               // enables /api/admin/* (provider health, enable/disable)
   providers: providers(),
   disabledProviders: new Set(list("AI_DISABLED", "")),

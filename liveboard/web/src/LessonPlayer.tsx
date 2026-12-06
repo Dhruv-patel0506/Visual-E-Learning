@@ -2,23 +2,35 @@
 // every student sees it), gives the teacher their talking points, and can launch a quiz. Talking points are
 // teacher-only; they never reach the students' screens.
 import { useEffect } from "react";
-import type { Check, Course, Lesson, Visual } from "../../courses/kit.ts";
+import { runnableFor, type Check, type Course, type Lesson, type Visual } from "../../courses/kit.ts";
+import { SqlLab } from "./SqlLab.tsx";
 import NOTEBOOKS from "../../courses/notebooks/index.json" with { type: "json" };
 
 const COLAB = "https://colab.research.google.com/github/Dhruv-patel0506/Visual-E-Learning/blob/main/liveboard/courses/notebooks";
 const hasNotebook = (c: string, l: string) => Object.hasOwn(NOTEBOOKS, c) && (NOTEBOOKS as Record<string, string[]>)[c].includes(l);
 
 export const allLessons = (c: Course) => c.modules.flatMap((m) => m.lessons.map((l) => ({ module: m, lesson: l })));
+/** The SQL lab behind a beat's code walkthrough, if it has one. */
+export function labOf(v?: Visual) {
+  for (const op of v?.ops ?? []) {
+    const o = (op as { object?: { type?: string; language?: string; lines?: { code: string }[] } }).object;
+    const r = o?.type === "code" && o.language === "sql" ? runnableFor(o) : undefined;
+    if (r) return { id: r.id, starter: r.source };
+  }
+  return null;
+}
 export const planOf = (v: Visual) => ({ schemaVersion: "1", decision: "new", topic: v.topic, caption: v.caption ?? "", ops: v.ops });
 
 interface Props {
   course: Course; lesson: Lesson; beat: number;
   onLesson(id: string): void; onBeat(i: number): void; onVisual(v: Visual): void;
   onQuiz?(c: Check): void; onTerm?(t: string): void;
+  /** Live lessons: open (or close, with null) the beat's SQL lab on students' screens. */
+  onLab?(id: string | null): void; openLab?: string | null; live?: { session: string; teacherKey: string }; labStats?: Record<string, { runs: number; errors: number; matched: number }>;
 }
 
-export function LessonPlayer({ course, lesson, beat, onLesson, onBeat, onVisual, onQuiz, onTerm }: Props) {
-  const b = lesson.beats[beat], list = allLessons(course), at = list.findIndex((x) => x.lesson.id === lesson.id);
+export function LessonPlayer({ course, lesson, beat, onLesson, onBeat, onVisual, onQuiz, onTerm, onLab, openLab, labStats, live }: Props) {
+  const b = lesson.beats[beat], lab = labOf(b?.visual), stats = lab && labStats?.[lab.id], list = allLessons(course), at = list.findIndex((x) => x.lesson.id === lesson.id);
   useEffect(() => { if (b?.visual) onVisual(b.visual); }, [lesson.id, beat]); // eslint-disable-line react-hooks/exhaustive-deps
   const go = (i: number) => {
     if (i >= 0 && i < lesson.beats.length) return onBeat(i);
@@ -49,10 +61,13 @@ export function LessonPlayer({ course, lesson, beat, onLesson, onBeat, onVisual,
           <button onClick={() => go(beat - 1)} disabled={at === 0 && beat === 0}>◀ Back</button>
           {b.visual && <button onClick={() => onVisual(b.visual!)}>Show visual again</button>}
           {b.check && onQuiz && <button onClick={() => onQuiz(b.check!)}>❓ Ask the class</button>}
+          {lab && onLab && <button onClick={() => onLab(openLab === lab.id ? null : lab.id)}>{openLab === lab.id ? "Close the lab" : "🧪 Open lab for class"}</button>}
           <span className="grow" />
           <button className="primary" onClick={() => go(beat + 1)} disabled={at === list.length - 1 && beat === lesson.beats.length - 1}>
             {beat < lesson.beats.length - 1 ? "Next ▶" : "Next lesson ▶"}</button>
         </div>
+        {lab && openLab === lab.id && <p className="small">Lab is open on students' screens{stats ? `: ${stats.runs} runs, ${stats.matched} matched the answer, ${stats.errors} errors` : ""}.</p>}
+        {lab && <details className="small"><summary>Try the SQL lab yourself</summary><SqlLab key={lab.id} id={lab.id} starter={lab.starter} session={live?.session} teacherKey={live?.teacherKey} /></details>}
         {b.check && !onQuiz && <details className="small"><summary>Quiz: {b.check.question}</summary>
           <ol type="A">{b.check.options.map((o, i) => <li key={i} className={i === b.check!.answer ? "good" : ""}>{o}</li>)}</ol><p>{b.check.why}</p></details>}
       </>}

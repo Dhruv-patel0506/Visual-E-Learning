@@ -1,6 +1,7 @@
 import { useLive } from "../live.ts";
 import { Board } from "../Board.tsx";
 import { StudentQuiz } from "../Quiz.tsx";
+import { SqlLab } from "../SqlLab.tsx";
 
 export function Student({ id }: { id: string }) {
   const live = useLive(id, "student");
@@ -13,6 +14,7 @@ export function Student({ id }: { id: string }) {
       </header>
       <Board scene={live.scene} event={live.event} />
       {live.poll && <StudentQuiz poll={live.poll} reveal={live.reveal} onVote={(i) => live.vote(live.poll!.id, i)} />}
+      {live.lab && live.info?.status === "live" && <SqlLab key={live.lab.id} id={live.lab.id} starter={live.lab.starter} session={id} />}
       {live.scene.a11y && <p className="sr-only" aria-live="polite">{live.scene.a11y}</p>}
       {live.info?.status === "ended" && <p className="muted">The lesson has ended. This is the final board.</p>}
     </main>

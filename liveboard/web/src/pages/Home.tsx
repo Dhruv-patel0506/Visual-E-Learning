@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import { api, saveKey } from "../api.ts";
 
-interface Health { ai: { name: string; configured: boolean; available: boolean }[]; stt: boolean; limits: { sessionMaxMinutes: number } }
+interface Health { ai: { name: string; configured: boolean; available: boolean }[]; stt: boolean; limits: { sessionMaxMinutes: number }; institutions?: boolean }
+const SEAT = "lb-seat";
+const readSeat = () => { try { return localStorage.getItem(SEAT) ?? ""; } catch { return ""; } };
 
 export function Home() {
   const [subject, setSubject] = useState("");
@@ -12,6 +14,7 @@ export function Home() {
   const [error, setError] = useState("");
   const [health, setHealth] = useState<Health | null>(null);
   const [join, setJoin] = useState("");
+  const [seat, setSeat] = useState(readSeat);
   useEffect(() => { api<Health>("/api/health").then(setHealth).catch(() => setHealth(null)); }, []);
   const aiOn = health?.ai.some((p) => p.configured);
 
@@ -19,8 +22,9 @@ export function Home() {
     e.preventDefault(); setBusy(true); setError("");
     try {
       const r = await api<{ session: { id: string }; teacherKey: string }>("/api/sessions", {
-        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ subject, minutes, saveTranscript, consent }) });
+        method: "POST", headers: { "content-type": "application/json", ...(seat ? { authorization: `Bearer ${seat.trim()}` } : {}) }, body: JSON.stringify({ subject, minutes, saveTranscript, consent }) });
       saveKey(r.session.id, r.teacherKey);
+      try { if (seat) localStorage.setItem(SEAT, seat.trim()); } catch { /* private mode */ }
       const q = new URLSearchParams(location.search), course = q.get("course"), lesson = q.get("lesson");
       // The key stays in the fragment, which browsers never send to a server.
       location.assign(`/teach/${r.session.id}#k=${r.teacherKey}${course ? `&c=${encodeURIComponent(course)}&l=${encodeURIComponent(lesson ?? "")}` : ""}`);
@@ -34,6 +38,7 @@ export function Home() {
       <section className="card">
         <h2>Start a live lesson</h2>
         <form onSubmit={start}>
+          {health?.institutions && <label>Institution seat key <input type="password" value={seat} onChange={(e) => setSeat(e.target.value)} autoComplete="off" required placeholder="lbs_… (from your administrator)" /></label>}
           <label>Subject or topic <input value={subject} onChange={(e) => setSubject(e.target.value)} maxLength={80} placeholder="e.g. Grade 8 science: photosynthesis" /></label>
           <label>Length (minutes) <input type="number" min={5} max={health?.limits.sessionMaxMinutes ?? 60} value={minutes} onChange={(e) => setMinutes(Number(e.target.value))} /></label>
           <label className="check"><input type="checkbox" checked={saveTranscript} onChange={(e) => setSaveTranscript(e.target.checked)} /> Keep the transcript in the end-of-lesson summary (off by default)</label>

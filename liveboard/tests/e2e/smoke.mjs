@@ -107,6 +107,22 @@ try {
   await student.locator("svg text", { hasText: "WHERE" }).waitFor();
   await teacher.getByRole("button", { name: "Leave the course" }).click();
 
+  // SQL lab: the teacher opens the beat's lab for the class; a student edits and runs it; the teacher sees the count.
+  await teacher.getByLabel("Course", { exact: true }).selectOption("sql");
+  await teacher.getByLabel("Lesson", { exact: true }).selectOption("sq-2-1");
+  await teacher.getByRole("button", { name: "🧪 Open lab for class" }).click();
+  await student.getByLabel("SQL query").waitFor();
+  await student.getByRole("button", { name: /Run/ }).click();
+  await student.getByText("✓ matches the lesson's answer").waitFor();
+  await student.getByLabel("SQL query").fill("DROP TABLE nothing_here");
+  await student.getByRole("button", { name: /Run/ }).click();
+  await student.locator(".lab .error").waitFor();
+  if (shots) await student.screenshot({ path: `${shots}/student-sql-lab.png` });
+  await teacher.getByText("2 runs, 1 matched the answer, 1 errors").waitFor();
+  await teacher.getByRole("button", { name: "Close the lab" }).click();
+  await student.getByLabel("SQL query").waitFor({ state: "detached" });
+  await teacher.getByRole("button", { name: "Leave the course" }).click();
+
   // Library and rehearsal pages: all courses listed; a code walkthrough renders and steps.
   const lib = await ctx.newPage(); lib.on("pageerror", (e) => errors.push(e.message));
   await lib.goto(`${BASE}/courses`);

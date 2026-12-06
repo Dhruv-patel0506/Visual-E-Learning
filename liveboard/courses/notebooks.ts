@@ -2,7 +2,7 @@
 // talking points, each program (SQL runs through Python's sqlite3) and a line-by-line explanation. `npm run notebooks`
 // builds them from these specs and executes them with nbclient, so every output in a notebook is real.
 import { createHash } from "node:crypto";
-import { RUNNABLES, type Course, type Runnable } from "./kit.ts";
+import { runnableFor, type Course, type Runnable } from "./kit.ts";
 
 export interface Cell { kind: "markdown" | "code"; source: string }
 export interface NotebookSpec { course: string; lesson: string; title: string; cells: Cell[]; hash: string }
@@ -37,10 +37,6 @@ const JUPYTER = (setup: string) => setup.includes("django")
 const forJupyter = (src: string) => src.replace(/^asyncio\.run\((.*)\)(\s*#.*)?$/m, "await $1");
 
 interface CodeObj { type: string; language?: string; lines?: { code: string; note: string }[] }
-const runnableFor = (o: CodeObj): Runnable | undefined => {
-  const source = (o.lines ?? []).map((l) => l.code).join("\n");
-  return RUNNABLES.find((r) => r.language === o.language && r.source === source);
-};
 
 export function notebookSpecs(courses: Course[]): NotebookSpec[] {
   const specs: NotebookSpec[] = [];

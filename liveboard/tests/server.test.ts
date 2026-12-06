@@ -36,5 +36,65 @@ test("server survives malformed WebSocket input and checks the teacher key", asy
     assert.notEqual((await fetch(`${base}/notebooks/sql/..%2F..%2Fpackage.ipynb`)).headers.get("content-type"), "application/x-ipynb+json");
     assert.notEqual((await fetch(`${base}/notebooks/__proto__/x.ipynb`)).headers.get("content-type"), "application/x-ipynb+json");
     assert.equal((await fetch(`${base}/api/health`)).status, 200, "server is still up");
+
+    // SQL labs: the teacher opens one, students see it, runs are counted anonymously for the teacher.
+    const lab = (b: object) => fetch(`${base}/api/labs/sql`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) });
+    assert.equal((await lab({ lab: "nope", query: "SELECT 1" })).status, 404);
+    assert.equal((await lab({ lab: "da/select-where", query: " " })).status, 400);
+    const seen = (role: string, key?: string) => {
+      const w = new WebSocket(ws), got: Record<string, unknown>[] = [];
+      w.on("message", (d) => got.push(JSON.parse(String(d))));
+      return new Promise<{ w: WebSocket; got: Record<string, unknown>[] }>((ok) => w.on("open", () => { w.send(JSON.stringify({ t: "join", role, key })); setTimeout(() => ok({ w, got }), 200); }));
+    };
+    const teacher = await seen("teacher", teacherKey), student = await seen("student");
+    teacher.w.send(JSON.stringify({ t: "lab", lab: "da/select-where" }));
+    await new Promise((r) => setTimeout(r, 200));
+    assert.match(String((student.got.find((m) => m.t === "lab")?.lab as { starter: string })?.starter), /FROM orders/);
+    const run = await (await lab({ lab: "da/select-where", query: "SELECT product, amount FROM orders WHERE amount > 25 ORDER BY amount DESC LIMIT 3", session: session.id })).json();
+    assert.equal(run.matchesReference, true);
+    await fetch(`${base}/api/labs/sql`, { method: "POST", headers: { "content-type": "application/json", "x-teacher-key": teacherKey },
+      body: JSON.stringify({ lab: "da/select-where", query: "SELECT 1", session: session.id }) }); // the teacher trying it: not in class stats
+    await new Promise((r) => setTimeout(r, 200));
+    assert.deepEqual(teacher.got.filter((m) => m.t === "labstats").at(-1), { t: "labstats", id: "da/select-where", runs: 1, errors: 0, matched: 1 });
+    assert.equal(student.got.some((m) => m.t === "labstats"), false, "lab stats are for the teacher only");
+    assert.equal((await (await fetch(`${base}/api/sessions/${session.id}/scene`)).json()).lab.id, "da/select-where");
+    teacher.w.close(); student.w.close();
   } finally { srv.kill(); }
+});
+
+const DB = process.env.TEST_DATABASE_URL;
+test("institutions mode: lessons need a live seat key, labs need a lesson", { skip: !DB && "set TEST_DATABASE_URL to run" }, async () => {
+  const pg = (await import("pg")).default, { Tenants } = await import("../server/tenants.ts");
+  const schema = `s_${Date.now().toString(36)}_${process.pid}`, admin = new pg.Client({ connectionString: DB });
+  await admin.connect(); await admin.query(`CREATE SCHEMA ${schema}`);
+  const url = new URL(DB!); url.searchParams.set("options", `-c search_path=${schema}`);
+  const t = await Tenants.connect(url.toString());
+  const port = 9600 + Math.floor(Math.random() * 300), base = `http://localhost:${port}`;
+  const srv = spawn(process.execPath, ["server/index.ts"], { env: { PATH: process.env.PATH, PORT: String(port), DATABASE_URL: url.toString(), SEAT_MAX_LIVE_SESSIONS: "1",
+    DATA_DIR: mkdtempSync(join(tmpdir(), "lb-srv-")) }, stdio: ["ignore", "pipe", "pipe"] });
+  try {
+    await t.createInstitution({ slug: "uni-b", name: "University B", tier: "pilot", maxSeats: 1, monthlyTokenQuota: 100 });
+    const seat = await t.issueSeat("uni-b", "seat 1") as { token: string };
+    await new Promise<void>((ok, fail) => { srv.stdout!.on("data", (d) => String(d).includes("LiveBoard on") && ok()); srv.on("exit", fail); });
+    const start = (token?: string) => fetch(`${base}/api/sessions`, { method: "POST", body: '{"consent":true}',
+      headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) } });
+    assert.equal((await (await fetch(`${base}/api/health`)).json()).institutions, true);
+    assert.equal((await start()).status, 401);
+    assert.equal((await start("lbs_" + "x".repeat(43))).status, 401);
+    const ok = await start(seat.token);
+    assert.equal(ok.status, 201);
+    const { session } = await ok.json();
+    assert.equal((await start(seat.token)).status, 429, "one live lesson per seat in this test");
+    const lab = (b: object) => fetch(`${base}/api/labs/sql`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) });
+    assert.equal((await lab({ lab: "da/select-where", query: "SELECT 1" })).status, 403, "no anonymous labs in institutions mode");
+    assert.equal((await lab({ lab: "da/select-where", query: "SELECT 1", session: session.id })).status, 200);
+    await new Promise((r) => setTimeout(r, 200));
+    const [r] = await t.report();
+    assert.equal(r.sandbox_runs, 1);
+    await t.setActive("uni-b", false);
+    assert.equal((await start(seat.token)).status, 403);
+  } finally {
+    srv.kill(); await t.close();
+    await admin.query(`DROP SCHEMA ${schema} CASCADE`); await admin.end();
+  }
 });

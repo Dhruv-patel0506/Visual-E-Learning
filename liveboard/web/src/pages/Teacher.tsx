@@ -123,7 +123,9 @@ export function Teacher({ id }: { id: string }) {
             {nav.course && nav.lesson ? (
               <LessonPlayer course={nav.course} lesson={nav.lesson} beat={nav.place?.beat ?? 0}
                 onLesson={(l) => nav.set({ course: nav.course!.id, lesson: l, beat: 0 })} onBeat={(b) => nav.set({ ...nav.place!, lesson: nav.lesson!.id, beat: b })}
-                onVisual={showVisual} onQuiz={quiz} onTerm={bank.add} />
+                onVisual={showVisual} onQuiz={quiz} onTerm={bank.add}
+                onLab={ended ? undefined : (lab) => send({ t: "lab", lab })} openLab={live.lab?.id ?? null} labStats={live.labStats}
+                live={ended ? undefined : { session: id, teacherKey: key }} />
             ) : (
               <section className="card"><h3>Teach from a premade course</h3>
                 <div className="row"><select defaultValue="" onChange={(e) => e.target.value && nav.set({ course: e.target.value, lesson: "", beat: 0 })} aria-label="Course">

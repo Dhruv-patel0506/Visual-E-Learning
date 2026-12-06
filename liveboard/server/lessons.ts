@@ -12,7 +12,7 @@ import { ProviderError, type Router } from "./router.ts";
 export const LEVELS = ["beginner", "intermediate", "advanced"] as const;
 export interface LessonRequest { topic: string; level: (typeof LEVELS)[number]; minutes: number; audience: string }
 export interface GeneratedLesson extends Lesson { prerequisites: string[]; aiGenerated: true }
-export interface LessonResult { lesson: GeneratedLesson; dropped: string[]; provider: string; model: string }
+export interface LessonResult { lesson: GeneratedLesson; dropped: string[]; provider: string; model: string; tokensIn: number; tokensOut: number }
 
 export const LESSON_PROMPT = `You write complete, accurate lesson plans for a teacher who teaches live from a shared whiteboard.
 The lesson is taught beat by beat: each beat has the teacher's talking points, an optional board visual, an optional quiz
@@ -107,7 +107,7 @@ export function acceptLesson(text: string, req: LessonRequest): { lesson: Genera
 }
 
 export async function generateLesson(router: Router, req: LessonRequest, timeoutMs = 90_000): Promise<LessonResult> {
-  const { value, provider, model } = await router.complete(
+  const { value, provider, model, completion } = await router.complete(
     { system: LESSON_PROMPT, user: lessonUserPrompt(req), maxTokens: 12_000 }, (t) => acceptLesson(t, req), timeoutMs);
-  return { ...value, provider, model };
+  return { ...value, provider, model, tokensIn: completion.tokensIn, tokensOut: completion.tokensOut };
 }

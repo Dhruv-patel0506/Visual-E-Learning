@@ -68,5 +68,10 @@ export function code(id: string, language: string, lines: [string, string][], op
     output: opts.run === false ? [] : OUT[id]?.output ?? [] };
 }
 export const outputFresh = (r: Runnable) => OUT[r.id]?.hash === r.hash;
+/** The runnable behind a code object on a board (matched by language and source, since board objects carry no id). */
+export const runnableFor = (o: { language?: string; lines?: { code: string }[] }): Runnable | undefined => {
+  const source = (o.lines ?? []).map((l) => l.code).join("\n");
+  return RUNNABLES.find((r) => r.language === o.language && r.source === source);
+};
 
 export const quiz = (question: string, options: string[], answer: number, why: string): Check => ({ question, options, answer, why });

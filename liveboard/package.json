@@ -14,12 +14,14 @@
     "test": "node --test \"tests/*.test.ts\"",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "e2e": "node tests/e2e/smoke.mjs",
+    "admin": "node --env-file-if-exists=.env scripts/admin.ts",
     "courses:run": "node scripts/run-course-code.ts",
     "notebooks": "node scripts/build-notebooks.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "1.17.0",
     "gsap": "3.15.1",
+    "pg": "8.23.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "ws": "8.23.0",
@@ -27,6 +29,7 @@
   },
   "devDependencies": {
     "@types/node": "26.6.6",
+    "@types/pg": "8.23.1",
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",
     "@types/ws": "8.18.2",
