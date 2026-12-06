@@ -19,8 +19,11 @@ export interface ProviderConfig {
 
 function providers(): ProviderConfig[] {
   const all: Record<string, ProviderConfig> = {
-    gemini: { name: "gemini", kind: "gemini", apiKey: env.GEMINI_API_KEY ?? "", model: env.GEMINI_MODEL || "gemini-3.5-flash-lite",
-      baseUrl: env.GEMINI_BASE_URL || "https://generativelanguage.googleapis.com/v1beta", dailyLimit: int("GEMINI_DAILY_LIMIT", 400), jsonMode: true },
+    // GEMINI_API=openai uses Gemini's OpenAI-compatible endpoint (key sent as "Authorization: Bearer"), e.g. when the
+    // key is injected by a proxy that only fills that header.
+    gemini: { name: "gemini", kind: env.GEMINI_API === "openai" ? "openai" : "gemini", apiKey: env.GEMINI_API_KEY ?? "", model: env.GEMINI_MODEL || "gemini-3.5-flash-lite",
+      baseUrl: env.GEMINI_BASE_URL || `https://generativelanguage.googleapis.com/v1beta${env.GEMINI_API === "openai" ? "/openai" : ""}`,
+      dailyLimit: int("GEMINI_DAILY_LIMIT", 400), jsonMode: true },
     anthropic: { name: "anthropic", kind: "anthropic", apiKey: env.ANTHROPIC_API_KEY ?? "", model: env.ANTHROPIC_MODEL || "claude-haiku-5-5",
       baseUrl: "", dailyLimit: int("ANTHROPIC_DAILY_LIMIT", 300), jsonMode: true },
     groq: { name: "groq", kind: "openai", apiKey: env.GROQ_API_KEY ?? "", model: env.GROQ_MODEL || "llama-3.3-70b-versatile",
