@@ -51,5 +51,11 @@ place to fix prompts. AI-written SQL labs run in the same sandbox as student que
 and get one batched repair call. Shared lessons are stored per institution (`lessons` table keyed by institution id
 from the seat, never from the request).
 
+## D14 — Deployment is one app container plus PostgreSQL; no Redis
+Usage metering and quotas already live in PostgreSQL (append-only rows, D11), and live lessons are in-process state
+that would need sticky routing anyway, so Redis would add a service without removing one. The image is the official
+Python slim image plus the Node binary from the build stage (same Debian release): the SQL lab runner needs Python,
+and this avoids installing packages at build time. Verified with `docker compose` and `npm run smoke`.
+
 ## D5 — Vendored front-end libraries (Plotly 2.35.2, math.js 13.2.0, KaTeX 0.16.11)
 Lessons work offline and on static hosts, and no third-party CDN is involved at view time. Math expressions are evaluated with math.js `compile`, after a symbol allow-list check on both the server and the client.

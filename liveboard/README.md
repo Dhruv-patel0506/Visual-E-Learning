@@ -147,6 +147,11 @@ for the live part. One container serves the API, WebSocket and frontend.
 
 - **Docker** (anywhere: a VPS, Fly.io, Railway, Cloud Run with session affinity):
   `docker build -t liveboard . && docker run -p 8080:8080 --env-file .env -v liveboard-data:/data liveboard`
+- **An institution (app + PostgreSQL)**: `docker-compose.yml`. Set `POSTGRES_PASSWORD` and an AI key in `.env`, then
+  `docker compose up -d --build`, create the institution and seats with
+  `docker compose exec app node scripts/admin.ts …` (see the file's header), and check the deployment with
+  `SMOKE_URL=https://your-host SMOKE_SEAT=lbs_… npm run smoke` (starts and ends one lesson, runs a lab, checks the
+  sandbox blocks ATTACH; needs no AI key). PostgreSQL is not published outside the compose network.
 - **Render**: `render.yaml` is a blueprint (Docker, free plan). Set the keys in the dashboard. Free instances sleep
   when idle and lose `/data` on redeploy — fine for a pilot, not for daily classes.
 - Put it behind HTTPS (browsers only allow microphone access on HTTPS or localhost). Set `TRUST_PROXY=true` behind a

@@ -15,6 +15,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "e2e": "node tests/e2e/smoke.mjs",
     "admin": "node --env-file-if-exists=.env scripts/admin.ts",
+    "smoke": "node scripts/smoke.ts",
     "courses:run": "node scripts/run-course-code.ts",
     "notebooks": "node scripts/build-notebooks.ts"
   },
