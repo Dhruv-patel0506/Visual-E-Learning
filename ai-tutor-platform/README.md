@@ -9,8 +9,7 @@ Every answer is saved, so the next similar question replays for ₹0.
 
 ```
 backend/   FastAPI + PostgreSQL/pgvector: model router, visual cache, RAG librarian, course builder, admin
-desktop/   Electron + React + TypeScript overlay: OverlayCanvas2D (perfect-freehand ink + whiteboard + KaTeX),
-           Floating3DViewer (React Three Fiber + Bloom), TutorHUD, TeacherWorkbench, StudentPanel, AdminDashboard
+desktop/   (removed: was an Electron overlay; the product is web only, see ../liveboard)
 ```
 
 ## Three panels: admin, teacher, student
@@ -101,32 +100,10 @@ Tests use a real Postgres. Paid model calls are faked.
 cd backend && TUTOR_TEST_DATABASE_URL=postgresql+asyncpg://postgres@127.0.0.1:5432/tutor_test python -m pytest -q
 ```
 
-## Build the desktop app
+## Desktop app (removed)
 
-```bash
-cd desktop && npm ci
-npm run gen:types     # after changing backend/app/schemas.py (needs: python backend/scripts/export_schemas.py)
-npm run typecheck && npm run build
-npm run dist:win      # NSIS installer in desktop/release (run on Windows)
-```
-
-- The server URL is set on the sign-in screen.
-- The JWT is stored with Windows DPAPI (`safeStorage`). If no OS key store exists, the app asks you to sign in on each launch.
-
-| Hotkey | Action |
-|---|---|
-| Alt+Space | Capture the screen and ask about it |
-| Alt+D (or ✎) | Whiteboard over any app and over the 3D view |
-| Alt+C | Clear your ink (undoable); the answer and the 3D view stay |
-
-**Whiteboard tools:**
-- **Drawing:** pen (P, real stylus pressure), highlighter (H), hand-drawn arrow (A), box (B) and circle (O),
-  text notes (T), eraser (E).
-- **Editing:** undo and redo (Ctrl+Z, Ctrl+Shift+Z).
-- **Background:** over your screen, a blackboard or a whiteboard.
-- **✋ (M)** passes the mouse to the 3D view, so you can rotate the model while your notes stay on screen.
-- Notes stay after you press Done, until cleared. The 3D view stays until you close it or a new 3D scene
-  replaces it.
+The Electron desktop overlay that lived in `desktop/` was removed: the product is web only now (LiveBoard, see
+`../liveboard`). It is still in git history.
 
 ## Learning phases
 `FOUNDATION` (intuition first), `GUIDED_PRACTICE` (coach, don't lecture), `MARKET_CAPSTONE` (industry projects).

@@ -114,7 +114,7 @@ the Python Windows port tried first was removed. The answer is JSON (shared/budd
 screenshot; the server owns the prompt (the page cannot send instructions), adds the class's current lesson, and caps
 questions per class (AI_BUDDY_PER_SESSION, 0 = off) and per IP. Screenshots live only in the request. 3D models come
 from the same per-topic cache as the explainer, so a topic built once is free for every later class. Drawing over
-other apps outside the browser needs the desktop wrapper (ai-tutor-platform/desktop: transparent click-through window).
+other apps outside the browser needed a desktop wrapper (since removed: web only, see D26).
 
 ## D19 — Course Mat, deep code labs, particle 3D; no video-generation service in the live path
 The teacher page is split into three modes. The Course Mat composes premade lessons (by reference; loaded from the
