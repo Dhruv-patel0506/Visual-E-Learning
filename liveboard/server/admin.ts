@@ -46,8 +46,10 @@ export class KeyStore {
 export const DEFAULT_PRICES: Record<string, [number, number]> = {
   "claude-haiku-5-5": [0.10, 0.50], "claude-sonnet-5-5": [2, 10], "claude-opus-5-5": [4, 20],
   "gemini-3.5-flash-lite": [0.30, 2.50], "gemini-3.5-flash": [1.50, 9], "gpt-6-sol": [2, 10], "gpt-6.1-sol": [2, 10],
-  // Video is priced per second of clip: [USD per second, 0]. An estimate from third-party price pages: check your Higgsfield bill.
-  "bytedance/seedance-2.0/text-to-video": [0.25, 0],
+  // Video: [USD per second of clip, 0]. Voice: [USD per million characters, 0]. Estimates from third-party price pages
+  // (December 2026): check your own bills.
+  "bytedance/seedance-2.0/text-to-video": [0.25, 0], "veo-3.1-fast-generate-preview": [0.10, 0],
+  "eleven_multilingual_v2": [100, 0], "eleven_flash_v2_5": [50, 0], "google-chirp3-hd": [30, 0],
 };
 export interface AdminSettings { roles: Partial<Record<Role, string[]>>; prices: Record<string, [number, number]>; markup: number }
 
@@ -81,24 +83,25 @@ export class Settings {
   }
 }
 
-export interface UsageRow { provider: string; model: string; role: string; requests: number; tokensIn: number; tokensOut: number; seconds?: number }
+export interface UsageRow { provider: string; model: string; role: string; requests: number; tokensIn: number; tokensOut: number; seconds?: number; chars?: number }
 type Month = Record<string, UsageRow>; // key: provider|model|role
 
 /** Per month, per provider/model/job: requests and tokens. Written a few seconds after a change (and on exit). */
 export class Ledger {
   private months: Record<string, Month>; private timer: NodeJS.Timeout | null = null; private file: string; private now: () => Date;
   constructor(file: string, now = () => new Date()) { this.file = file; this.now = now; this.months = readJson(file, {}); }
-  add(u: UsageEvent & { seconds?: number }) {
+  add(u: UsageEvent & { seconds?: number; chars?: number }) {
     const m = (this.months[this.now().toISOString().slice(0, 7)] ??= {}), k = `${u.provider}|${u.model}|${u.role}`;
     const r = (m[k] ??= { provider: u.provider, model: u.model, role: u.role, requests: 0, tokensIn: 0, tokensOut: 0 });
     r.requests++; r.tokensIn += u.tokensIn; r.tokensOut += u.tokensOut; if (u.seconds) r.seconds = (r.seconds ?? 0) + u.seconds; // video clips
+    if (u.chars) r.chars = (r.chars ?? 0) + u.chars;       // studio voice
     this.timer ??= setTimeout(() => this.flush(), 5000);
   }
   flush() { if (this.timer) clearTimeout(this.timer); this.timer = null; writeAtomic(this.file, JSON.stringify(this.months)); }
   months_(): string[] { return Object.keys(this.months).sort().reverse(); }
   report(month: string, s: AdminSettings) {
     const rows = Object.values(this.months[month] ?? {}).map((r) => {
-      const [pin, pout] = s.prices[r.model] ?? [0, 0], cost = (r.tokensIn * pin + r.tokensOut * pout) / 1e6 + (r.seconds ?? 0) * pin;
+      const [pin, pout] = s.prices[r.model] ?? [0, 0], cost = (r.tokensIn * pin + r.tokensOut * pout) / 1e6 + (r.seconds ?? 0) * pin + (r.chars ?? 0) * pin / 1e6;
       return { ...r, priced: r.model in s.prices, costUsd: round(cost), chargeUsd: round(cost * s.markup) };
     }).sort((a, b) => b.costUsd - a.costUsd || b.requests - a.requests);
     const sum = (k: "requests" | "tokensIn" | "tokensOut" | "costUsd" | "chargeUsd") => rows.reduce((t, r) => t + r[k], 0);

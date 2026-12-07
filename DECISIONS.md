@@ -138,3 +138,11 @@ title), downloaded to `DATA_DIR/clips` because Higgsfield's URLs expire, and ser
 later class for free. Caps (per lesson, 3 jobs per server) bound spend; the ledger records seconds so the owner can
 bill them. shortcut: running jobs live in memory, so a restart mid-render loses that job (the teacher clicks again;
 Higgsfield's idempotency key is per attempt).
+
+## D23 — Studio voice and Veo next to Higgsfield; a live Test per key
+Narration in the device's voice sounds robotic, so the Live Tutor can ask the server for a hosted voice (ElevenLabs or
+Google Chirp 3 HD). Audio is cached per exact sentence and voice, which makes replays and repeat lessons free; a
+per-lesson character cap bounds spend, and any failure falls back to the device voice. Veo is a second video
+provider on the same Gemini key, opt-in because it bills per second. Model ids change often, so every model and voice
+is a setting, and the admin page's Test buttons list what the key can really use. shortcut: the voice cache is never
+pruned; at ~1 MB per minute of speech that is fine for years of lessons on one disk.

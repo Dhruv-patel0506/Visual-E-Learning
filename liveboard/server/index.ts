@@ -3,9 +3,11 @@ import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { extname, join, normalize, resolve } from "node:path";
 import { WebSocketServer, type WebSocket } from "ws";
-import { ADMIN_SETTABLE, config, isSecret, providers } from "./config.ts";
+import { ADMIN_SETTABLE, config, isSecret, KEY_GROUPS, providers } from "./config.ts";
 import { KeyStore, Ledger, Settings, toCsv } from "./admin.ts";
-import { Clips, type ClipConfig } from "./clips.ts";
+import { clipConfig, Clips } from "./clips.ts";
+import { MAX_SPEAK, Voice, voiceConfig } from "./voice.ts";
+import { testService, TESTS } from "./keytest.ts";
 import { OverlayMaker, parseOverlayRequest } from "./overlay.ts";
 import { Explainer, MAX_TRANSCRIPT, parseCodeRequest, parseLabRequest, parseModelRequest, parsePlanRequest, parseSceneRequest, type ModelRequest } from "./explainer.ts";
 import { FileStore, dbStore } from "./store.ts";
@@ -26,11 +28,8 @@ const router = new Router(providers(storedKeys()).map((p) => makeProvider(p)), c
 const settings = new Settings(join(config.dataDir, "admin.json")), ledger = new Ledger(join(config.dataDir, "usage.json"));
 router.roles = settings.value.roles; router.onUsage = (u) => ledger.add(u);
 const clips = new Clips(join(config.dataDir, "clips")); clips.onUsage = (u) => ledger.add(u);
-const clipConfig = (): ClipConfig | null => { // Higgsfield: key id + secret from the admin page or the environment
-  const k = { ...process.env, ...storedKeys() };
-  return k.HIGGSFIELD_API_KEY && k.HIGGSFIELD_API_SECRET ? { keyId: k.HIGGSFIELD_API_KEY, secret: k.HIGGSFIELD_API_SECRET,
-    path: k.HIGGSFIELD_VIDEO_PATH || "bytedance/seedance-2.0/text-to-video", seconds: 5, resolution: "720p" } : null;
-};
+const voice = new Voice(join(config.dataDir, "voice")); voice.onUsage = (u) => ledger.add(u);
+const allKeys = (): Record<string, string | undefined> => ({ ...process.env, ...storedKeys() }); // admin page wins over env
 const planner = new Planner(router, new PlanCache(), { timeoutMs: config.aiTimeoutMs, maxTokens: config.aiMaxOutputTokens });
 // Institutions mode (DATABASE_URL set): lessons need a seat key and AI use is metered per institution.
 const tenants = config.databaseUrl ? await Tenants.connect(config.databaseUrl) : null;
@@ -221,12 +220,26 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       if (topic.length < 2) return json(res, 400, { error: "Give the topic of the clip." });
       const now = clips.state(topic);
       if (req.method !== "POST" || now?.status === "ready" || now?.status === "working") return json(res, 200, now ?? { status: "none" });
-      const cfg = clipConfig();
-      if (!cfg) return json(res, 503, { error: "Cinematic clips need a Higgsfield key (admin page → API keys)." });
+      const cfg = clipConfig(allKeys());
+      if (!cfg) return json(res, 503, { error: "Cinematic clips need a Higgsfield key or a Gemini key with VEO_MODEL (admin page → API keys)." });
       if ((s.clips ?? 0) >= config.clipsPerSession) return json(res, 429, { error: `This lesson already made ${config.clipsPerSession} new clips.` });
       const st = clips.start(topic, cfg, router);
       if (st.status === "working") s.clips = (s.clips ?? 0) + 1;
       return json(res, st.status === "failed" ? 502 : 202, st);
+    }
+    if (action === "/speak" && req.method === "POST") { // studio voice for narration: MP3, made once per sentence
+      const text = String((await jsonBody(req, 8000)).text ?? "").trim();
+      if (!text || text.length > MAX_SPEAK) return json(res, 400, { error: `Send 1 to ${MAX_SPEAK} characters.` });
+      const cfg = voiceConfig(allKeys());
+      if (!cfg) return json(res, 503, { error: "No studio voice is set up (admin page → API keys → Talking)." });
+      if (!allow(`speak:${s.id}`, 60, 60_000)) return json(res, 429, { error: "Too many voice requests; wait a moment." });
+      if ((s.voiceChars ?? 0) + text.length > config.voiceCharsPerSession) return json(res, 429, { error: "This lesson used its studio-voice budget; the device voice takes over." });
+      try {
+        const { mp3, cached } = await voice.speak(text, cfg);
+        if (!cached) s.voiceChars = (s.voiceChars ?? 0) + text.length;
+        res.writeHead(200, { "content-type": "audio/mpeg", "content-length": mp3.length, "cache-control": "private, max-age=86400", ...SECURITY_HEADERS });
+        return res.end(mp3);
+      } catch (e) { return json(res, 502, { error: (e as Error).message }); }
     }
     if (action === "/lesson" && req.method === "POST") { // Workbench: draft a whole lesson with the AI router
       const r = parseLessonRequest(await jsonBody(req));
@@ -361,9 +374,16 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     if (path === "/api/admin/keys") { // provider keys and models: values never leave the server, only whether each is set
       if (req.method === "PUT") { keyStore.save((await jsonBody(req, 16_000)).values as Record<string, unknown> ?? {}); router.replace(providers(storedKeys()).map((p) => makeProvider(p))); }
       const stored = storedKeys();
-      return json(res, 200, { storeReady: keyStore.ready, providers: router.report().map((p) => p.name),
-        fields: ADMIN_SETTABLE.map((k) => { const v = stored[k] ?? process.env[k] ?? ""; return { name: k, secret: isSecret(k), set: !!v, from: stored[k] ? "admin page" : v ? "environment" : "",
+      const group = (k: string) => Object.entries(KEY_GROUPS).find(([, ks]) => (ks as readonly string[]).includes(k))![0];
+      return json(res, 200, { storeReady: keyStore.ready, providers: router.report().map((p) => p.name), tests: TESTS,
+        fields: ADMIN_SETTABLE.map((k) => { const v = stored[k] ?? process.env[k] ?? ""; return { name: k, group: group(k), secret: isSecret(k), set: !!v, from: stored[k] ? "admin page" : v ? "environment" : "",
           hint: !v ? "" : isSecret(k) ? `…${v.slice(-4)}` : v }; }) });
+    }
+    if (path === "/api/admin/test" && req.method === "POST") { // one live call to check a key
+      const id = String((await jsonBody(req, 1000)).id ?? "");
+      if (!TESTS.some((t) => t.id === id)) return json(res, 400, { error: "Unknown service." });
+      if (!allow("admin-test", 30, 60_000)) return json(res, 429, { error: "Too many tests; wait a minute." });
+      return json(res, 200, await testService(id, allKeys()));
     }
     if (path === "/api/admin/settings") { // who does what, prices, markup
       if (req.method === "PUT") { settings.update(await jsonBody(req, 64_000), router.report().map((p) => p.name.split(":")[0])); router.roles = settings.value.roles; }

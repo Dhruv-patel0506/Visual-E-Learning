@@ -302,8 +302,14 @@ cache, so a topic built once costs nothing the next time.
 - **💰 Usage & billing**: every AI call this month by provider, model and job, with tokens, our cost (from the price
   list) and what to charge (cost × markup, default 1.5); per institution in institutions mode; CSV for invoices. Reused
   lessons, scenes and 3D models are free and don't appear. The ledger is `DATA_DIR/usage.json`.
-- **🔑 API keys**: paste keys for Gemini, Claude, OpenAI (GPT-6 Sol), Groq, OpenRouter, Cloudflare and Higgsfield, and
-  pick models. Stored AES-256-GCM encrypted (`DATA_DIR/keys.enc`) with `KEYS_SECRET`, which only the host's environment
+- **🔑 API keys**, in three groups, each with **Test** buttons that make one tiny live call and show what works (and,
+  for ElevenLabs, Google TTS and Veo, which voices or models your key can use):
+  - 🧠 *Teaching*: Claude, Gemini, OpenAI (GPT-6 Sol), Groq, OpenRouter, Cloudflare, and their models.
+  - 🗣 *Talking*: ElevenLabs (most human) or Google Cloud TTS Chirp 3 HD (cheaper) for the "✨ Studio voice" option in
+    the Live Tutor. Each sentence is made once and saved in `DATA_DIR/voice`, so replays are free.
+    `VOICE_CHARS_PER_SESSION` (default 60,000, about an hour of talk) caps new characters per lesson.
+  - 🎬 *Video*: Higgsfield, or Google Veo with the Gemini key (`VIDEO_PROVIDER=veo`, `VEO_MODEL` from the Test list).
+  Keys and models are stored AES-256-GCM encrypted (`DATA_DIR/keys.enc`) with `KEYS_SECRET`, which only the host's environment
   holds; the page only ever sees "set …abcd". Keys in the environment still work and are overridden by saved ones.
 - **🧭 Who does what**: for each job (LiveBoard Buddy, explaining, 3D models) the provider tried first and second;
   the rest follow when it is busy or out of budget.

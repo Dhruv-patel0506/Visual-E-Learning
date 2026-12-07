@@ -7,7 +7,7 @@ import { Clips, clipKey, type ClipConfig } from "../server/clips.ts";
 import { Ledger, Settings } from "../server/admin.ts";
 import { Router } from "../server/router.ts";
 
-const cfg: ClipConfig = { keyId: "id1", secret: "sec1", path: "bytedance/seedance-2.0/text-to-video", seconds: 5, resolution: "720p", baseUrl: "https://hf.test" };
+const cfg: ClipConfig = { provider: "higgsfield", keyId: "id1", secret: "sec1", path: "bytedance/seedance-2.0/text-to-video", seconds: 5, resolution: "720p", baseUrl: "https://hf.test" };
 const router = new Router([{ name: "gemini", model: "m", configured: true, dailyLimit: 9,
   async complete() { return { text: "A slow orbit around a beating human heart, cutaway, documentary lighting.", tokensIn: 1, tokensOut: 1 }; } }]);
 const until = async (f: () => boolean) => { for (let i = 0; i < 200 && !f(); i++) await new Promise((r) => setTimeout(r, 5)); assert.ok(f(), "timed out"); };

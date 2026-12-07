@@ -257,3 +257,8 @@ label.inline { display: inline-flex; align-items: center; gap: .3rem; margin: 0;
 .admin .row > button, .admin .row > label, .admin nav.modes button { height: auto; padding: .45rem .8rem; }
 .admin header.row { margin-bottom: 8px; }
 .clip { width: 100%; max-height: 60vh; border-radius: 12px; background: #000; margin: 8px 0; }
+.key-group { margin: 18px 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; }
+.key-group h3 { margin: 0 0 4px; }
+.key-group .tests { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; align-items: flex-start; }
+.key-group .test { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+.key-group .ok { color: var(--ok); }

@@ -5,11 +5,19 @@ import { download } from "../saveBoard.ts";
 
 type Prices = Record<string, [number, number]>;
 interface Settings { roles: Record<string, string[]>; prices: Prices; markup: number }
-interface Row { provider: string; model: string; role: string; requests: number; tokensIn: number; tokensOut: number; seconds?: number; priced: boolean; costUsd: number; chargeUsd: number }
+interface Row { provider: string; model: string; role: string; requests: number; tokensIn: number; tokensOut: number; seconds?: number; chars?: number; priced: boolean; costUsd: number; chargeUsd: number }
 interface Inst { slug: string; name: string; provider: string; model: string; tokensIn: number; tokensOut: number; events: number; costUsd: number; chargeUsd: number }
 interface Usage { month: string; months: string[]; markup: number; rows: Row[]; total: Omit<Row, "provider" | "model" | "role" | "priced">; institutions: Inst[] | null }
-interface Field { name: string; secret: boolean; set: boolean; from: string; hint: string }
-interface Keys { storeReady: boolean; providers: string[]; fields: Field[] }
+interface Field { name: string; group: "teaching" | "voice" | "video"; secret: boolean; set: boolean; from: string; hint: string }
+interface Keys { storeReady: boolean; providers: string[]; fields: Field[]; tests: { id: string; group: string }[] }
+interface Tested { ok: boolean; ms: number; detail: string }
+const GROUPS = [
+  ["teaching", "🧠 Teaching & explaining", "The AI that plans, draws, explains and answers. Best quality per dollar: Claude (Haiku for volume, Sonnet or Opus for depth), with Gemini Flash-Lite as the cheap backup."],
+  ["voice", "🗣 Talking (studio voice)", "Narration in a human voice instead of the device's. ElevenLabs sounds best; Google Chirp 3 HD costs less. VOICE_PROVIDER: elevenlabs, google or browser."],
+  ["video", "🎬 Video clips", "Cinematic clips, made once per topic. Higgsfield (key id + secret) or Google Veo (uses the Gemini key; set VEO_MODEL). VIDEO_PROVIDER: higgsfield or veo."],
+] as const;
+const HINTS: Record<string, string> = { ELEVENLABS_VOICE_ID: "voice id (Test lists them)", ELEVENLABS_MODEL: "eleven_multilingual_v2", GOOGLE_TTS_VOICE: "en-US-Chirp3-HD-Charon",
+  VEO_MODEL: "model id (Test lists them)", HIGGSFIELD_VIDEO_PATH: "bytedance/seedance-2.0/text-to-video", VOICE_PROVIDER: "elevenlabs / google / browser", VIDEO_PROVIDER: "higgsfield / veo" };
 interface Health { name: string; model: string; configured: boolean; status: string; today: { requests: number; errors: number }; lastError: string }
 
 const JOBS: [string, string][] = [["buddy", "LiveBoard Buddy (sees the student's screen)"], ["explain", "Explaining: lessons, live tutor, code labs"], ["model3d", "3D models"]];
@@ -20,6 +28,7 @@ export function Admin() {
   const [token, setToken] = useState(() => { try { return sessionStorage.getItem("lb-admin") ?? ""; } catch { return ""; } });
   const [tab, setTab] = useState<"usage" | "keys" | "jobs" | "prices">("usage"), [err, setErr] = useState(""), [note, setNote] = useState("");
   const [usage, setUsage] = useState<Usage | null>(null), [keys, setKeys] = useState<Keys | null>(null), [settings, setSettings] = useState<Settings | null>(null);
+  const [tested, setTested] = useState<Record<string, Tested | "…">>({});
   const [health, setHealth] = useState<Health[]>([]), [month, setMonth] = useState(""), [edits, setEdits] = useState<Record<string, string>>({});
 
   const call = async <T,>(path: string, init: RequestInit = {}): Promise<T> => {
@@ -42,6 +51,11 @@ export function Admin() {
   const saveKeys = async () => {
     try { setKeys(await call<Keys>("/api/admin/keys", { method: "PUT", body: JSON.stringify({ values: edits }) })); setEdits({}); setNote("Saved. New keys are used from the next AI call."); setHealth(await call<Health[]>("/api/admin/providers")); }
     catch (e) { setErr((e as Error).message); }
+  };
+  const test = async (id: string) => {
+    setTested((t) => ({ ...t, [id]: "…" }));
+    try { const r = await call<Tested>("/api/admin/test", { method: "POST", body: JSON.stringify({ id }) }); setTested((t) => ({ ...t, [id]: r })); }
+    catch (e) { setTested((t) => ({ ...t, [id]: { ok: false, ms: 0, detail: (e as Error).message } })); }
   };
   const saveSettings = async (next: Partial<Settings>) => {
     try { setSettings(await call<Settings>("/api/admin/settings", { method: "PUT", body: JSON.stringify(next) })); setNote("Saved."); } catch (e) { setErr((e as Error).message); }
@@ -81,7 +95,7 @@ export function Admin() {
         </div>
         <table className="admin-table"><thead><tr><th>Provider</th><th>Model</th><th>Job</th><th>Calls</th><th>Tokens in</th><th>Tokens out</th><th>Cost</th><th>Charge</th></tr></thead>
           <tbody>{usage.rows.map((r) => <tr key={`${r.provider}${r.model}${r.role}`}><td>{r.provider}</td><td>{r.model}{!r.priced && <span className="muted" title="No price set for this model"> (no price)</span>}</td><td>{r.role || "other"}</td>
-            <td>{num(r.requests)}</td><td>{num(r.tokensIn)}</td><td>{r.seconds ? `${num(r.seconds)} s video` : num(r.tokensOut)}</td><td>{usd(r.costUsd)}</td><td>{usd(r.chargeUsd)}</td></tr>)}
+            <td>{num(r.requests)}</td><td>{num(r.tokensIn)}</td><td>{r.seconds ? `${num(r.seconds)} s video` : r.chars ? `${num(r.chars)} characters` : num(r.tokensOut)}</td><td>{usd(r.costUsd)}</td><td>{usd(r.chargeUsd)}</td></tr>)}
             {!usage.rows.length && <tr><td colSpan={8} className="muted">No AI calls this month yet. Saved lessons, 3D models and scenes are reused for free and don't appear here.</td></tr>}</tbody></table>
         {usage.institutions ? <>
           <h2>Per institution</h2>
@@ -96,12 +110,19 @@ export function Admin() {
 
       {tab === "keys" && keys && <section>
         {!keys.storeReady && <p className="notice">To save keys from this page, set <code>KEYS_SECRET</code> (32+ random characters) on the server. Until then keys come only from the server's environment.</p>}
-        <p className="muted small">Paste a key to add or replace it; leave a field empty to keep it. Keys are stored encrypted on the server and never shown again. Higgsfield keys enable cinematic clips.</p>
-        <table className="admin-table"><tbody>{keys.fields.map((f) => <tr key={f.name}>
+        <p className="muted small">Paste a key to add or replace it; leave a field empty to keep it. Keys are stored encrypted on the server and never shown again.
+          Save, then press Test: each test makes one tiny live call (AI tests cost a fraction of a cent).</p>
+        {GROUPS.map(([g, title, help]) => <div key={g} className="key-group">
+        <h3>{title}</h3><p className="muted small">{help}</p>
+        <table className="admin-table"><tbody>{keys.fields.filter((f) => f.group === g).map((f) => <tr key={f.name}>
           <td><code>{f.name}</code></td><td className="small">{f.set ? `set (${f.from}) ${f.hint}` : <span className="muted">not set</span>}</td>
-          <td><input type={f.secret ? "password" : "text"} autoComplete="off" value={edits[f.name] ?? ""} placeholder={f.secret ? "paste new key" : f.name.endsWith("_MODEL") ? "model id" : "value"} aria-label={f.name}
+          <td><input type={f.secret ? "password" : "text"} autoComplete="off" value={edits[f.name] ?? ""} placeholder={f.secret ? "paste new key" : HINTS[f.name] ?? (f.name.endsWith("_MODEL") ? "model id" : "value")} aria-label={f.name}
             onChange={(e) => setEdits({ ...edits, [f.name]: e.target.value })} disabled={!keys.storeReady} /></td>
           <td>{f.from === "admin page" && <button disabled={!keys.storeReady} onClick={() => setEdits({ ...edits, [f.name]: "" })} title="Remove on save">Remove</button>}</td></tr>)}</tbody></table>
+        <div className="tests">{keys.tests.filter((t) => t.group === g).map((t) => { const r = tested[t.id]; return <div key={t.id} className="test">
+          <button onClick={() => void test(t.id)} disabled={r === "…"}>{r === "…" ? "Testing…" : `Test ${t.id}`}</button>
+          {r && r !== "…" && <span className={r.ok ? "ok small" : "error small"}>{r.ok ? "✓" : "✗"} {r.detail} {r.ms ? `(${(r.ms / 1000).toFixed(1)} s)` : ""}</span>}</div>; })}</div>
+        </div>)}
         <button className="primary" disabled={!keys.storeReady || !Object.keys(edits).length} onClick={() => void saveKeys()}>Save keys</button>
       </section>}
 
@@ -124,7 +145,7 @@ function PriceEditor({ settings, onSave }: { settings: Settings; onSave(p: Price
   const [rows, setRows] = useState(Object.entries(settings.prices).map(([m, [i, o]]) => [m, String(i), String(o)])), [markup, setMarkup] = useState(String(settings.markup));
   const set = (r: number, c: number, v: string) => setRows(rows.map((x, i) => (i === r ? x.map((y, j) => (j === c ? v : y)) : x)));
   return <section>
-    <p className="muted small">USD per million tokens. Defaults were checked in December 2026; confirm them on each vendor's pricing page before quoting customers.</p>
+    <p className="muted small">USD per million tokens (input, output). Video models: USD per second of clip; voices: USD per million characters (first number). Defaults were checked in December 2026; confirm them on each vendor's pricing page before quoting customers.</p>
     <table className="admin-table"><thead><tr><th>Model id</th><th>Input $/1M</th><th>Output $/1M</th><th /></tr></thead>
       <tbody>{rows.map((r, i) => <tr key={i}><td><input value={r[0]} onChange={(e) => set(i, 0, e.target.value)} aria-label="Model id" /></td>
         <td><input type="number" min={0} step="0.01" value={r[1]} onChange={(e) => set(i, 1, e.target.value)} aria-label="Input price" /></td>
