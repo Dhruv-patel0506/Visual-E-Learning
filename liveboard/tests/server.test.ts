@@ -30,6 +30,10 @@ test("server survives malformed WebSocket input and checks the teacher key", asy
     assert.equal((await lesson("wrong", { topic: "SQL" })).status, 403, "Workbench is teacher-only");
     assert.equal((await lesson(teacherKey, { topic: "" })).status, 400);
     assert.equal((await lesson(teacherKey, { topic: "SQL" })).status, 503, "no AI key configured: a clear error, not a crash");
+    const buddy = (b: object) => fetch(`${base}/api/sessions/${session.id}/buddy`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) });
+    assert.equal((await buddy({ question: "q", images: ["<script>"] })).status, 400, "desktop buddy: screenshots must be base64");
+    const noAi = await buddy({ question: "where is the run button?" });
+    assert.deepEqual([noAi.status, (await noAi.json()).error.startsWith("No AI key is set")], [503, true]);
     const nb = await fetch(`${base}/notebooks/sql/sq-2-1.ipynb`);
     assert.equal(nb.status, 200);
     assert.equal(JSON.parse(await nb.text()).metadata.liveboard.lesson, "sq-2-1");

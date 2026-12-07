@@ -94,6 +94,17 @@ AI-predicted values (wrong too often for teaching). Gemini overload: `GEMINI_FAL
 gemini-3.5-flash) is tried with the same key, transient cooldowns stop at 60 s, and a busy provider is reported as
 busy with a retry time, not as a missing key.
 
+## D20 — Desktop buddy: vendor clicky-windows, answer through the LiveBoard server
+HeyClicky-style help on the student's own screen comes from vendoring clicky-windows (MIT, Python/PyQt6, a port of
+farzaa/clicky, MIT) into `desktop-buddy/` rather than rewriting it: it already does screen capture, push-to-talk,
+pointing (grid locator) and voice on Windows. (Neither project has a 3D engine: the "overlay" is a 2D pointer on a
+transparent click-through window; our 3D stays in the web app.) The only coupling is a new AI provider that posts the
+question and screenshots to `POST /api/sessions/<code>/buddy`, so schools pay for and keep the AI keys on their
+server, quotas and metering apply, and answers know the class's current lesson. The route is open to anyone with the
+class code (like the board itself), capped per class by AI_BUDDY_PER_SESSION and per IP; screenshots live only in the
+request. The router gained `images` and `plain` (free-text) on CompletionRequest for this. The app keeps its upstream
+name for now; it must be renamed before it ships to clients under our brand.
+
 ## D19 — Course Mat, deep code labs, particle 3D; no video-generation service in the live path
 The teacher page is split into three modes. The Course Mat composes premade lessons (by reference; loaded from the
 library when taught) plus AI-drafted topics into one course for the existing lesson player, so no new content

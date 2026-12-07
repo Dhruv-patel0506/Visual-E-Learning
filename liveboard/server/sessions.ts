@@ -36,6 +36,7 @@ export interface Session {
   ink?: Stroke[];                                     // the teacher's whiteboard strokes                      // AI-written labs the teacher opened in this lesson
   labStats?: Record<string, { runs: number; errors: number; matched: number }>; // anonymous counts per lab
   institutionId?: string; seatId?: string;            // set when the lesson was started with an institution seat
+  buddy?: number;                                     // desktop buddy questions this lesson (whole class)
   lessons?: number;                                   // Workbench drafts generated (counted for the per-session cap)
   planning: boolean; capturing: boolean; clients: Set<Client>; timers: NodeJS.Timeout[];
   holdTimer?: NodeJS.Timeout;                           // a deferred AI call waiting for the rate limit
