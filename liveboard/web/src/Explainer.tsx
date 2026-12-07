@@ -141,7 +141,6 @@ export function Explainer({ session, teacherKey, send, onQuiz, seed, active = tr
     asked.current.add(i);
     const c = course, p = c.parts[i];
     setScenes((s) => ({ ...s, [i]: "loading" }));
-    if (video && !p.kind) wantClip(p.title); // the video takes minutes: start it first
     const make = p.kind ? () => labScene(c, i) : () => post<{ scene: Scene }>("explain", { topic: p.title, goal: p.goal, level: c.level, course: c.parts.length > 1 ? c.title : "",
       part: i + 1, of: c.parts.length, covered: c.parts.slice(0, i).filter((x) => !x.kind).map((x) => x.title), source: sourceOf(c, p), deep: !!c.deep }).then((r) => r.scene);
     const job = () => make()
@@ -178,7 +177,11 @@ export function Explainer({ session, teacherKey, send, onQuiz, seed, active = tr
   }
   const retries = useRef(new Map<number, number>()), fetchRef = useRef(fetchPart);
   fetchRef.current = fetchPart;
-  useEffect(() => { if (course) (prepare ? course.parts.map((_, i) => i) : [part, part + 1, part + 2]).forEach(fetchPart); }, [course, part, prepare]); // eslint-disable-line react-hooks/exhaustive-deps
+  const near = () => course ? (prepare ? course.parts.map((_, i) => i) : [part, part + 1, part + 2]).filter((i) => i < course.parts.length) : [];
+  useEffect(() => { near().forEach(fetchPart); }, [course, part, prepare]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { // videos take minutes: asked for with the drawings (also after a reload, or when Video is switched on)
+    if (video) near().forEach((i) => { if (!course!.parts[i].kind) wantClip(course!.parts[i].title); });
+  }, [course, part, prepare, video]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The 3D model of each drawn scene, built by the AI on its own queue (so 2D drawings are never held up), then reused.
   const fetchModel = (k: string, sc: Scene, question = "") => {
