@@ -351,6 +351,16 @@ its seconds. Clips are made ahead of time, not live: the drawing and 3D model te
 
 ## Live Explainer: the AI teaches by drawing
 
+**Prepared in the background, presented when ready.** As soon as a topic is given, the drawing (Claude), the 3D model
+(Gemini) and the video (Veo Fast or Higgsfield) are made at the same time, for the current part and the next two
+(or the whole course with ⚡ Prepare class). While the teacher introduces the topic, the player shows what is still
+being made (✏️ · 🧊 · 🎬); a video takes 1–5 minutes. Once all three are done it shows **✅ Ready to present**, and
+the teacher presses **Start**. A piece that fails does not block the rest.
+
+Hotkeys while the tutor is on screen: `Space` (or `S`) start/stop, `→`/`←` next/back (presentation clickers work
+too), `1`–`4` drawing + 3D / drawing / 3D / video, `W` the whiteboard, `T` back to the tutor where it stopped, `C`
+explain code. Going to the whiteboard stops the narration.
+
 A narrated, animated whiteboard that teaches on its own, like a live explainer video (Teacher page, "🎬 Live Explainer").
 
 - **Topic → course**: a topic and a length (15 minutes to 4 hours) become a sequential plan of ~5-minute parts, from

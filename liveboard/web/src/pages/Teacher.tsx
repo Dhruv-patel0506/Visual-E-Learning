@@ -16,7 +16,7 @@ import { saveBoard } from "../saveBoard.ts";
 import { LessonPlayer, allLessons, planOf } from "../LessonPlayer.tsx";
 import { TeacherQuiz } from "../Quiz.tsx";
 import { DRAG_TYPE, WordBank, useWordBank } from "../WordBank.tsx";
-import { Explainer, type ExplainSeed } from "../Explainer.tsx";
+import { Explainer, typing, type ExplainSeed } from "../Explainer.tsx";
 import { MY_COURSE, Workbench, loadMyLessons, myCourse } from "../Workbench.tsx";
 import { CourseMat, MY_FLOW, loadFlowCourse } from "../CourseMat.tsx";
 import { browserSpeechSupported, startBrowserSpeech, startServerSpeech, type Capture, type Engine } from "../speech.ts";
@@ -76,6 +76,15 @@ export function Teacher({ id }: { id: string }) {
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, []);
   useEffect(() => () => cap.current?.stop(), []);
   useEffect(() => { if (info?.status === "ended") stopMic(); }, [info?.status]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { // W: the whiteboard, T: back to the tutor (where it stopped), at any time
+    const on = (e: KeyboardEvent) => {
+      if (typing(e) || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key === "w" || e.key === "W") setMode("board"); else if (e.key === "t" || e.key === "T") setMode("tutor"); else return;
+      e.preventDefault();
+    };
+    addEventListener("keydown", on);
+    return () => removeEventListener("keydown", on);
+  });
 
   if (!key) return <main className="center"><p className="error">This page needs the teacher link you got when starting the lesson.</p><a href="/">Home</a></main>;
   if (live.error) return <main className="center"><p className="error">{live.error}</p><a href="/">Home</a></main>;
@@ -152,7 +161,7 @@ export function Teacher({ id }: { id: string }) {
         <div className={`layout mode-${mode}`}>
           <section className="stage">
             {!ended && matSeen && <div hidden={mode !== "mat"}><CourseMat session={id} teacherKey={key} onTeach={() => { nav.set({ course: MY_FLOW, lesson: "", beat: 0 }); setMode("board"); }} /></div>}
-            {!ended && <div hidden={mode !== "tutor"}><Explainer session={id} teacherKey={key} send={send} onQuiz={quiz} seed={seed} /></div>}
+            {!ended && <div hidden={mode !== "tutor"}><Explainer session={id} teacherKey={key} send={send} onQuiz={quiz} seed={seed} active={mode === "tutor"} /></div>}
             <div hidden={mode !== "board"}>
             <div className={`dropzone ${over ? "over" : ""}`} onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)}
               onDrop={(e) => { e.preventDefault(); setOver(false); teachTopic(e.dataTransfer.getData(DRAG_TYPE)); }}>

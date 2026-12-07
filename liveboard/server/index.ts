@@ -248,7 +248,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       const now = clips.state(topic);
       if (req.method !== "POST" || now?.status === "ready" || now?.status === "working") return json(res, 200, now ?? { status: "none" });
       const cfg = clipConfig(allKeys());
-      if (!cfg) return json(res, 503, { error: "Cinematic clips need a Higgsfield key or a Gemini key with VEO_MODEL (admin page → API keys)." });
+      if (!cfg) return json(res, 503, { error: "Videos need a Gemini key (Veo Fast) or a Higgsfield key: admin page → API keys." });
       if (overBudget()) return json(res, 429, { error: overBudget() });
       if ((s.clips ?? 0) >= config.clipsPerSession) return json(res, 429, { error: `This lesson already made ${config.clipsPerSession} new clips.` });
       const st = clips.start(topic, cfg, router, () => { if (s.institutionId) meter?.record(s, "board", { provider: cfg.provider, seconds: cfg.seconds }); });

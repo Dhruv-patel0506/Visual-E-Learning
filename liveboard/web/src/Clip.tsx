@@ -1,26 +1,33 @@
-// "🎬 Cinematic clip": a short generated video of the topic (Higgsfield, made on the server). A topic's clip is made once
-// and then reused, so asking again is free. Making one takes minutes, so it polls in the background.
-import { useEffect, useState } from "react";
+// Cinematic clips (Veo Fast or Higgsfield, made on the server): asked for in the background as soon as a part is
+// known, so the video is ready by the time the teacher has introduced the topic. A topic's clip is made once and then
+// reused, so asking again is free. Making one takes minutes, so the working ones are polled.
+import { useEffect, useRef, useState } from "react";
 import { api } from "./api.ts";
 
-type State = { status: "none" | "working" } | { status: "ready"; url: string } | { status: "failed"; error: string };
+export type ClipState = { status: "none" | "working" } | { status: "ready"; url: string } | { status: "failed"; error: string };
+/** Settled: nothing more will happen without the teacher (ready, failed, or switched off). */
+export const clipSettled = (c: ClipState | undefined) => c?.status === "ready" || c?.status === "failed";
 
-export function Clip({ session, teacherKey, topic }: { session: string; teacherKey: string; topic: string }) {
-  const [st, setSt] = useState<State | null>(null), [error, setError] = useState("");
-  const call = (method: "GET" | "POST") => api<State>(`/api/sessions/${session}/clip${method === "GET" ? `?topic=${encodeURIComponent(topic)}` : ""}`,
+export function useClips(session: string, teacherKey: string) {
+  const [clips, setClips] = useState<Record<string, ClipState>>({}), asked = useRef(new Set<string>());
+  const call = (topic: string, method: "GET" | "POST") => api<ClipState>(`/api/sessions/${session}/clip${method === "GET" ? `?topic=${encodeURIComponent(topic)}` : ""}`,
     { method, headers: { "x-teacher-key": teacherKey, ...(method === "POST" ? { "content-type": "application/json" } : {}) }, body: method === "POST" ? JSON.stringify({ topic }) : undefined });
+  const put = (topic: string, st: ClipState) => setClips((c) => ({ ...c, [topic]: st }));
 
-  useEffect(() => { setSt(null); setError(""); call("GET").then(setSt, () => {}); }, [topic]); // a saved clip shows at once
-  useEffect(() => { // poll while it is being made
-    if (st?.status !== "working") return;
-    const t = setInterval(() => call("GET").then(setSt, () => {}), 8000);
+  /** Starts the clip for a topic unless it was already asked for (a saved clip comes back at once). */
+  const want = (topic: string) => {
+    if (asked.current.has(topic)) return;
+    asked.current.add(topic); put(topic, { status: "working" });
+    call(topic, "GET").then((st) => st.status === "ready" || st.status === "working" ? st : call(topic, "POST"))
+      .then((st) => put(topic, st), (e) => put(topic, { status: "failed", error: (e as Error).message }));
+  };
+  const retry = (topic: string) => { asked.current.delete(topic); want(topic); };
+
+  const working = Object.keys(clips).filter((t) => clips[t].status === "working").join("\n");
+  useEffect(() => { // poll the ones being made
+    if (!working) return;
+    const t = setInterval(() => working.split("\n").forEach((topic) => call(topic, "GET").then((st) => put(topic, st.status === "none" ? { status: "failed", error: "The clip stopped (the server restarted). Try again." } : st), () => {})), 8000);
     return () => clearInterval(t);
-  }, [st?.status, topic]);
-
-  if (st?.status === "ready") return <video className="clip" src={st.url} controls loop muted playsInline aria-label={`Cinematic clip: ${topic}`} />;
-  return <p className="small">
-    <button disabled={st?.status === "working"} onClick={() => { setError(""); call("POST").then(setSt, (e) => setError((e as Error).message)); }}>
-      {st?.status === "working" ? "🎬 Making the clip (1–5 min)…" : "🎬 Cinematic clip"}</button>
-    {(error || (st?.status === "failed" && st.error)) && <span className="error"> {error || (st as { error: string }).error}</span>}
-  </p>;
+  }, [working]); // eslint-disable-line react-hooks/exhaustive-deps
+  return { clips, want, retry };
 }

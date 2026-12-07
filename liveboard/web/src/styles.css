@@ -273,3 +273,5 @@ label.inline { display: inline-flex; align-items: center; gap: .3rem; margin: 0;
 .notes details summary { cursor: pointer; color: var(--accent); }
 .summary textarea { width: 100%; margin: .5rem 0; }
 @media print { .no-print, .review > h3, .review .board { display: none !important; } .notes details { display: block; } .notes details > * { display: block; } body { background: #fff; color: #000; } }
+.player-nav .prep { color: var(--muted, #64748b); } .player-nav .ready { color: #15803d; font-weight: 600; }
+kbd { font: .8em ui-monospace, monospace; padding: .05rem .35rem; border: 1px solid currentColor; border-radius: 4px; opacity: .8; }

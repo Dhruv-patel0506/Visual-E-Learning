@@ -176,3 +176,9 @@ practice questions) from what was taught: Live Tutor parts, lecture transcripts,
 with the lesson, and the link students joined with shows them (and the final board) from then on. The teacher can
 paste a transcript after class to rewrite them. In institutions mode every AI call, the notes and video clips (per
 second) are recorded against the school, and the admin page shows what to invoice each one for the month.
+
+## D28 — Make everything at once, present when ready
+The Live Tutor asks for the drawing, the 3D model and the video of a part at the same time (at most 3 drawings and 3
+models at once; code labs stay in order because each builds on the one before). A part is "ready" when all three are
+done or failed. Quick explains no longer start talking on their own: the teacher introduces the topic while it is
+made, then presses Start (Space). W/T switch between the whiteboard and the tutor at any time.

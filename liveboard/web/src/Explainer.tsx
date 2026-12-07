@@ -16,8 +16,9 @@ import type { Check } from "../../courses/kit.ts";
 import { SketchStage, LessonCard } from "./Sketch.tsx";
 import { parseModel, type Model3D } from "../../shared/model3d.ts";
 import { Model3DView } from "./Model3DView.tsx";
-import { Clip } from "./Clip.tsx";
+import { clipSettled, useClips } from "./Clip.tsx";
 import { runPython } from "./pyrun.ts";
+import { pool } from "./pool.ts";
 
 interface Part { title: string; goal: string; module: string; paras?: [number, number]; kind?: "lab" | "improve" }
 const CODEY = /\b(python|code|coding|program\w*|sql|pandas|numpy|machine learning|data science|algorithm\w*|function\w*|javascript|django|api|regression|loops?|class(es)?)\b/i;
@@ -61,10 +62,14 @@ function download(course: Course, scenes: Record<number, Slot>, models: Record<s
   a.download = `${course.title.replace(/[^\w-]+/g, "-").toLowerCase() || "course"}.explainer.json`;
   a.click(); URL.revokeObjectURL(a.href);
 }
+/** Typing in a field never triggers a hotkey. */
+export const typing = (e: KeyboardEvent) => e.target instanceof HTMLElement && (e.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName));
+
 const sentences = (t: string) => t.match(/[^.!?]+[.!?]*\s*/g) ?? [t];
 
-export function Explainer({ session, teacherKey, send, onQuiz, seed }:
-  { session: string; teacherKey: string; send(m: object): void; onQuiz?(c: Check): void; seed?: ExplainSeed | null }) {
+/** active: the Live Tutor is the tab on screen (hotkeys work only then; leaving it stops the narration). */
+export function Explainer({ session, teacherKey, send, onQuiz, seed, active = true }:
+  { session: string; teacherKey: string; send(m: object): void; onQuiz?(c: Check): void; seed?: ExplainSeed | null; active?: boolean }) {
   const saved = useRef(load());
   const [mode, setMode] = useState<"topic" | "transcript" | "quick" | "code">("topic");
   const [deep, setDeep] = useState(true), [labs, setLabs] = useState<boolean | null>(null); // null: on for programming topics
@@ -78,8 +83,9 @@ export function Explainer({ session, teacherKey, send, onQuiz, seed }:
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]), [voice, setVoice] = useState(""), [rate, setRate] = useState(1), [mute, setMute] = useState(false);
   const [onScreens, setOnScreens] = useState(false), [threeD, setThreeD] = useState(true);
   const [models, setModels] = useState<Record<string, MSlot>>(saved.current?.models ?? {}); // "p<part>" or "q<question>"
-  const [view, setView] = useState<"both" | "2d" | "3d">("both"), [prepare, setPrepare] = useState(false);
-  const mqueue = useRef(Promise.resolve()), masked = useRef(new Set<string>());
+  const [view, setView] = useState<"both" | "2d" | "3d" | "video">("both"), [prepare, setPrepare] = useState(false), [video, setVideo] = useState(true);
+  const draw = useRef(pool(3)), build = useRef(pool(3)), masked = useRef(new Set<string>()); // Claude draws, Gemini builds 3D, side by side
+  const { clips, want: wantClip, retry: retryClip } = useClips(session, teacherKey);
   const stage = useRef<HTMLDivElement>(null), queue = useRef(Promise.resolve()), asked = useRef(new Set<number>());
   const post = <T,>(path: string, body: object) => api<T>(`/api/sessions/${session}/${path}`, { method: "POST",
     headers: { "content-type": "application/json", "x-teacher-key": teacherKey }, body: JSON.stringify(body) });
@@ -106,7 +112,7 @@ export function Explainer({ session, teacherKey, send, onQuiz, seed }:
   }
   async function start(single?: Part, source = "") {
     setError(""); setPlaying(false);
-    if (single) return begin({ title: single.title, summary: "", parts: [single], concepts: [], level, ...(source ? { paragraphs: [source] } : {}) }, {}, true);
+    if (single) return begin({ title: single.title, summary: "", parts: [single], concepts: [], level, ...(source ? { paragraphs: [source] } : {}) }); // made in the background; the teacher presses Start
     setBusy(mode === "transcript" ? "Translating and structuring the transcript…" : "Planning the course…");
     try {
       type Out = { plan: Omit<Course, "level">; language?: string; paragraphs?: string[] };
@@ -128,23 +134,25 @@ export function Explainer({ session, teacherKey, send, onQuiz, seed }:
     } catch (e) { setError((e as Error).message); } finally { setBusy(""); }
   }
 
-  // Draw the current part and the next two in the background, one request at a time.
+  // Draw the current part and the next two in the background: drawings, 3D models and video clips all at once.
   const sourceOf = (c: Course, p: Part) => !c.paragraphs ? "" : p.paras ? c.paragraphs.slice(p.paras[0] - 1, p.paras[1]).join("\n\n").slice(0, 12000) : c.paragraphs.join("\n\n").slice(0, 12000);
   const fetchPart = (i: number) => {
     if (!course || i >= course.parts.length || asked.current.has(i) || isScene(scenes[i])) return;
     asked.current.add(i);
     const c = course, p = c.parts[i];
     setScenes((s) => ({ ...s, [i]: "loading" }));
+    if (video && !p.kind) wantClip(p.title); // the video takes minutes: start it first
     const make = p.kind ? () => labScene(c, i) : () => post<{ scene: Scene }>("explain", { topic: p.title, goal: p.goal, level: c.level, course: c.parts.length > 1 ? c.title : "",
       part: i + 1, of: c.parts.length, covered: c.parts.slice(0, i).filter((x) => !x.kind).map((x) => x.title), source: sourceOf(c, p), deep: !!c.deep }).then((r) => r.scene);
-    queue.current = queue.current.then(() => make()
+    const job = () => make()
       .then((sc) => setScenes((s) => ({ ...s, [i]: sc })))
       .catch((e) => {
         asked.current.delete(i); setScenes((s) => ({ ...s, [i]: { error: (e as Error).message } }));
         const n = (retries.current.get(i) ?? 0) + 1; // the AI is often briefly busy: try again on its own, a few times
         retries.current.set(i, n);
         if (n <= 3) setTimeout(() => fetchRef.current(i), 20_000);
-      }));
+      });
+    if (p.kind) queue.current = queue.current.then(job); else draw.current(job); // a lab builds on the one before: in order
   };
   const scenesNow = useRef(scenes); scenesNow.current = scenes;
   /** A code lab, built like a programmer works: the AI writes a program, it runs for real here, a failed run goes back
@@ -177,7 +185,7 @@ export function Explainer({ session, teacherKey, send, onQuiz, seed }:
     if (masked.current.has(k) || isModel(models[k])) return;
     masked.current.add(k);
     setModels((m) => ({ ...m, [k]: "loading" }));
-    mqueue.current = mqueue.current.then(() => post<{ model3d: Model3D }>("model", { topic: sc.title, steps: sc.steps.map((x) => x.say), question })
+    build.current(() => post<{ model3d: Model3D }>("model", { topic: sc.title, steps: sc.steps.map((x) => x.say), question })
       .then((r) => setModels((m) => ({ ...m, [k]: r.model3d })))
       .catch((e) => { setModels((m) => ({ ...m, [k]: { error: (e as Error).message } })); }));
   };
@@ -187,6 +195,28 @@ export function Explainer({ session, teacherKey, send, onQuiz, seed }:
     if (detour?.scene) fetchModel(`q${detour.q}`, detour.scene, detour.q);
   }, [course, scenes, part, prepare, threeD, detour]); // eslint-disable-line react-hooks/exhaustive-deps
   const ready = course ? course.parts.filter((_, i) => isScene(scenes[i]) && (!threeD || !!(scenes[i] as Scene).code || isModel(models[`p${i}`]))).length : 0;
+  // Is the part on screen fully made (drawing, 3D model, video)? A failed piece counts as done: the rest still teaches.
+  const cur = course?.parts[part], clip = cur && !cur.kind && video ? clips[cur.title] : undefined;
+  const has = { draw: !!scene, model: !threeD || !!scene?.code || isModel(mslot) || (!!mslot && typeof mslot === "object"),
+    video: !video || !cur || !!cur.kind || clipSettled(clip) };
+  const allReady = !!detour || (has.draw && has.model && has.video);
+  useEffect(() => { if (!active) setPlaying(false); }, [active]); // the teacher went to the whiteboard: stop talking
+  useEffect(() => { // hotkeys (and presentation clickers, which send PageUp/PageDown)
+    if (!active || !course) return;
+    const on = (e: KeyboardEvent) => {
+      if (typing(e) || e.ctrlKey || e.metaKey || e.altKey) return;
+      const k = e.key;
+      if (k === " " || k === "s" || k === "S") { if (scene) setPlaying((p) => !p); }
+      else if (k === "ArrowRight" || k === "PageDown") next();
+      else if (k === "ArrowLeft" || k === "PageUp") prev();
+      else if (k >= "1" && k <= "4") setView((["both", "2d", "3d", "video"] as const)[Number(k) - 1]);
+      else if (k === "c" || k === "C") { setPlaying(false); setMode("code"); window.scrollTo({ top: 0, behavior: "smooth" }); }
+      else return;
+      e.preventDefault();
+    };
+    addEventListener("keydown", on);
+    return () => removeEventListener("keydown", on);
+  });
 
   const next = () => {
     if (!scene) return;
@@ -320,16 +350,20 @@ export function Explainer({ session, teacherKey, send, onQuiz, seed }:
             <LessonCard scene={scene} step={at} where={detour ? "Your question" : `Part ${part + 1}${course.parts[part].module ? ` · ${course.parts[part].module}` : ""}`} />
             <div className="visual">
               {!scene.code && <div className="seg" role="group" aria-label="View">
-                {([["both", "✏️ + 🧊"], ["2d", "✏️ Drawing"], ["3d", "🧊 3D model"]] as const).map(([v, l]) =>
+                {([["both", "✏️ + 🧊"], ["2d", "✏️ Drawing"], ["3d", "🧊 3D model"], ...(video && !detour ? [["video", "🎬 Video"]] as const : [])] as const).map(([v, l]) =>
                   <button key={v} className={view === v ? "on" : ""} aria-pressed={view === v} onClick={() => setView(v)}>{l}</button>)}
               </div>}
-              <div className={`views ${view}`}>
+              {view === "video" && !detour && !scene.code ? <div className="views">{clip?.status === "ready"
+                ? <video className="clip" src={clip.url} controls autoPlay loop muted playsInline aria-label={`Video: ${cur?.title}`} />
+                : <div className="sketch-wait"><p className={clip?.status === "failed" ? "error small" : "muted"}>{clip?.status === "failed"
+                  ? <>{clip.error} <button onClick={() => retryClip(cur!.title)}>Try the video again</button></> : "🎬 Making the video (usually 1–5 minutes)…"}</p></div>}</div>
+              : <div className={`views ${view}`}>
                 {(view !== "3d" || scene.code) && <SketchStage scene={scene} step={at} show3d={threeD && !model3d && view === "2d"} caption={false} />}
                 {view !== "2d" && threeD && !scene.code && (model3d ? <Model3DView model={model3d} step={at} onAsk={(q) => void ask(q)} />
                   : <div className="sketch-wait model-wait">{mslot && typeof mslot === "object" && "error" in mslot
                     ? <p className="error small">{mslot.error} <button onClick={() => { masked.current.delete(mkey); fetchModel(mkey, scene, detour?.q); }}>Try 3D again</button></p>
                     : <p className="muted">🧊 Building the 3D model…</p>}</div>)}
-              </div>
+              </div>}
             </div>
           </div> : <div className="sketch-wait">{slot && typeof slot === "object" && "error" in slot
               ? <p className="error">{slot.error}{(retries.current.get(part) ?? 0) <= 3 ? " Retrying in 20 s…" : ""} <button onClick={() => { retries.current.delete(part); fetchPart(part); }}>Try again now</button></p>
@@ -339,17 +373,21 @@ export function Explainer({ session, teacherKey, send, onQuiz, seed }:
             <span className="dots" aria-hidden="true">{scene?.steps.map((_, i) => <i key={i} className={i < at ? "done" : i === at ? "now" : ""} />)}</span>
             <span className="small">{scene ? `${at + 1} / ${scene.steps.length}` : ""} · part {part + 1}/{course.parts.length}</span>
             <span className="grow" />
-            <button className="play" onClick={() => setPlaying(!playing)} disabled={!scene && !playing}>{playing ? "⏸ Pause" : "▶ Play"}</button>
+            {!playing && !allReady && <span className="small prep" aria-live="polite" title="Everything is made at the same time, in the background">⏳ Getting ready:
+              {" "}✏️ {has.draw ? "✓" : "…"} · 🧊 {has.model ? "✓" : "…"}{video && !cur?.kind ? ` · 🎬 ${has.video ? "✓" : "…"}` : ""}</span>}
+            {!playing && allReady && scene && step === 0 && <span className="small ready">✅ Ready to present</span>}
+            <button className={`play${allReady && !playing ? " primary" : ""}`} onClick={() => setPlaying(!playing)} disabled={!scene && !playing} title="Start / Stop (Space or S)">
+              {playing ? "⏹ Stop" : allReady ? "▶ Start" : "▶ Start anyway"}</button>
             <button className="primary" onClick={next} disabled={!scene} aria-label="Next step">Next →</button>
           </div>
         </div>
-        {scene && !scene.code && !detour && <Clip session={session} teacherKey={teacherKey} topic={scene.title} />}
         <div className="row controls small">
           <select value={voice} onChange={(e) => setVoice(e.target.value)} aria-label="Voice"><option value="">Default voice</option>
             {voices.map((v) => <option key={v.name} value={v.name}>{v.name}</option>)}</select>
           <select value={rate} onChange={(e) => setRate(Number(e.target.value))} aria-label="Speed">{[0.8, 0.9, 1, 1.1, 1.25].map((r) => <option key={r} value={r}>{r}×</option>)}</select>
           <label className="small"><input type="checkbox" checked={mute} onChange={(e) => setMute(e.target.checked)} /> Mute</label>
           <label className="small" title="Build a 3D model for every part (one more AI call per part, saved for reuse)"><input type="checkbox" checked={threeD} onChange={(e) => setThreeD(e.target.checked)} /> 3D</label>
+          <label className="small" title="Make a short video for every part, in the background (billed per second; a topic's video is made once and reused)"><input type="checkbox" checked={video} onChange={(e) => setVideo(e.target.checked)} /> 🎬 Video</label>
           <label className="small"><input type="checkbox" checked={onScreens} onChange={(e) => setOnScreens(e.target.checked)} /> Show on students' screens</label>
           <span className="grow" />
           <button onClick={() => stage.current?.requestFullscreen?.()} aria-label="Full screen">⛶ Full screen</button>
@@ -361,6 +399,8 @@ export function Explainer({ session, teacherKey, send, onQuiz, seed }:
             placeholder="Ask anything, e.g. “I still don't get why the loop stops” — answered with a drawing, then the course continues" />
           <button disabled={!question.trim() || !!detour}>Ask</button>
         </form>
+        <p className="small muted">Keys: <kbd>Space</kbd> start/stop · <kbd>→</kbd> <kbd>←</kbd> next/back (or a presentation clicker) · <kbd>1</kbd>–<kbd>4</kbd> drawing+3D / drawing / 3D / video ·
+          <kbd>W</kbd> whiteboard · <kbd>T</kbd> back to the tutor · <kbd>C</kbd> explain code.</p>
         <p className="small muted">AI-generated: check facts and code before relying on them. Narration uses this device's voice (free).</p>
       </>}
     </section>
