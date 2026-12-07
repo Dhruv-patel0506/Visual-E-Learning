@@ -1,10 +1,12 @@
 // Draws a Live Explainer scene up to a narration step: elements appear at their step and are drawn in (hand-drawn
 // look), "flow" lines animate, focused elements glow, a code listing highlights the running line with the variables
 // beside it, and the narration is shown as a caption. Everything is React SVG/text: model text is never markup.
-import type { ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { PALETTE } from "../../shared/draw.ts";
-import type { Scene, SketchElement } from "../../shared/sketch.ts";
+import { fitLine, type Scene, type SketchElement, type SketchStep } from "../../shared/sketch.ts";
+import { compile } from "../../shared/expr.ts";
 import { Overlay3D } from "./Overlay3D.tsx";
+import { download, sketchPng } from "./saveBoard.ts";
 
 const C = (c: string) => PALETTE[c as keyof typeof PALETTE] ?? PALETTE.ink;
 const FONT = { sm: 15, md: 19, lg: 26 } as const;
@@ -47,7 +49,57 @@ function fitter(taken: Rect[]) {
   };
 }
 
-function draw(e: SketchElement, line1: number | undefined, fit: ReturnType<typeof fitter>): ReactNode {
+type ChartSpec = Extract<SketchElement, { kind: "chart" }>;
+const nice = (v: number) => (Math.abs(v) >= 1000 || (v !== 0 && Math.abs(v) < 0.01) ? v.toExponential(1) : String(Number(v.toPrecision(3))));
+/** A chart computed here, not drawn by the AI: axes from the data, the formula sampled, and with "fit" a line that
+ *  learns the points by gradient descent while you watch (cost shown falling). Click to replay. */
+function Chart({ e, play }: { e: ChartSpec; play: boolean }) {
+  const col = C(e.color), path = useMemo(() => (e.fit ? fitLine(e.points) : []), [e]);
+  const [k, setK] = useState(path.length - 1), [replay, setReplay] = useState(0);
+  useEffect(() => {
+    if (!path.length) return;
+    if (!play && !replay) { setK(path.length - 1); return; }
+    let raf = 0; const t0 = performance.now();
+    const tick = (t: number) => { const i = Math.min(path.length - 1, Math.floor(((t - t0) / 3500) * path.length)); setK(i); if (i < path.length - 1) raf = requestAnimationFrame(tick); };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [path, play, replay]);
+  const f = useMemo(() => { try { return e.fn ? compile(e.fn) : null; } catch { return null; } }, [e.fn]);
+  const xs = e.points.map(([x]) => x), [x0, x1] = xs.length ? [Math.min(...xs), Math.max(...xs)] : [-5, 5];
+  const xpad = (x1 - x0 || 2) * 0.08, lo = x0 - xpad, hi = x1 + xpad;
+  const curve = f ? Array.from({ length: 81 }, (_, i) => { const x = lo + ((hi - lo) * i) / 80; return [x, f(x)] as const; }).filter(([, y]) => Number.isFinite(y)) : [];
+  const ys = [...e.points.map(([, y]) => y), ...curve.map(([, y]) => y)];
+  const [y0, y1] = ys.length ? [Math.min(...ys), Math.max(...ys)] : [0, 1], ypad = (y1 - y0 || 2) * 0.1, ylo = y0 - ypad, yhi = y1 + ypad;
+  const L = e.x + 46, R = e.x + e.w - 10, T = e.y + (e.title ? 30 : 10) + (path.length ? 22 : 0), B = e.y + e.h - 34; // the fit's readout gets its own band
+  const X = (x: number) => L + ((x - lo) / (hi - lo)) * (R - L), Y = (y: number) => B - ((Math.min(yhi, Math.max(ylo, y)) - ylo) / (yhi - ylo)) * (B - T);
+  const ticks = (a: number, b: number) => [0, 0.25, 0.5, 0.75, 1].map((t) => a + (b - a) * t);
+  const fitNow = path[k], costs = path.slice(0, k + 1).map((p) => p.cost), cmax = path[0]?.cost || 1;
+  return <g className="fade chart" onClick={() => setReplay((n) => n + 1)} style={{ cursor: path.length ? "pointer" : undefined }}>
+    <rect x={e.x} y={e.y} width={e.w} height={e.h} rx={10} fill="#ffffff" stroke={`${col}55`} />
+    {e.title && <Txt x={e.x + e.w / 2} y={e.y + 16} size={16} bold color={col}>{e.title}</Txt>}
+    <defs><clipPath id={`clip-${e.id}`}><rect x={L} y={T} width={R - L} height={B - T} /></clipPath></defs>
+    {ticks(lo, hi).map((t, i) => <g key={`x${i}`}><line x1={X(t)} x2={X(t)} y1={T} y2={B} stroke="#e5e7eb" />
+      <text x={X(t)} y={B + 14} fontSize={11} fill="#6b7280" textAnchor="middle">{nice(t)}</text></g>)}
+    {ticks(ylo, yhi).map((t, i) => <g key={`y${i}`}><line x1={L} x2={R} y1={Y(t)} y2={Y(t)} stroke="#e5e7eb" />
+      <text x={L - 6} y={Y(t)} fontSize={11} fill="#6b7280" textAnchor="end" dominantBaseline="middle">{nice(t)}</text></g>)}
+    <line x1={L} x2={L} y1={T} y2={B} stroke="#9ca3af" /><line x1={L} x2={R} y1={B} y2={B} stroke="#9ca3af" />
+    {e.xlabel && <text x={(L + R) / 2} y={B + 29} fontSize={12} fill="#374151" textAnchor="middle">{e.xlabel}</text>}
+    {e.ylabel && <text x={e.x + 10} y={(T + B) / 2} fontSize={12} fill="#374151" textAnchor="middle" transform={`rotate(-90 ${e.x + 10} ${(T + B) / 2})`}>{e.ylabel}</text>}
+    <g clipPath={`url(#clip-${e.id})`}>
+      {curve.length > 1 && <polyline points={curve.map(([x, y]) => `${X(x)},${Y(y)}`).join(" ")} fill="none" stroke={PALETTE.purple} strokeWidth={3} />}
+      {fitNow && <line x1={X(lo)} y1={Y(fitNow.w * lo + fitNow.b)} x2={X(hi)} y2={Y(fitNow.w * hi + fitNow.b)} stroke={PALETTE.red} strokeWidth={3} />}
+      {fitNow && e.points.map(([x, y], i) => <line key={`r${i}`} x1={X(x)} x2={X(x)} y1={Y(y)} y2={Y(fitNow.w * x + fitNow.b)} stroke={PALETTE.red} strokeDasharray="3 3" opacity={0.6} />)}
+      {e.points.map(([x, y], i) => <circle key={i} cx={X(x)} cy={Y(y)} r={5.5} fill={col} stroke="#fff" strokeWidth={1.5} />)}
+    </g>
+    {fitNow && <g>
+      <polyline points={costs.map((c, i) => `${L + (70 * i) / Math.max(1, path.length - 1)},${T - 6 - (14 * c) / cmax}`).join(" ")} fill="none" stroke={PALETTE.orange} strokeWidth={2} />
+      <text x={L + 78} y={T - 12} fontSize={11.5} fill="#374151" dominantBaseline="middle">step {k} · cost {nice(fitNow.cost)} ·{" "}
+        <tspan fill="#b91c1c" fontWeight={700}>y = {nice(fitNow.w)}x {fitNow.b < 0 ? "−" : "+"} {nice(Math.abs(fitNow.b))}</tspan></text>
+    </g>}
+  </g>;
+}
+
+function draw(e: SketchElement, line1: number | undefined, fit: ReturnType<typeof fitter>, play = false): ReactNode {
   const label = (x: number, y: number, text: string, size: number, color: string, bold = false) => {
     const [lx, ly] = fit(x, y, text, size);
     return <Txt x={lx} y={ly} size={size} color={color} bold={bold}>{text}</Txt>;
@@ -107,32 +159,67 @@ function draw(e: SketchElement, line1: number | undefined, fit: ReturnType<typeo
         </g>)}
       </g>;
     }
+    case "chart": return <Chart e={e} play={play} />;
   }
+}
+
+/** The learner's own program (any length), with the line that runs now highlighted and kept in view. */
+function CodePanel({ lines, line }: { lines: string[]; line?: number }) {
+  const box = useRef<HTMLOListElement>(null);
+  useEffect(() => {
+    const el = box.current?.querySelector<HTMLElement>(".now");
+    if (box.current && el) box.current.scrollTo({ top: el.offsetTop - box.current.clientHeight / 2, behavior: "smooth" });
+  }, [line]);
+  return <ol ref={box} className="code-panel mono" aria-label="Your code">{lines.map((l, i) =>
+    <li key={i} className={i + 1 === line ? "now" : ""}>{l || " "}</li>)}</ol>;
 }
 
 export function SketchStage({ scene, step, show3d = true, caption = true }: { scene: Scene; step: number; show3d?: boolean; caption?: boolean }) {
   const at = Math.min(step, scene.steps.length - 1), s = scene.steps[at], focus = new Set(s.focus);
   const walk = scene.steps.slice(0, at + 1), vars = [...walk].reverse().find((x) => x.vars)?.vars, out = walk.flatMap((x, i) => (x.out && (x.line || x.out !== walk[i - 1]?.out) ? [x.out] : [])); // a repeated caption is not new output
   const fit = fitter([]); // fresh per render, in element order, so labels keep their places from step to step
-  const hasCode = scene.elements.some((e) => e.kind === "code" && e.at <= at);
+  const svg = useRef<SVGSVGElement>(null);
+  const hasCode = !!scene.code || scene.elements.some((e) => e.kind === "code" && e.at <= at);
   return (
     <div className="sketch-stage">
-      <svg viewBox="0 0 1000 600" className="sketch" role="img" aria-label={`${scene.title}: ${s.say}`}>
+      {scene.code ? <CodePanel lines={scene.code} line={s.line} /> : <svg ref={svg} viewBox="0 0 1000 600" className="sketch" role="img" aria-label={`${scene.title}: ${s.say}`}>
           <defs><filter id="rough"><feTurbulence baseFrequency="0.03" numOctaves={2} seed={3} /><feDisplacementMap in="SourceGraphic" scale={2.5} /></filter></defs>
           <rect width={1000} height={600} fill="#fffdf7" />
           {scene.elements.filter((e) => e.at <= at).map((e) =>
             <g key={e.id} className={`el ${e.at === at ? "new" : ""} ${focus.has(e.id) ? "focus" : ""}`}>
-              {draw(e, e.kind === "code" ? s.line : undefined, fit)}
+              {draw(e, e.kind === "code" ? s.line : undefined, fit, e.at === at || focus.has(e.id))}
             </g>)}
-      </svg>
+      </svg>}
+      {!scene.code && <button className="snap small" title="Save the drawing as a 3840×2304 (4K) PNG"
+        onClick={() => void sketchPng(svg.current!).then((b) => b && download(b, `${scene.title.replace(/[^\w-]+/g, "-").toLowerCase()}-step${at + 1}-4k.png`))}>📷 4K</button>}
       {show3d && scene.overlay && <div className="board-stack sketch-3d"><Overlay3D overlay={scene.overlay} /></div>}
       {hasCode && (vars || out.length > 0) && <div className="trace small">
-        {vars && <table><thead><tr><th>Variable</th><th>Value now</th></tr></thead>
+        {vars && <table><thead><tr><th>Variable</th><th>{scene.ran && s.line ? `Value as line ${s.line} starts` : "Value now"}</th></tr></thead>
           <tbody>{Object.entries(vars).map(([k, v]) => <tr key={k}><td className="mono">{k}</td><td className="mono">{v}</td></tr>)}</tbody></table>}
         {out.length > 0 && <pre className="mono">{out.join("\n")}</pre>}
-        <span className="muted">Values are the AI's walk-through of the code, not a real run: try it yourself.</span>
+        <span className="muted">{scene.ran ? `✅ Real values: the program was run (${scene.ran}). The explanation is AI-written.` : "Values are the AI's walk-through of the code, not a real run: try it yourself."}</span>
       </div>}
       {caption && <p className="caption" aria-live="polite">{s.say}</p>}
     </div>
   );
+}
+
+const PHASES: Record<NonNullable<SketchStep["phase"]>, string> = { why: "💡 Why it matters", what: "📘 What it is", how: "⚙️ How it works",
+  example: "🌍 Worked example", code: "💻 The code", inside: "🔬 Under the hood", mistake: "⚠️ Common mistake", recap: "✅ Recap" };
+/** The text side of a step, in the tutorial format: where we are, a heading, the key idea, the narration, bullets,
+ *  a real-world case and a question for the class (answer on click). */
+/** `code` in the AI's text shown as code (React text nodes only: never markup). */
+const rich = (t: string) => t.split(/`([^`]{1,80})`/).map((x, i) => (i % 2 ? <code key={i}>{x}</code> : x));
+export function LessonCard({ scene, step, where }: { scene: Scene; step: number; where: string }) {
+  const at = Math.min(step, scene.steps.length - 1), s = scene.steps[at];
+  return <article className={`lesson-card phase-${s.phase ?? "what"}`} aria-live="polite">
+    <p className="eyebrow">{where} · step {at + 1} of {scene.steps.length}</p>
+    {s.phase && <span className="phase-chip">{PHASES[s.phase]}</span>}
+    <h2>{s.title ?? scene.title}</h2>
+    {s.key && <p className="key-idea">{rich(s.key)}</p>}
+    <p className="say">{rich(s.say)}</p>
+    {s.points && s.points.length > 0 && <ul>{s.points.map((p, i) => <li key={i}>{rich(p)}</li>)}</ul>}
+    {s.example && <p className="real-world"><strong>In the real world:</strong> {rich(s.example)}</p>}
+    {s.ask && <details key={`${scene.title}-${at}`} className="class-q"><summary><strong>❓ Question:</strong> {rich(s.ask.q)}</summary><p>{rich(s.ask.a)}</p></details>}
+  </article>;
 }

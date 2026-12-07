@@ -241,7 +241,7 @@ export class Sessions {
       s.aiNote = "AI budget for this session used up: use templates or teacher requests"; this.broadcast(s, this.status(s)); return;
     }
     if (!this.aiAvailable()) { // nothing to call: don't spend the session budget or log failures
-      s.aiNote = "No AI provider is available: use templates, or ask again later."; this.broadcast(s, this.status(s)); return;
+      s.aiNote = "AI is busy or not set up right now: use templates, or ask again in a minute."; this.broadcast(s, this.status(s)); return;
     }
     s.planning = true; s.ai = "thinking"; s.aiNote = ""; s.lastPlanAt = now(); s.aiCalls++;
     this.broadcast(s, this.status(s));

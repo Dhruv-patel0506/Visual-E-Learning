@@ -8,5 +8,5 @@ export default defineConfig({
   plugins: [react()],
   build: { outDir: fileURLToPath(new URL("../dist", import.meta.url)), emptyOutDir: true },
   server: { fs: { allow: [fileURLToPath(new URL("..", import.meta.url))] },
-    proxy: { "/api": api, "/ws": { target: api.replace("http", "ws"), ws: true } } },
+    proxy: { "/api": api, "/pyodide": api, "/ws": { target: api.replace("http", "ws"), ws: true } } },
 });

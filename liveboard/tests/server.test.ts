@@ -65,6 +65,12 @@ test("server survives malformed WebSocket input and checks the teacher key", asy
     assert.equal((await ai("explain", { topic: "Loops" }, "wrong")).status, 403);
     assert.equal((await ai("explain", { topic: "" })).status, 400);
     assert.equal((await ai("explain", { topic: "Loops" })).status, 503);
+    const nokey = await ai("codewalk", { code: "x = 1", run: { steps: [{ line: 1, fn: "<module>" }] } });
+    assert.equal(nokey.status, 503); assert.match((await nokey.json()).error, /No AI key is set/, "says the key is missing (not 'busy')");
+    assert.equal((await ai("codewalk", { code: "x = 1", run: "nope" })).status, 400);
+    const wasm = await fetch(`${base}/pyodide/0.29.5/pyodide.asm.wasm`);
+    assert.equal(wasm.headers.get("content-type"), "application/wasm"); await wasm.body?.cancel();
+    assert.notEqual((await fetch(`${base}/pyodide/0.29.5/package.json`)).headers.get("content-type"), "application/json", "only Pyodide's core files are served");
     assert.equal((await ai("transcript", { text: "too short" })).status, 400);
     assert.equal((await ai("plan", { topic: "Loops", hours: 3 })).status, 503);
     const sk = { title: "Loops", steps: [{ say: "First." }, { say: "Then.", focus: ["a"] }], elements: [{ id: "a", kind: "box", x: 10, y: 10, w: 100, h: 50, at: 1 }] };

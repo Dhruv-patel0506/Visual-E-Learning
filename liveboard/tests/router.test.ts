@@ -120,3 +120,26 @@ test("anthropic adapter (official SDK): request shape, stop reasons, error class
     (e) => e instanceof ProviderError && e.kind === "auth");
   assert.equal(anthropicProvider({ ...cfg, apiKey: "" }).configured, false);
 });
+
+test("says 'busy, try again in N s' when keys are set but cooling down, and 'no key' only when none is set", async () => {
+  const c = clock(), flaky = fake("flaky", () => new ProviderError("transient", "503"));
+  const r = new Router([flaky], new Set(), c.now);
+  assert.equal(r.whyUnavailable(), "");
+  await assert.rejects(r.complete(req, acceptPlan, 1000), AllProvidersFailed);
+  assert.match(r.whyUnavailable(), /busy.*not missing.*15 s/);
+  c.add(15_001); assert.equal(r.whyUnavailable(), "");
+  const none = new Router([{ ...fake("x", () => GOOD), configured: false }]);
+  assert.match(none.whyUnavailable(), /No AI key is set/);
+});
+
+test("a Gemini fallback model is its own provider, tried after the main one", async () => {
+  process.env.GEMINI_API_KEY = "k"; process.env.AI_PROVIDERS = "gemini"; delete process.env.GEMINI_FALLBACK_MODELS;
+  const { config } = await import(`../server/config.ts?fallback=${Date.now()}`);
+  assert.deepEqual(config.providers.map((p: { name: string; model: string }) => [p.name, p.model]),
+    [["gemini", "gemini-3.5-flash-lite"], ["gemini:gemini-3.5-flash", "gemini-3.5-flash"]]);
+  assert.deepEqual(config.providers.map((p: { dailyLimit: number }) => p.dailyLimit), [200, 200], "one key, one daily budget");
+  process.env.AI_DISABLED = "gemini";
+  const off = (await import(`../server/config.ts?off=${Date.now()}`)).config;
+  assert.deepEqual(off.providers.map((p: { name: string }) => p.name), ["gemini"], "disabling gemini disables its backups");
+  delete process.env.AI_DISABLED;
+});

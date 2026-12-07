@@ -112,3 +112,56 @@ test("Explainer: scenes are cached; a transcript is translated in chunks, then p
   assert.equal(t.paragraphs.length, 3, "16k characters -> 3 chunks of at most 6k");
   assert.deepEqual(t.plan.parts.map((x) => x.paras), [[1, 1], [2, 2]]);
 });
+
+test("charts: formulas are checked, and the live fit really converges to the least-squares line", async () => {
+  const { parseScene, fitLine } = await import("../shared/sketch.ts");
+  const base = { title: "Fit", steps: [{ say: "a" }, { say: "b" }] };
+  const ok = parseScene({ ...base, elements: [{ id: "c", kind: "chart", x: 10, y: 10, points: [[1, 2], [2, 4]], fn: "0.5x^2-2x+3", fit: true }] });
+  assert.ok("scene" in ok && ok.scene.elements[0].kind === "chart");
+  const bad = parseScene({ ...base, elements: [{ id: "t", kind: "text", x: 1, y: 1, text: "x" }, { id: "c", kind: "chart", x: 1, y: 1, fn: "alert(1)" }] });
+  assert.ok("scene" in bad && bad.scene.elements.length === 1 && bad.scene.dropped === 1, "a formula outside the safe language drops the chart");
+  const path = fitLine([[1, 2], [2, 4], [3, 5], [4, 4], [5, 5]]), last = path.at(-1)!;
+  assert.ok(Math.abs(last.w - 0.6) < 1e-3 && Math.abs(last.b - 2.2) < 1e-3, JSON.stringify(last)); // least squares: y = 0.6x + 2.2
+  assert.ok(path[0].cost > last.cost && Math.abs(last.cost - 0.48) < 1e-3);
+});
+
+test("explain my code: values on screen come from the real run, never from the AI", async () => {
+  const { codeWalkScene, CodeRunSchema } = await import("../shared/codewalk.ts");
+  const { parseCodeRequest, acceptCodeWalk } = await import("../server/explainer.ts");
+  const code = "total = 0\nfor n in [4, 5]:\n    total += n\nprint(total)";
+  const run = CodeRunSchema.parse({ stdout: "9\n", steps: [
+    { line: 1, fn: "<module>", vars: {} }, { line: 2, fn: "<module>", vars: { total: "0" } },
+    { line: 3, fn: "<module>", vars: { total: "0", n: "4" } }, { line: 2, fn: "<module>", vars: { total: "4", n: "4" } },
+    { line: 3, fn: "<module>", vars: { total: "4", n: "5" } }, { line: 4, fn: "<module>", vars: { total: "9", n: "5" } },
+    { line: 4, fn: "<end>", vars: { total: "9", n: "5" }, out: "9\n" }] });
+  const narration = { title: "Summing", steps: [
+    { i: 0, say: "Why we add things up." }, { i: 2, say: "First pass.", vars: { total: "999" }, line: 1, out: "lies" },
+    { i: 2, say: "duplicate index is dropped" }, { i: 99, say: "outside the trace is dropped" },
+    { i: 4, say: "Second pass." }, { i: 6, say: "It printed 9.", phase: "recap" }] };
+  const r = codeWalkScene(code, run, narration, "Python test");
+  assert.ok("scene" in r, JSON.stringify(r));
+  const s = r.scene.steps;
+  assert.equal(s.length, 4);
+  assert.deepEqual([s[1].line, s[1].vars, s[1].out], [3, { total: "0", n: "4" }, undefined], "AI-written vars/line/out are replaced by the trace");
+  assert.equal(s[3].line, undefined, "after the end no line is running");
+  assert.equal(s[3].out, "9", "output collected from the run");
+  assert.deepEqual([r.scene.code?.length, r.scene.ran, r.scene.elements.length], [4, "Python test", 0]);
+
+  const req = parseCodeRequest({ code, run, level: "beginner" });
+  assert.ok(typeof req === "object");
+  assert.equal(parseCodeRequest({ code, run: { steps: [] } }), "The run trace is not valid.");
+  assert.match(String(parseCodeRequest({ code: "x\n".repeat(201), run })), /too long/);
+  assert.throws(() => acceptCodeWalk(JSON.stringify({ title: "t", steps: narration.steps.slice(0, 2) }), req), /too shallow/);
+});
+
+test("a long code walk is trimmed to fit one live message", async () => {
+  const { codeWalkScene, CodeRunSchema } = await import("../shared/codewalk.ts");
+  const { MAX_SCENE_JSON } = await import("../shared/sketch.ts");
+  const code = Array.from({ length: 200 }, (_, i) => `v${i} = ${"1 + ".repeat(14)}1`).join("\n");
+  const run = CodeRunSchema.parse({ steps: Array.from({ length: 20 }, (_, i) => ({ line: i + 1, fn: "<module>",
+    vars: Object.fromEntries(Array.from({ length: 12 }, (_, k) => [`v${k}`, "x".repeat(40)])), out: "o".repeat(400) })) });
+  const card = { title: "t".repeat(80), phase: "how", key: "k".repeat(220), points: Array(4).fill("p".repeat(160)), example: "e".repeat(300), ask: { q: "q".repeat(200), a: "a".repeat(300) } };
+  const r = codeWalkScene(code, run, { title: "Long", steps: Array.from({ length: 16 }, (_, i) => ({ i, say: "s".repeat(600), ...card })) }, "test");
+  assert.ok("scene" in r && JSON.stringify(r.scene).length <= MAX_SCENE_JSON, "fits");
+  assert.equal(r.scene.steps.length, 16, "no step is lost");
+});

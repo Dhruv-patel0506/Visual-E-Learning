@@ -13,9 +13,10 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "./api.ts";
 import { parseScene, type Scene } from "../../shared/sketch.ts";
 import type { Check } from "../../courses/kit.ts";
-import { SketchStage } from "./Sketch.tsx";
+import { SketchStage, LessonCard } from "./Sketch.tsx";
 import { parseModel, type Model3D } from "../../shared/model3d.ts";
 import { Model3DView } from "./Model3DView.tsx";
+import { runPython } from "./pyrun.ts";
 
 interface Part { title: string; goal: string; module: string; paras?: [number, number] }
 interface Course {
@@ -59,7 +60,8 @@ const sentences = (t: string) => t.match(/[^.!?]+[.!?]*\s*/g) ?? [t];
 export function Explainer({ session, teacherKey, send, onQuiz, seed }:
   { session: string; teacherKey: string; send(m: object): void; onQuiz?(c: Check): void; seed?: ExplainSeed | null }) {
   const saved = useRef(load());
-  const [mode, setMode] = useState<"topic" | "transcript" | "quick">("topic");
+  const [mode, setMode] = useState<"topic" | "transcript" | "quick" | "code">("topic");
+  const [code, setCode] = useState(""), [stdin, setStdin] = useState(""), [lang, setLang] = useState<"python" | "other">("python");
   const [topic, setTopic] = useState(""), [level, setLevel] = useState("beginner"), [hours, setHours] = useState(1);
   const [text, setText] = useState(""), [busy, setBusy] = useState(""), [error, setError] = useState("");
   const [course, setCourse] = useState<Course | null>(saved.current?.course ?? null);
@@ -107,6 +109,18 @@ export function Explainer({ session, teacherKey, send, onQuiz, seed }:
     } catch (e) { setError((e as Error).message); } finally { setBusy(""); }
   }
 
+  /** Python runs for real in this browser, then the AI narrates the real run; other languages get an AI walk-through. */
+  async function explainCode() {
+    setError(""); setPlaying(false);
+    if (lang === "other") return start({ title: "Explain this code, line by line", goal: "what it does, how each line works, and why it is written this way", module: "Your code" }, code);
+    try {
+      const run = await runPython(code, stdin, setBusy);
+      setBusy("The AI is studying the real run…");
+      const r = await post<{ scene: Scene }>("codewalk", { code, run, level, ran: `Python ${run.version ? `via Pyodide ${run.version}` : ""} in this browser` });
+      begin({ title: r.scene.title, summary: "", parts: [{ title: r.scene.title, goal: "", module: "Your code" }], concepts: [], level }, { 0: r.scene }, true);
+    } catch (e) { setError((e as Error).message); } finally { setBusy(""); }
+  }
+
   // Draw the current part and the next two in the background, one request at a time.
   const sourceOf = (c: Course, p: Part) => !c.paragraphs ? "" : p.paras ? c.paragraphs.slice(p.paras[0] - 1, p.paras[1]).join("\n\n").slice(0, 12000) : c.paragraphs.join("\n\n").slice(0, 12000);
   const fetchPart = (i: number) => {
@@ -139,7 +153,7 @@ export function Explainer({ session, teacherKey, send, onQuiz, seed }:
   };
   useEffect(() => {
     if (!course || !threeD) return;
-    for (const [i, sc] of Object.entries(scenes)) if (isScene(sc) && (prepare || (Number(i) >= part && Number(i) <= part + 2))) fetchModel(`p${i}`, sc);
+    for (const [i, sc] of Object.entries(scenes)) if (isScene(sc) && !sc.code && (prepare || (Number(i) >= part && Number(i) <= part + 2))) fetchModel(`p${i}`, sc);
     if (detour?.scene) fetchModel(`q${detour.q}`, detour.scene, detour.q);
   }, [course, scenes, part, prepare, threeD, detour]); // eslint-disable-line react-hooks/exhaustive-deps
   const ready = course ? course.parts.filter((_, i) => isScene(scenes[i]) && (!threeD || isModel(models[`p${i}`]))).length : 0;
@@ -211,11 +225,16 @@ export function Explainer({ session, teacherKey, send, onQuiz, seed }:
     <section className="card explainer">
       <h3>🎬 Live Explainer: the AI teaches by drawing</h3>
       <div className="row tabs" role="tablist">
-        {([["topic", "Topic → course"], ["transcript", "Transcript → course"], ["quick", "Quick explain"]] as const).map(([m, label]) =>
+        {([["topic", "Topic → course"], ["transcript", "Transcript → course"], ["quick", "Quick explain"], ["code", "Explain my code"]] as const).map(([m, label]) =>
           <button key={m} role="tab" aria-selected={mode === m} className={mode === m ? "on" : ""} onClick={() => setMode(m)}>{label}</button>)}
       </div>
-      <form onSubmit={(e) => { e.preventDefault(); void (mode === "quick" ? start({ title: topic.trim(), goal: "", module: "" }) : start()); }}>
-        {mode === "transcript" ? <>
+      <form onSubmit={(e) => { e.preventDefault(); void (mode === "code" ? explainCode() : mode === "quick" ? start({ title: topic.trim(), goal: "", module: "" }) : start()); }}>
+        {mode === "code" ? <>
+          <textarea className="mono" value={code} onChange={(e) => setCode(e.target.value)} rows={10} maxLength={12_000} spellCheck={false} aria-label="Your code"
+            placeholder={"Paste any code. Python is run for real in this browser and explained line by line with the real values.\n\nscores = [72, 88, 95]\ntotal = 0\nfor s in scores:\n    total += s\nprint(total / len(scores))"} />
+          <details className="small"><summary>Input for the program (if it calls input())</summary>
+            <textarea className="mono" value={stdin} onChange={(e) => setStdin(e.target.value)} rows={3} maxLength={4000} aria-label="Program input" placeholder="One line per input() call" /></details>
+        </> : mode === "transcript" ? <>
           <textarea value={text} onChange={(e) => setText(e.target.value)} rows={6} maxLength={120_000} aria-label="Lecture transcript"
             placeholder="Paste a lecture transcript in any language, or open a .txt / .srt / .vtt file. It is translated into English, structured into a course, and taught part by part with drawings." />
           <p className="small muted">{text.length.toLocaleString()}/120,000 characters. Names of people in the room are replaced by roles.</p>
@@ -227,13 +246,15 @@ export function Explainer({ session, teacherKey, send, onQuiz, seed }:
           <select value={level} onChange={(e) => setLevel(e.target.value)} aria-label="Explainer level">
             <option value="beginner">Beginner (no background)</option><option value="intermediate">Intermediate</option><option value="advanced">Advanced</option>
           </select>
+          {mode === "code" && <select value={lang} onChange={(e) => setLang(e.target.value as typeof lang)} aria-label="Code language">
+            <option value="python">Python: run it for real, then explain</option><option value="other">Other language: AI walk-through (not run)</option></select>}
           {mode === "topic" && <select value={hours} onChange={(e) => setHours(Number(e.target.value))} aria-label="Course length">
             {[0.25, 0.5, 1, 2, 3, 4].map((h) => <option key={h} value={h}>{h < 1 ? `${h * 60} minutes` : `${h} hour${h > 1 ? "s" : ""}`}</option>)}
           </select>}
           <label className="small file">📂 Open file<input type="file" accept=".txt,.srt,.vtt,.md,.json" onChange={(e) => { const f = e.target.files?.[0]; if (f) open(f); e.target.value = ""; }} /></label>
           <span className="grow" />
-          <button className="primary" disabled={!!busy || (mode === "transcript" ? text.trim().length < 40 : topic.trim().length < 2)}>
-            {busy || (mode === "quick" ? "Explain it" : mode === "transcript" ? "Translate & build course" : "Plan the course")}</button>
+          <button className="primary" disabled={!!busy || (mode === "code" ? code.trim().length < 3 : mode === "transcript" ? text.trim().length < 40 : topic.trim().length < 2)}>
+            {busy || (mode === "code" ? (lang === "python" ? "▶ Run & explain" : "Explain it") : mode === "quick" ? "Explain it" : mode === "transcript" ? "Translate & build course" : "Plan the course")}</button>
         </div>
       </form>
       {error && <p className="error small">{error}</p>}
@@ -259,32 +280,44 @@ export function Explainer({ session, teacherKey, send, onQuiz, seed }:
           <div className="english">{course.paragraphs.map((p, i) => <p key={i}><span className="muted">P{i + 1}</span> {p}</p>)}</div></details>}
 
         <div ref={stage} className="explain-stage">
+          {course.parts.length > 1 && <div className="course-progress" title={`Part ${part + 1} of ${course.parts.length}`}><div style={{ width: `${((part + (scene ? (at + 1) / scene.steps.length : 0)) / course.parts.length) * 100}%` }} /></div>}
           {detour && <p className="small notice">❓ {detour.q}{detour.scene ? "" : " · drawing the answer…"}</p>}
-          {scene ? <div className={`views ${view}`}>
-            {view !== "3d" && <SketchStage scene={scene} step={at} show3d={threeD && !model3d && view === "2d"} caption={false} />}
-            {view !== "2d" && threeD && (model3d ? <Model3DView model={model3d} step={at} onAsk={(q) => void ask(q)} />
-              : <div className="sketch-wait model-wait">{mslot && typeof mslot === "object" && "error" in mslot
-                ? <p className="error small">{mslot.error} <button onClick={() => { masked.current.delete(mkey); fetchModel(mkey, scene, detour?.q); }}>Try 3D again</button></p>
-                : <p className="muted">🧊 Building the 3D model…</p>}</div>)}
+          {scene ? <div className={`player${scene.code ? " code-walk" : ""}`}>
+            <LessonCard scene={scene} step={at} where={detour ? "Your question" : `Part ${part + 1}${course.parts[part].module ? ` · ${course.parts[part].module}` : ""}`} />
+            <div className="visual">
+              {!scene.code && <div className="seg" role="group" aria-label="View">
+                {([["both", "✏️ + 🧊"], ["2d", "✏️ Drawing"], ["3d", "🧊 3D model"]] as const).map(([v, l]) =>
+                  <button key={v} className={view === v ? "on" : ""} aria-pressed={view === v} onClick={() => setView(v)}>{l}</button>)}
+              </div>}
+              <div className={`views ${view}`}>
+                {(view !== "3d" || scene.code) && <SketchStage scene={scene} step={at} show3d={threeD && !model3d && view === "2d"} caption={false} />}
+                {view !== "2d" && threeD && !scene.code && (model3d ? <Model3DView model={model3d} step={at} onAsk={(q) => void ask(q)} />
+                  : <div className="sketch-wait model-wait">{mslot && typeof mslot === "object" && "error" in mslot
+                    ? <p className="error small">{mslot.error} <button onClick={() => { masked.current.delete(mkey); fetchModel(mkey, scene, detour?.q); }}>Try 3D again</button></p>
+                    : <p className="muted">🧊 Building the 3D model…</p>}</div>)}
+              </div>
+            </div>
           </div> : <div className="sketch-wait">{slot && typeof slot === "object" && "error" in slot
               ? <p className="error">{slot.error}{(retries.current.get(part) ?? 0) <= 3 ? " Retrying in 20 s…" : ""} <button onClick={() => { retries.current.delete(part); fetchPart(part); }}>Try again now</button></p>
               : <p className="muted">✏️ Drawing part {part + 1}: {course.parts[part].title}…</p>}</div>}
-          {scene && <p className="say-caption" aria-live="polite">{scene.steps[at].say}</p>}
+          <div className="player-nav">
+            <button onClick={prev} aria-label="Previous step">← Back</button>
+            <span className="dots" aria-hidden="true">{scene?.steps.map((_, i) => <i key={i} className={i < at ? "done" : i === at ? "now" : ""} />)}</span>
+            <span className="small">{scene ? `${at + 1} / ${scene.steps.length}` : ""} · part {part + 1}/{course.parts.length}</span>
+            <span className="grow" />
+            <button className="play" onClick={() => setPlaying(!playing)} disabled={!scene && !playing}>{playing ? "⏸ Pause" : "▶ Play"}</button>
+            <button className="primary" onClick={next} disabled={!scene} aria-label="Next step">Next →</button>
+          </div>
         </div>
-        <div className="row controls">
-          <button onClick={prev} aria-label="Previous step">⏮</button>
-          <button className="primary" onClick={() => setPlaying(!playing)} disabled={!scene && !playing}>{playing ? "⏸ Pause" : "▶ Play"}</button>
-          <button onClick={next} disabled={!scene} aria-label="Next step">⏭</button>
-          <span className="small">{scene ? `Step ${at + 1}/${scene.steps.length}` : ""} · part {part + 1}/{course.parts.length}</span>
-          <span className="grow" />
+        <div className="row controls small">
           <select value={voice} onChange={(e) => setVoice(e.target.value)} aria-label="Voice"><option value="">Default voice</option>
             {voices.map((v) => <option key={v.name} value={v.name}>{v.name}</option>)}</select>
           <select value={rate} onChange={(e) => setRate(Number(e.target.value))} aria-label="Speed">{[0.8, 0.9, 1, 1.1, 1.25].map((r) => <option key={r} value={r}>{r}×</option>)}</select>
           <label className="small"><input type="checkbox" checked={mute} onChange={(e) => setMute(e.target.checked)} /> Mute</label>
-          <select value={view} onChange={(e) => setView(e.target.value as typeof view)} aria-label="View"><option value="both">2D + 3D</option><option value="2d">2D drawing</option><option value="3d">3D model</option></select>
           <label className="small" title="Build a 3D model for every part (one more AI call per part, saved for reuse)"><input type="checkbox" checked={threeD} onChange={(e) => setThreeD(e.target.checked)} /> 3D</label>
           <label className="small"><input type="checkbox" checked={onScreens} onChange={(e) => setOnScreens(e.target.checked)} /> Show on students' screens</label>
-          <button onClick={() => stage.current?.requestFullscreen?.()} aria-label="Full screen">⛶</button>
+          <span className="grow" />
+          <button onClick={() => stage.current?.requestFullscreen?.()} aria-label="Full screen">⛶ Full screen</button>
         </div>
         {scene?.check && <div className="row small">Check: {scene.check.question}
           {onQuiz && <button onClick={() => onQuiz(scene.check!)}>❓ Ask the class</button>}</div>}

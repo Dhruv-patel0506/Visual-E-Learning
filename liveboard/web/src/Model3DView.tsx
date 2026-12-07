@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Model3D, Part3D } from "../../shared/model3d.ts";
 import type { Engine3D } from "./engine3d.ts";
+import { download } from "./saveBoard.ts";
 
 export function Model3DView({ model, step, onAsk }: { model: Model3D; step: number; onAsk?(q: string): void }) {
   const canvas = useRef<HTMLCanvasElement>(null), tags = useRef<HTMLDivElement>(null), eng = useRef<Engine3D | null>(null);
@@ -39,6 +40,7 @@ export function Model3DView({ model, step, onAsk }: { model: Model3D; step: numb
         <select value={labels} onChange={(e) => setLabels(e.target.value as typeof labels)} aria-label="Labels">
           <option value="auto">Labels: narrated</option><option value="all">Labels: all</option><option value="off">Labels: off</option></select>
         <button onClick={() => eng.current?.resetView()}>⟲ View</button>
+        <button title="Save this view as a 3840×2160 (4K) PNG" onClick={() => void eng.current?.snapshot().then((b) => b && download(b, `${model.title.replace(/[^\w-]+/g, "-").toLowerCase()}-4k.png`))}>📷 4K</button>
         <span className="muted">Drag to turn · scroll to zoom · click a part</span>
       </div>
       {picked && <div className="small notice part-info"><strong>{picked.label ?? picked.id}</strong>{picked.info ? `: ${picked.info}` : ""}

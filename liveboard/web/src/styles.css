@@ -85,8 +85,6 @@ canvas.ink { pointer-events: none; } canvas.ink.drawing { pointer-events: auto; 
 .flowmap button { width: 100%; text-align: left; font-size: .8rem; padding: .25rem .45rem; } .flowmap button.on { background: var(--accent); color: #fff; border-color: var(--accent); }
 table.concepts { border-collapse: collapse; width: 100%; } table.concepts td, table.concepts th { border: 1px solid var(--line); padding: .25rem .4rem; text-align: left; vertical-align: top; }
 .english { max-height: 16rem; overflow: auto; }
-.explain-stage { background: var(--panel); border-radius: 12px; } .explain-stage:fullscreen { display: grid; place-items: center; padding: 1rem; overflow: auto; }
-.explain-stage:fullscreen .sketch-stage { width: min(100%, 160vh); }
 .sketch-wait { aspect-ratio: 5 / 3; display: grid; place-items: center; border: 1px dashed var(--line); border-radius: 12px; }
 .sketch-stage { margin: .5rem 0; }
 .sketch-3d { height: clamp(220px, 32vw, 360px); margin-top: .5rem; background: #0f172a; border-radius: 12px; }
@@ -103,14 +101,13 @@ svg.sketch .el.focus { filter: drop-shadow(0 0 6px #f59e0b) drop-shadow(0 0 2px 
 @keyframes sk-flow { to { stroke-dashoffset: -22; } }
 @keyframes sk-pulse { 50% { opacity: .75; } }
 @media (prefers-reduced-motion: reduce) { svg.sketch .el.new .ink, svg.sketch .el.new text, svg.sketch .el.new .fade, svg.sketch .flow, svg.sketch .el.focus { animation: none; stroke-dashoffset: 0; opacity: 1; } }
-.say-caption, .sketch-stage .caption { margin: .4rem 0 0; padding: .55rem .8rem; border-radius: 10px; background: #111827; color: #f9fafb; font-size: 1.05rem; line-height: 1.45; }
+.sketch-stage .caption { margin: .4rem 0 0; padding: .55rem .8rem; border-radius: 10px; background: #111827; color: #f9fafb; font-size: 1.05rem; line-height: 1.45; }
 .trace { display: flex; flex-wrap: wrap; gap: .8rem; align-items: flex-start; margin-top: .4rem; }
 .trace table { border-collapse: collapse; } .trace td, .trace th { border: 1px solid var(--line); padding: .15rem .5rem; text-align: left; }
 .trace pre { margin: 0; padding: .4rem .6rem; background: #111827; color: #e5e7eb; border-radius: 8px; min-width: 10rem; }
 
 /* 3D engine */
-.views.both { display: grid; gap: .6rem; } @media (min-width: 1100px) { .views.both { grid-template-columns: 1fr 1fr; align-items: start; } }
-.explain-stage:fullscreen .views.both { grid-template-columns: 1fr 1fr; width: 100%; }
+.views { display: grid; gap: .6rem; }
 .model3d-stage { position: relative; aspect-ratio: 5 / 3; border-radius: 12px; overflow: hidden; background: #0f172a; margin-top: .5rem; }
 .model3d-stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: grab; }
 .tags3d { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
@@ -122,3 +119,49 @@ svg.sketch .el.focus { filter: drop-shadow(0 0 6px #f59e0b) drop-shadow(0 0 2px 
 .model3d-bar button, .model3d-bar select { padding: .2rem .5rem; } .model3d-bar label { display: inline-flex; align-items: center; gap: .25rem; } .model3d-bar input[type=range] { width: 6rem; vertical-align: middle; }
 .model-wait { background: #0f172a; color: #cbd5e1; margin-top: .5rem; }
 .part-info { display: flex; gap: .6rem; align-items: center; flex-wrap: wrap; }
+
+/* Lesson player: the text card (left) beside the live visual (right), in the tutorial format, with a vivid theme */
+.explainer { --vivid: linear-gradient(135deg, #6366f1, #ec4899 55%, #f59e0b); }
+.explainer > h3 { background: var(--vivid); -webkit-background-clip: text; background-clip: text; color: transparent; font-size: 1.25rem; }
+.explainer .tabs button.on, .explainer button.primary { background: var(--vivid); border-color: transparent; color: #fff; font-weight: 600; }
+.explain-stage { border-radius: 16px; padding: .8rem; background: radial-gradient(1200px 400px at 0 0, #6366f114, transparent), radial-gradient(900px 400px at 100% 100%, #ec489914, transparent), var(--panel);
+  border: 1px solid var(--line); }
+.explain-stage:fullscreen { overflow: auto; padding: 1.2rem 2rem; background-color: var(--bg); }
+.course-progress { height: 6px; border-radius: 99px; background: var(--line); overflow: hidden; margin-bottom: .7rem; }
+.course-progress div { height: 100%; background: var(--vivid); transition: width .6s ease; }
+.player { display: grid; gap: 1rem; align-items: start; }
+@media (min-width: 1000px) { .player { grid-template-columns: minmax(300px, 2fr) minmax(0, 3fr); } }
+.student .player { margin: 1rem 16px; }
+.lesson-card { --ph: #6366f1; background: var(--panel); border: 1px solid var(--line); border-top: 5px solid var(--ph); border-radius: 14px; padding: 1.1rem 1.2rem;
+  box-shadow: 0 10px 30px -18px #0f172a55; animation: card-in .45s ease-out; }
+.lesson-card .eyebrow { margin: 0 0 .35rem; font-size: .72rem; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; color: var(--ph); }
+.lesson-card h2 { font-size: clamp(1.3rem, 2.2vw, 1.75rem); margin: .35rem 0 .7rem; letter-spacing: -.01em; }
+.phase-chip { display: inline-block; font-size: .78rem; font-weight: 700; padding: .2rem .65rem; border-radius: 99px; color: #fff; background: var(--ph); }
+.key-idea { margin: 0 0 .8rem; padding: .7rem .9rem; border-left: 4px solid var(--ph); border-radius: 0 10px 10px 0; background: color-mix(in srgb, var(--ph) 12%, transparent); font-weight: 600; }
+.lesson-card .say { font-size: 1.07rem; line-height: 1.6; margin: 0 0 .7rem; }
+.lesson-card ul { margin: 0 0 .8rem; padding-left: 1.2rem; } .lesson-card li { margin: .25rem 0; } .lesson-card li::marker { color: var(--ph); }
+.real-world { margin: 0 0 .8rem; padding: .65rem .85rem; border-radius: 10px; background: color-mix(in srgb, #14b8a6 13%, transparent); border: 1px solid color-mix(in srgb, #14b8a6 40%, transparent); }
+.class-q { padding: .6rem .85rem; border-radius: 10px; background: color-mix(in srgb, #22c55e 12%, transparent); border: 1px solid color-mix(in srgb, #22c55e 45%, transparent); }
+.class-q summary { cursor: pointer; } .class-q p { margin: .5rem 0 0; font-weight: 600; }
+.phase-why { --ph: #f43f5e; } .phase-what { --ph: #3b82f6; } .phase-how { --ph: #8b5cf6; } .phase-example { --ph: #0d9488; }
+.phase-code { --ph: #d97706; } .phase-inside { --ph: #db2777; } .phase-mistake { --ph: #dc2626; } .phase-recap { --ph: #16a34a; }
+.visual { min-width: 0; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 99px; padding: 3px; gap: 2px; background: var(--panel); margin-bottom: .2rem; }
+.seg button { border: 0; border-radius: 99px; padding: .3rem .8rem; font-size: .85rem; background: transparent; }
+.seg button.on { background: var(--vivid, var(--accent)); color: #fff; }
+svg.sketch { box-shadow: 0 12px 30px -20px #0f172a88; }
+.player-nav { display: flex; align-items: center; gap: .7rem; flex-wrap: wrap; margin-top: .9rem; padding-top: .8rem; border-top: 1px solid var(--line); }
+.player-nav .dots { display: inline-flex; gap: 5px; flex-wrap: wrap; } .player-nav .dots i { width: 9px; height: 9px; border-radius: 50%; background: var(--line); }
+.player-nav .dots i.done { background: #a5b4fc; } .player-nav .dots i.now { background: #ec4899; transform: scale(1.35); }
+.player-nav .play { font-weight: 600; }
+@keyframes card-in { from { opacity: 0; transform: translateY(6px); } }
+@media (prefers-reduced-motion: reduce) { .lesson-card { animation: none; } }
+.code-panel { counter-reset: ln; list-style: none; margin: .5rem 0 0; padding: .6rem 0; max-height: min(60vh, 34rem); overflow: auto; position: relative;
+  background: #0b1020; color: #e2e8f0; border-radius: 14px; font-size: .92rem; line-height: 1.55; box-shadow: 0 12px 30px -20px #0f172a; border: 1px solid #1e293b; }
+.code-panel li { counter-increment: ln; white-space: pre; padding: 0 1rem 0 3.4rem; position: relative; }
+.code-panel li::before { content: counter(ln); position: absolute; left: 0; width: 2.6rem; text-align: right; color: #64748b; }
+.code-panel li.now { background: linear-gradient(90deg, #f59e0b40, #f59e0b10); box-shadow: inset 4px 0 #f59e0b; color: #fff; }
+.code-panel, .explainer textarea.mono { font-family: ui-monospace, "Cascadia Code", Menlo, Consolas, monospace; }
+.sketch-stage { position: relative; } .sketch-stage .snap { position: absolute; right: 8px; top: 8px; padding: .15rem .5rem; opacity: .65; background: #fff; }
+.sketch-stage .snap:hover { opacity: 1; }
+.lesson-card code { font-family: ui-monospace, "Cascadia Code", Menlo, Consolas, monospace; font-size: .9em; padding: .05rem .3rem; border-radius: 5px; background: color-mix(in srgb, var(--ph) 14%, transparent); }

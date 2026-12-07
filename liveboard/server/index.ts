@@ -5,7 +5,7 @@ import { extname, join, normalize, resolve } from "node:path";
 import { WebSocketServer, type WebSocket } from "ws";
 import { config } from "./config.ts";
 import { OverlayMaker, parseOverlayRequest } from "./overlay.ts";
-import { Explainer, MAX_TRANSCRIPT, parseModelRequest, parsePlanRequest, parseSceneRequest } from "./explainer.ts";
+import { Explainer, MAX_TRANSCRIPT, parseCodeRequest, parseModelRequest, parsePlanRequest, parseSceneRequest } from "./explainer.ts";
 import { FileStore, dbStore } from "./store.ts";
 import { LEVELS } from "./lessons.ts";
 import { generateLesson, parseLessonRequest, savedLessonProblem } from "./lessons.ts";
@@ -31,6 +31,9 @@ const labs = await loadLabs(), sandbox = new SqlSandbox(config.sandboxConcurrenc
 const stt = new SpeechToText(config.stt);
 const DIST = resolve(import.meta.dirname, "..", "dist");
 const NOTEBOOKS = resolve(import.meta.dirname, "..", "courses", "notebooks");
+// Python in the browser ("Explain my code"): Pyodide's core files, served from the pinned npm package, nothing else.
+const PYODIDE = resolve(import.meta.dirname, "..", "node_modules", "pyodide");
+const PYODIDE_FILE = /^\/pyodide\/0\.29\.5\/(pyodide\.mjs|pyodide\.asm\.js|pyodide\.asm\.wasm|python_stdlib\.zip|pyodide-lock\.json)$/;
 // Only notebooks listed in the generated index are served, so the URL can never reach any other file.
 const NOTEBOOK_INDEX: Record<string, string[]> = existsSync(join(NOTEBOOKS, "index.json")) ? JSON.parse(readFileSync(join(NOTEBOOKS, "index.json"), "utf8")) : {};
 
@@ -74,7 +77,8 @@ async function jsonBody(req: IncomingMessage, max = 64_000): Promise<Record<stri
 }
 /** The checks every AI request passes: a provider is up, the per-session cap, the institution's quota. */
 async function aiGate(s: Session, capped: string | false): Promise<{ status: number; error: string } | null> {
-  if (!router.anyAvailable) return { status: 503, error: "No AI provider is configured or available. Set GEMINI_API_KEY (or ANTHROPIC_API_KEY) in .env." };
+  const down = router.whyUnavailable();
+  if (down) return { status: 503, error: down };
   if (capped) return { status: 429, error: capped };
   const denied = meter && s.institutionId ? await meter.deny(s) : "";
   return denied ? { status: 402, error: denied } : null;
@@ -82,7 +86,8 @@ async function aiGate(s: Session, capped: string | false): Promise<{ status: num
 const teacherOnly = (s: Session, req: IncomingMessage) => sessions.isTeacher(s, req.headers["x-teacher-key"]);
 
 const MIME: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml",
-  ".json": "application/json", ".png": "image/png", ".ico": "image/x-icon", ".woff2": "font/woff2", ".txt": "text/plain" };
+  ".json": "application/json", ".png": "image/png", ".ico": "image/x-icon", ".woff2": "font/woff2", ".txt": "text/plain",
+  ".mjs": "text/javascript", ".wasm": "application/wasm", ".zip": "application/zip" };
 function serveStatic(req: IncomingMessage, res: ServerResponse, path: string) {
   if (!existsSync(DIST)) return json(res, 404, { error: "Frontend not built. Run: npm run build (or use npm run dev)." });
   let file = normalize(join(DIST, decodeURIComponent(path)));
@@ -104,6 +109,11 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     res.writeHead(200, { "content-type": "application/x-ipynb+json", "content-disposition": `attachment; filename="${nb[2]}.ipynb"`,
       "cache-control": "no-cache", ...SECURITY_HEADERS });
     return void createReadStream(join(NOTEBOOKS, nb[1], `${nb[2]}.ipynb`)).pipe(res);
+  }
+  const py = path.match(PYODIDE_FILE);
+  if (py && existsSync(join(PYODIDE, py[1]))) {
+    res.writeHead(200, { "content-type": MIME[extname(py[1])], "cache-control": "public, max-age=31536000, immutable", ...SECURITY_HEADERS });
+    return void createReadStream(join(PYODIDE, py[1])).pipe(res);
   }
   if (!path.startsWith("/api/")) return serveStatic(req, res, path);
   // Generous: a whole school may share one IP.
@@ -180,16 +190,14 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       if (typeof r === "string") return json(res, 400, { error: r });
       const hit = overlays.cached(r);
       if (hit) return json(res, 200, hit);
-      if (!router.anyAvailable) return json(res, 503, { error: "No AI provider is configured or available. Set GEMINI_API_KEY (or ANTHROPIC_API_KEY) in .env." });
-      if ((s.overlays ?? 0) >= config.overlaysPerSession) return json(res, 429, { error: `This lesson already made ${config.overlaysPerSession} 3D overlays.` });
-      const denied = meter && s.institutionId ? await meter.deny(s) : "";
-      if (denied) return json(res, 402, { error: denied });
+      const stop = await aiGate(s, (s.overlays ?? 0) >= config.overlaysPerSession && `This lesson already made ${config.overlaysPerSession} 3D overlays.`);
+      if (stop) return json(res, stop.status, { error: stop.error });
       s.overlays = (s.overlays ?? 0) + 1; s.aiCalls++;
       try {
         const out = await overlays.make(router, r);
         if (s.institutionId) meter?.record(s, "board", { provider: out.provider, tokensIn: out.tokensIn, tokensOut: out.tokensOut });
         return json(res, 200, out);
-      } catch (e) { console.error("overlay failed:", (e as Error).message); return json(res, 502, { error: "The AI could not make a usable 3D overlay. Try again." }); }
+      } catch (e) { console.error("overlay failed:", (e as Error).message); return json(res, 502, { error: router.whyUnavailable() || "The AI could not make a usable 3D overlay. Try again." }); }
     }
     if (action === "/explain" && req.method === "POST") { // Live Explainer: one narrated, animated part
       const r = parseSceneRequest(await jsonBody(req, 64_000));
@@ -203,7 +211,19 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
         const out = await explainer.scene(router, r);
         if (s.institutionId) meter?.record(s, "board", { provider: out.provider, tokensIn: out.tokensIn, tokensOut: out.tokensOut });
         return json(res, 200, { scene: out.scene, provider: out.provider, model: out.model, cached: false });
-      } catch (e) { console.error("explainer scene failed:", (e as Error).message); return json(res, 502, { error: "The AI could not draw this part. Try again." }); }
+      } catch (e) { console.error("explainer scene failed:", (e as Error).message); return json(res, 502, { error: router.whyUnavailable() || "The AI could not draw this part. Try again." }); }
+    }
+    if (action === "/codewalk" && req.method === "POST") { // "Explain my code": narrate a real run of the learner's program
+      const r = parseCodeRequest(await jsonBody(req, 400_000));
+      if (typeof r === "string") return json(res, 400, { error: r });
+      const stop = await aiGate(s, (s.scenes ?? 0) >= config.scenesPerSession && `This lesson already made ${config.scenesPerSession} explainer parts.`);
+      if (stop) return json(res, stop.status, { error: stop.error });
+      s.scenes = (s.scenes ?? 0) + 1; s.aiCalls++;
+      try {
+        const out = await explainer.codeWalk(router, r);
+        if (!out.cached && s.institutionId) meter?.record(s, "board", { provider: out.provider, tokensIn: out.tokensIn, tokensOut: out.tokensOut });
+        return json(res, 200, { scene: out.scene, provider: out.provider, cached: out.cached });
+      } catch (e) { console.error("code walk failed:", (e as Error).message); return json(res, 502, { error: router.whyUnavailable() || "The AI could not explain this code. Try again." }); }
     }
     if (action === "/model" && req.method === "POST") { // the 3D engine's model for a part, built on the spot (or reused)
       const r = parseModelRequest(await jsonBody(req, 64_000));
@@ -217,7 +237,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
         const out = await explainer.model(router, r);
         if (s.institutionId) meter?.record(s, "board", { provider: out.provider, tokensIn: out.tokensIn, tokensOut: out.tokensOut });
         return json(res, 200, { model3d: out.model3d, provider: out.provider, model: out.model, cached: false });
-      } catch (e) { console.error("3D model failed:", (e as Error).message); return json(res, 502, { error: "The AI could not build a usable 3D model. Try again." }); }
+      } catch (e) { console.error("3D model failed:", (e as Error).message); return json(res, 502, { error: router.whyUnavailable() || "The AI could not build a usable 3D model. Try again." }); }
     }
     if ((action === "/plan" || action === "/transcript") && req.method === "POST") { // a course plan from a topic or a lecture transcript
       const b = await jsonBody(req, action === "/plan" ? 16_000 : MAX_TRANSCRIPT * 4);
@@ -233,7 +253,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
         const { tokensIn, tokensOut, ...out } = plan ? await explainer.plan(router, plan) : await explainer.transcript(router, text, level);
         if (s.institutionId) meter?.record(s, "lesson", { provider: out.provider, tokensIn, tokensOut });
         return json(res, 200, out);
-      } catch (e) { console.error(`explainer ${action} failed:`, (e as Error).message); return json(res, 502, { error: "The AI could not build the course plan. Try again." }); }
+      } catch (e) { console.error(`explainer ${action} failed:`, (e as Error).message); return json(res, 502, { error: router.whyUnavailable() || "The AI could not build the course plan. Try again." }); }
     }
     if (action === "/library") { // the institution's shared lessons (institutions mode only)
       const inst = s.institutionId;

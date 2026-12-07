@@ -160,6 +160,16 @@ export class Router {
 
   get anyAvailable(): boolean { return this.providers.some((p) => !this.unavailable(p)); }
 
+  /** Why no provider can take a request right now ("" when one can), in words a teacher can act on. */
+  whyUnavailable(): string {
+    if (this.anyAvailable) return "";
+    const live = this.providers.filter((p) => p.configured && this.health.get(p.name)!.enabled);
+    if (!live.length) return "No AI key is set on the server. Set GEMINI_API_KEY (or ANTHROPIC_API_KEY) in the server's environment.";
+    const waits = live.map((p) => this.health.get(p.name)!.cooldownUntil - this.now()).filter((ms) => ms > 0);
+    if (waits.length) return `The AI provider is busy right now (overloaded or rate-limited), not missing. Try again in ${Math.ceil(Math.min(...waits) / 1000)} s.`;
+    return "Today's AI budget on this server is used up. It resets at midnight UTC.";
+  }
+
   /** Calls providers in order until one returns output that `accept` approves (accept may throw bad_output). */
   async complete<T>(req: CompletionRequest, accept: (text: string) => T, timeoutMs: number): Promise<{ value: T; provider: string; model: string; completion: Completion }> {
     const attempts: AllProvidersFailed["attempts"] = [];
@@ -188,7 +198,7 @@ export class Router {
   private cooldownMs(e: ProviderError, failures: number): number {
     switch (e.kind) {
       case "rate_limit": return Math.min(600, e.retryAfterSec ?? 60) * 1000;      // respect Retry-After
-      case "transient": return Math.min(600_000, 15_000 * 2 ** Math.min(failures - 1, 6)); // 15 s, 30 s, … up to 10 min
+      case "transient": return 15_000 * 2 ** Math.min(failures - 1, 2);           // 15 s, 30 s, then 60 s: a live class can't wait longer
       case "auth": return 15 * 60_000;                                            // wrong key: don't hammer it
       case "bad_request": return 60_000;
       case "bad_output": return failures >= 3 ? 120_000 : 0;                       // one bad answer isn't an outage

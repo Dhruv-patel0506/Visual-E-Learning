@@ -35,7 +35,15 @@ function providers(): ProviderConfig[] {
       baseUrl: `https://api.cloudflare.com/client/v4/accounts/${env.CLOUDFLARE_ACCOUNT_ID ?? "missing"}/ai/v1`,
       dailyLimit: int("CLOUDFLARE_DAILY_LIMIT", 150), jsonMode: false },
   };
-  return list("AI_PROVIDERS", "gemini,anthropic,groq,openrouter,cloudflare").filter((n) => all[n]).map((n) => all[n]);
+  // When one Gemini model is overloaded (HTTP 503) the same key often still works on another model: each fallback is its
+  // own provider "gemini:<model>", with its own cooldown, tried right after the main one.
+  // They share the key, so they share its daily budget, and turning "gemini" off turns them off too.
+  const off = new Set(list("AI_DISABLED", "")), backups = list("GEMINI_FALLBACK_MODELS", "gemini-3.5-flash").filter((m) => m !== all.gemini.model);
+  const share = Math.max(1, Math.floor(all.gemini.dailyLimit / (backups.length + 1)));
+  if (backups.length) all.gemini.dailyLimit = share;
+  const geminiBackups = off.has("gemini") ? [] : backups.map((m) => ({ ...all.gemini, name: `gemini:${m}`, model: m, dailyLimit: share }));
+  return list("AI_PROVIDERS", "gemini,anthropic,groq,openrouter,cloudflare").filter((n) => all[n])
+    .flatMap((n) => (n === "gemini" ? [all.gemini, ...geminiBackups] : [all[n]]));
 }
 
 export const config = {

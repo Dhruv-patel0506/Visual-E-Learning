@@ -21,7 +21,7 @@ function curveOf(p: Part3D) { return p.path ? new THREE.CatmullRomCurve3(p.path.
 
 /** The meshes for one part, in its own space (centred on its position). */
 function build(p: Part3D, mat: () => THREE.MeshStandardMaterial): THREE.Object3D {
-  const mesh = (g: THREE.BufferGeometry) => new THREE.Mesh(g, mat());
+  const mesh = (g: THREE.BufferGeometry) => Object.assign(new THREE.Mesh(g, mat()), { castShadow: true, receiveShadow: true });
   const r = p.radius, h = p.height;
   switch (p.shape) {
     case "box": { const [w, hh, d] = p.size ?? [1, 1, 1]; return mesh(new THREE.BoxGeometry(w, hh, d)); }
@@ -83,12 +83,17 @@ export class Engine3D {
     this.canvas = canvas; this.labels = labels;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false, preserveDrawingBuffer: true });
     this.renderer.setPixelRatio(Math.min(2, devicePixelRatio)); this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.shadowMap.enabled = true; this.renderer.shadowMap.type = THREE.PCFSoftShadowMap; // soft contact shadows ground the model
     this.scene.background = new THREE.Color("#0f172a");
     // A soft studio for reflections: without it, metal surfaces render black.
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture; pmrem.dispose();
     this.scene.add(new THREE.HemisphereLight("#dbeafe", "#1e293b", 1.4));
     const sun = new THREE.DirectionalLight("#ffffff", 2.2); sun.position.set(6, 10, 8); this.scene.add(sun);
+    sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0005; sun.shadow.radius = 4;
+    Object.assign(sun.shadow.camera, { left: -12, right: 12, top: 12, bottom: -12, near: 1, far: 40 });
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(40, 40), new THREE.ShadowMaterial({ opacity: 0.35 }));
+    floor.rotation.x = -Math.PI / 2; floor.position.y = -4.99; floor.receiveShadow = true; this.scene.add(floor);
     const fill = new THREE.DirectionalLight("#93c5fd", 0.8); fill.position.set(-8, 3, -6); this.scene.add(fill);
     const grid = new THREE.GridHelper(24, 24, "#334155", "#1e293b"); grid.position.y = -5; this.scene.add(grid);
     this.scene.add(this.root);
@@ -258,5 +263,16 @@ export class Engine3D {
     this.tags.clear();
   }
 
+  /** A still of the current view at any resolution (default 4K UHD, 3840×2160) as PNG, for slides, print or posters. */
+  snapshot(width = 3840, height = 2160): Promise<Blob | null> {
+    const size = this.renderer.getSize(new THREE.Vector2()), ratio = this.renderer.getPixelRatio();
+    this.renderer.setPixelRatio(1); this.renderer.setSize(width, height, false);
+    this.camera.aspect = width / height; this.camera.updateProjectionMatrix();
+    this.renderer.render(this.scene, this.camera);
+    const done = new Promise<Blob | null>((ok) => this.canvas.toBlob(ok, "image/png"));
+    this.renderer.setPixelRatio(ratio); this.renderer.setSize(size.x, size.y, false);
+    this.camera.aspect = size.x / size.y; this.camera.updateProjectionMatrix();
+    return done;
+  }
   destroy() { cancelAnimationFrame(this.raf); this.clear(); this.controls.dispose(); this.renderer.dispose(); }
 }

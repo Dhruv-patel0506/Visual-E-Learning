@@ -5,7 +5,7 @@ import { SqlLab } from "../SqlLab.tsx";
 import { Overlay3D } from "../Overlay3D.tsx";
 import { InkLayer } from "../InkLayer.tsx";
 import { saveBoard } from "../saveBoard.ts";
-import { SketchStage } from "../Sketch.tsx";
+import { SketchStage, LessonCard } from "../Sketch.tsx";
 import { Model3DView } from "../Model3DView.tsx";
 
 export function Student({ id }: { id: string }) {
@@ -17,11 +17,13 @@ export function Student({ id }: { id: string }) {
         <strong>{live.info?.subject || "Live lesson"}</strong>
         <span className={`chip ${live.conn}`}>{live.info?.status === "ended" ? "lesson ended" : live.conn}</span>
       </header>
-      {live.explain && <div className={`views ${live.model3d ? "both" : "2d"}`}>
-        <SketchStage scene={live.explain.scene} step={live.explain.step} show3d={!live.model3d} caption={false} />
-        {live.model3d && <Model3DView model={live.model3d} step={live.explain.step} />}
+      {live.explain && <div className="player explain-stage">
+        <LessonCard scene={live.explain.scene} step={live.explain.step} where={live.explain.scene.title} />
+        <div className={`visual views ${live.model3d ? "both" : "2d"}`}>
+          <SketchStage scene={live.explain.scene} step={live.explain.step} show3d={!live.model3d} caption={false} />
+          {live.model3d && <Model3DView model={live.model3d} step={live.explain.step} />}
+        </div>
       </div>}
-      {live.explain && <p className="say-caption" aria-live="polite">{live.explain.scene.steps[live.explain.step]?.say}</p>}
       <Board scene={live.scene} event={live.event}>
         <Overlay3D overlay={live.overlay} />
         <InkLayer strokes={live.ink} />

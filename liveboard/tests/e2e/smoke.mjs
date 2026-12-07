@@ -145,10 +145,10 @@ try {
   await teacher.locator(".model3d .model3d-title", { hasText: "Heart in 3D" }).waitFor(); // the 3D engine built the saved model
   await teacher.waitForFunction(() => { const c = document.querySelector(".model3d canvas"); return !!c && c.width > 0; });
   await teacher.getByLabel("Show on students' screens").check();
-  await student.locator(".say-caption", { hasText: "Blood returns through the veins." }).waitFor();
+  await student.locator(".lesson-card .say", { hasText: "Blood returns through the veins." }).waitFor();
   await teacher.getByLabel("Next step").click();
   await student.locator("svg.sketch text", { hasText: "to the lungs" }).waitFor();
-  await student.locator(".say-caption", { hasText: "pumps it to the lungs" }).waitFor();
+  await student.locator(".lesson-card .say", { hasText: "pumps it to the lungs" }).waitFor();
   await student.locator(".model3d .model3d-title", { hasText: "Heart in 3D" }).waitFor();
   await student.locator(".tag3d.hl", { hasText: "Heart" }).waitFor(); // step 2 highlights the heart on the student's 3D view too
   if (shots) await student.screenshot({ path: `${shots}/student-explainer.png` });
@@ -160,7 +160,7 @@ try {
   await teacher.getByLabel("Course", { exact: true }).selectOption("sql");
   await teacher.getByLabel("Lesson", { exact: true }).selectOption("sq-2-1");
   await teacher.getByRole("button", { name: "🧊 3D overlay" }).click(); // premade beat: the AI makes it; no key here
-  await teacher.getByText(/No AI provider is configured/).waitFor();
+  await teacher.getByText(/No AI key is set/).waitFor();
   await teacher.getByRole("button", { name: "🧪 Open lab for class" }).click();
   await student.getByLabel("SQL query").waitFor();
   await student.getByRole("button", { name: /Run/ }).click();

@@ -82,5 +82,17 @@ model is trimmed to fit one 64 kB live message. Generated scenes and models are 
 `content_cache` or files) and re-validated on read, so repeats are free and "Prepare class" can build a course ahead.
 Server-side video rendering was not built: live 3D is interactive (turn, zoom, x-ray, click) and costs nothing to run.
 
+## D18 — "Explain my code" runs Python in the browser; the AI narrates, the run supplies the values
+Pyodide 0.29.5 (pinned npm package) runs the learner's Python in a Web Worker with a `sys.settrace` tracer: per line,
+the variables (repr, cut to 40 chars) and new output; 400 recorded lines, then the program finishes untraced; the
+page kills the worker after 15 s. The core files are served by our own server (`/pyodide/0.29.5/…`, an allow-list of
+five files), so a school network needs no CDN for plain Python; extra packages come from the Pyodide CDN on demand.
+Running on the learner's device costs us nothing and isolates nothing of ours. The trace goes to the server, the AI
+picks trace steps and writes the narration, and `shared/codewalk.ts` copies line, variables and output from the trace
+into the scene, discarding any the AI wrote. Rejected: server-side execution (sandboxing arbitrary code, cost) and
+AI-predicted values (wrong too often for teaching). Gemini overload: `GEMINI_FALLBACK_MODELS` (default
+gemini-3.5-flash) is tried with the same key, transient cooldowns stop at 60 s, and a busy provider is reported as
+busy with a retry time, not as a missing key.
+
 ## D5 — Vendored front-end libraries (Plotly 2.35.2, math.js 13.2.0, KaTeX 0.16.11)
 Lessons work offline and on static hosts, and no third-party CDN is involved at view time. Math expressions are evaluated with math.js `compile`, after a symbol allow-list check on both the server and the client.

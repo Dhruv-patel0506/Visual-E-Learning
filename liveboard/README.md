@@ -284,6 +284,21 @@ A narrated, animated whiteboard that teaches on its own, like a live explainer v
   and translated into English (chunks in parallel, usually seconds), names of people in the room become roles, and you
   get the English text, a key-concept table, and a course flow where each part is taught from its own paragraphs.
 - **Quick explain**: one topic or question, one part. "🎬 Explain live" on any premade course beat does the same.
+- **Explain my code**: paste any program. Python is **run for real in the browser** (Pyodide, CPython in WebAssembly:
+  no server, no files, no network; stopped after 15 s), every executed line is recorded with its variables and
+  output, and the AI narrates the real run: why the program exists, each line and the reason it is written that way,
+  loops with their real values, errors and how to fix them. The line, variables and output on screen always come
+  from the run, never from the AI. Programs that call `input()` take their input from a box. `import numpy` /
+  `pandas` loads the package from the Pyodide CDN (cdn.jsdelivr.net) on first use. Other languages get an AI
+  walk-through, marked as not run.
+
+**The player.** Each step shows a lesson card beside the visual, in the format of a good tutorial: where you are
+(part · step x of N), a heading, a coloured phase (why it matters, what it is, how it works, worked example, code,
+under the hood, common mistake, recap), the key idea, the narration, bullets, a **real-world case** (where this is
+used and why it was invented) and a question for the class with the answer behind a click. A progress bar runs across
+the course; Back / Play / Next and step dots sit below. Drawings can hold **live charts**: real data points, formula
+curves, and a line that learns the points by gradient descent while the class watches the cost fall (computed in the
+browser; click to replay). **📷 4K** saves the drawing (3840×2304) or the 3D view (3840×2160) as a PNG.
 
 Each part is a scene: 6-14 narrated steps and a drawing that builds up with them: freehand outlines of the real thing
 (an aircraft, a heart and its vessels), animated flow lines (air, blood, data), tables, NumPy-style arrays, and, for
