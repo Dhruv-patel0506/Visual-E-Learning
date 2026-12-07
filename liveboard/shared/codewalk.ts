@@ -17,12 +17,13 @@ export const CodeRunSchema = z.object({
 export type CodeRun = z.infer<typeof CodeRunSchema>;
 
 /** The trace as the AI reads it: one line per executed step, only the variables that changed. */
-export function traceText(run: CodeRun): string {
+export function traceText(run: CodeRun, code: string[] = []): string {
   let prev: Record<string, string> = {};
   return run.steps.map((s, i) => {
     const changed = Object.entries(s.vars).filter(([k, v]) => prev[k] !== v).map(([k, v]) => `${k}=${v}`);
     prev = s.vars;
-    return `#${i} line ${s.line} in ${s.fn}${changed.length ? ` | ${changed.join(", ")}` : ""}${s.out ? ` | printed: ${JSON.stringify(s.out.slice(0, 120))}` : ""}`;
+    if (s.fn === "<end>") return `#${i} program finished${changed.length ? ` | ${changed.join(", ")}` : ""}${s.out ? ` | printed: ${JSON.stringify(s.out.slice(0, 120))}` : ""}`;
+    return `#${i} about to run line ${s.line}: ${(code[s.line - 1] ?? "").trim().slice(0, 70)}  (in ${s.fn})${changed.length ? ` | values now: ${changed.join(", ")}` : ""}${s.out ? ` | printed: ${JSON.stringify(s.out.slice(0, 120))}` : ""}`;
   }).join("\n") + (run.error ? `\nERROR ${run.error.type} on line ${run.error.line ?? "?"}: ${run.error.message}` : "") + (run.truncated ? "\n(trace stopped recording here; the program went on)" : "");
 }
 

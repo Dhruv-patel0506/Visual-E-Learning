@@ -94,5 +94,17 @@ AI-predicted values (wrong too often for teaching). Gemini overload: `GEMINI_FAL
 gemini-3.5-flash) is tried with the same key, transient cooldowns stop at 60 s, and a busy provider is reported as
 busy with a retry time, not as a missing key.
 
+## D19 — Course Mat, deep code labs, particle 3D; no video-generation service in the live path
+The teacher page is split into three modes. The Course Mat composes premade lessons (by reference; loaded from the
+library when taught) plus AI-drafted topics into one course for the existing lesson player, so no new content
+format was needed. Deep code labs reuse the browser Python runner and the code walk: write -> run -> fix from the
+real error (max 2) -> narrate the real run; "Better code" improves the lab's program and runs it again. AI-written
+programs run only inside the Pyodide worker (no access to the page, its storage or the teacher key; killed after
+15 s). 3D realism comes from bloom post-processing, particle clouds, expand/orbit animations and backdrops, all
+rendered on the device in real time. Video-generation services (e.g. Higgsfield via its MCP server or API) produce
+flat clips asynchronously and charge credits per clip; they cannot be turned, zoomed or x-rayed and do not answer a
+question within the live flow, so they are not in the live path. They could be added later as optional "cinematic
+clips" made during "Prepare class" and saved like scenes.
+
 ## D5 — Vendored front-end libraries (Plotly 2.35.2, math.js 13.2.0, KaTeX 0.16.11)
 Lessons work offline and on static hosts, and no third-party CDN is involved at view time. Math expressions are evaluated with math.js `compile`, after a symbol allow-list check on both the server and the client.

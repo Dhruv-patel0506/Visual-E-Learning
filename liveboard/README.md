@@ -273,6 +273,17 @@ examples/ ready-made scene plans
   frame and the ink, plus a JSON file with the same data). **💾 Save** does it any time; students have the same button.
 - **🔊 Read aloud** reads the beat's talking points with the device's own voice (speech synthesis; nothing is sent).
 
+## Three teaching modes
+
+The teacher page opens with three modes: **🧩 Course Mat**, **🎬 Live Tutor** (the Live Explainer below) and
+**🖊 Live Board** (voice-driven board, premade courses, whiteboard, labs, quizzes, Workbench).
+
+**Course Mat**, for teachers who want to teach rather than write content: every lesson of the course library is a
+card. Drag cards onto the mat (or tap +), drag them into any order (or use ↑ ↓), and add your own topics, which the
+AI drafts as full lessons when you confirm. "✓ Confirm the flow" lays the flow out with everything inside each
+lesson: talking points, the code with its notes and real outputs, tables, diagrams and quiz questions. "▶ Teach this
+flow" opens it in the lesson player (students see each beat's visual). The mat is kept in the browser.
+
 ## Live Explainer: the AI teaches by drawing
 
 A narrated, animated whiteboard that teaches on its own, like a live explainer video (Teacher page, "🎬 Live Explainer").
@@ -291,6 +302,19 @@ A narrated, animated whiteboard that teaches on its own, like a live explainer v
   from the run, never from the AI. Programs that call `input()` take their input from a box. `import numpy` /
   `pandas` loads the package from the Pyodide CDN (cdn.jsdelivr.net) on first use. Other languages get an AI
   walk-through, marked as not run.
+
+**Deep courses and code labs.** "Deep" (on by default) plans about 15 minutes per numbered point (1.1, 1.2, …) and
+teaches each one like a university tutorial (16-20 steps: history and the problem it solves, intuition, definition,
+every formula term by term, a worked example with every number, edge cases, professional use, mistakes). With "Code
+labs" (on for programming topics) every point also gets **🧪 Lab**: the AI writes a program for the point, it runs for
+real in the browser, a failed run goes back to the AI with the real error to fix (up to twice), and the real run is
+walked line by line; and **🚀 Better code**: the AI rewrites the lab's program as a professional would, it runs again,
+and the narration explains what changed and why it is better.
+
+**Realistic 3D.** Hot and glowing things bloom like a camera sees them, and natural phenomena are built from particle
+clouds (thousands of glowing points: stars, ejecta, nebulae, galaxies, fire, plasma, sprays) with "expand" blasts and
+shock waves, "orbit" motion and a space backdrop with stars. A supernova is a layered star, a core collapse, an
+expanding shock wave and ejecta, and a glowing nebula around a neutron star.
 
 **The player.** Each step shows a lesson card beside the visual, in the format of a good tutorial: where you are
 (part · step x of N), a heading, a coloured phase (why it matters, what it is, how it works, worked example, code,

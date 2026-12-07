@@ -16,6 +16,7 @@ import { TeacherQuiz } from "../Quiz.tsx";
 import { DRAG_TYPE, WordBank, useWordBank } from "../WordBank.tsx";
 import { Explainer, type ExplainSeed } from "../Explainer.tsx";
 import { MY_COURSE, Workbench, loadMyLessons, myCourse } from "../Workbench.tsx";
+import { CourseMat, MY_FLOW, loadFlowCourse } from "../CourseMat.tsx";
 import { browserSpeechSupported, startBrowserSpeech, startServerSpeech, type Capture, type Engine } from "../speech.ts";
 
 const HASH = new URLSearchParams(location.hash.slice(1));
@@ -37,6 +38,7 @@ function useCourseNav(id: string) {
   const [course, setCourse] = useState<Course | null>(null);
   useEffect(() => {
     if (place?.course === MY_COURSE) setCourse(myCourse(loadMyLessons())); // re-read: the Workbench may have just saved one
+    else if (place?.course === MY_FLOW) void loadFlowCourse().then(setCourse);
     else if (place?.course) loadCourse(place.course).then(setCourse); else setCourse(null);
   }, [place?.course, place?.lesson]);
   useEffect(() => { try { sessionStorage.setItem(placeKey(id), JSON.stringify(place)); } catch { /* ignore */ } }, [id, place]);
@@ -45,7 +47,15 @@ function useCourseNav(id: string) {
 }
 const mmss = (ms: number) => { const s = Math.max(0, Math.round(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
 
+type Mode = "mat" | "tutor" | "board";
+const MODES: [Mode, string, string][] = [["mat", "🧩 Course Mat", "Drag lessons into your own flow and teach it"],
+  ["tutor", "🎬 Live Tutor", "The AI teaches any topic, code or transcript, with drawings, 3D and real code runs"],
+  ["board", "🖊 Live Board", "Your voice drives the board; premade courses, whiteboard, labs and quizzes"]];
+
 export function Teacher({ id }: { id: string }) {
+  const [mode, setModeState] = useState<Mode>(() => (sessionStorage.getItem(`lb-mode-${id}`) as Mode | null) ?? "tutor");
+  const [matSeen, setMatSeen] = useState(mode === "mat"); // the Mat loads the whole library: only once it is opened
+  const setMode = (m: Mode) => { setModeState(m); if (m === "mat") setMatSeen(true); try { sessionStorage.setItem(`lb-mode-${id}`, m); } catch { /* ignore */ } };
   const [key] = useState(() => teacherKey(id));
   const live = useLive(id, "teacher", key);
   const [engine, setEngine] = useState<Engine>(browserSpeechSupported() ? "browser" : "server");
@@ -133,8 +143,15 @@ export function Teacher({ id }: { id: string }) {
       </header>
 
       {ended && live.summary ? <SummaryView s={live.summary} /> : (
-        <div className="layout">
+        <>
+        <nav className="modes" role="tablist" aria-label="Teaching mode">{MODES.map(([m, label, hint]) =>
+          <button key={m} role="tab" aria-selected={mode === m} className={mode === m ? "on" : ""} onClick={() => setMode(m)} title={hint}>
+            <strong>{label}</strong><span>{hint}</span></button>)}</nav>
+        <div className={`layout mode-${mode}`}>
           <section className="stage">
+            {!ended && matSeen && <div hidden={mode !== "mat"}><CourseMat session={id} teacherKey={key} onTeach={() => { nav.set({ course: MY_FLOW, lesson: "", beat: 0 }); setMode("board"); }} /></div>}
+            {!ended && <div hidden={mode !== "tutor"}><Explainer session={id} teacherKey={key} send={send} onQuiz={quiz} seed={seed} /></div>}
+            <div hidden={mode !== "board"}>
             <div className={`dropzone ${over ? "over" : ""}`} onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)}
               onDrop={(e) => { e.preventDefault(); setOver(false); teachTopic(e.dataTransfer.getData(DRAG_TYPE)); }}>
               <Board scene={live.scene} event={live.event}>
@@ -165,7 +182,7 @@ export function Teacher({ id }: { id: string }) {
                 onVisual={showVisual} onQuiz={quiz} onTerm={bank.add}
                 onLab={ended ? undefined : (lab) => send({ t: "lab", lab: lab?.id ?? null, custom: lab?.custom })} openLab={live.lab} labStats={live.labStats}
                 live={ended ? undefined : { session: id, teacherKey: key }} onOverlay={ended ? undefined : (b) => void overlayFor(b)}
-                onExplain={ended ? undefined : (b) => setSeed({ topic: b.title, source: b.say.join("\n"), n: (seed?.n ?? 0) + 1 })} />
+                onExplain={ended ? undefined : (b) => { setSeed({ topic: b.title, source: b.say.join("\n"), n: (seed?.n ?? 0) + 1 }); setMode("tutor"); }} />
             ) : (
               <section className="card"><h3>Teach from a premade course</h3>
                 <div className="row"><select defaultValue="" onChange={(e) => e.target.value && nav.set({ course: e.target.value, lesson: "", beat: 0 })} aria-label="Course">
@@ -174,8 +191,8 @@ export function Teacher({ id }: { id: string }) {
               </section>
             )}
             {nav.course && <p className="small"><button onClick={() => nav.set(null)}>Leave the course</button></p>}
-            {!ended && <Explainer session={id} teacherKey={key} send={send} onQuiz={quiz} seed={seed} />}
             {!ended && <Workbench session={id} teacherKey={key} topics={bank.words} onTeach={(l) => nav.set({ course: MY_COURSE, lesson: l, beat: 0 })} />}
+            </div>
           </section>
 
           <aside className="side">
@@ -202,21 +219,22 @@ export function Teacher({ id }: { id: string }) {
                 <button>Send</button>
               </form>
             </div>
-            <div className="card">
+            <div className="card board-only">
               <h3>My word bank</h3>
               <WordBank bank={bank} onUse={teachTopic} />
             </div>
-            <div className="card">
+            <div className="card board-only">
               <h3>Templates (no AI needed)</h3>
               <TemplatePicker onPick={(plan) => send({ t: "manual", plan })} />
             </div>
-            <div className="card log">
+            <div className="card log board-only">
               <h3>Transcript</h3>
               <div className="lines" aria-live="off">{live.lines.slice(-8).map((l, i) => <p key={i}>{l}</p>)}</div>
               {live.notes.length > 0 && <ul className="notes">{live.notes.map((n, i) => <li key={i}>{n}</li>)}</ul>}
             </div>
           </aside>
         </div>
+        </>
       )}
     </main>
   );

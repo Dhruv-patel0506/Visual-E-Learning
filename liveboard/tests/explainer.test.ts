@@ -165,3 +165,16 @@ test("a long code walk is trimmed to fit one live message", async () => {
   assert.ok("scene" in r && JSON.stringify(r.scene).length <= MAX_SCENE_JSON, "fits");
   assert.equal(r.scene.steps.length, 16, "no step is lost");
 });
+
+test("code labs: requests are checked, programs are bounded, the trace shows each line's source", async () => {
+  const { parseLabRequest, acceptLab } = await import("../server/explainer.ts");
+  const { traceText, CodeRunSchema } = await import("../shared/codewalk.ts");
+  assert.equal(parseLabRequest({ mode: "run", topic: "Lists" }), "mode must be write, fix or improve");
+  assert.match(String(parseLabRequest({ mode: "fix", topic: "Lists" })), /program to fix/);
+  assert.equal((parseLabRequest({ mode: "write", topic: "Lists", level: "expert" }) as { level: string }).level, "beginner");
+  assert.deepEqual(acceptLab('{"code":"xs = [1, 2]\\nprint(xs)","note":"lists"}'), { code: "xs = [1, 2]\nprint(xs)", stdin: "", note: "lists" });
+  assert.throws(() => acceptLab('{"code":"x"}'), /no program/);
+  assert.throws(() => acceptLab(JSON.stringify({ code: "print(1)\n".repeat(201) })), /too long/);
+  const run = CodeRunSchema.parse({ steps: [{ line: 1, fn: "<module>" }, { line: 2, fn: "<module>", vars: { xs: "[1, 2]" } }, { line: 2, fn: "<end>", out: "[1, 2]\n" }] });
+  assert.match(traceText(run, ["xs = [1, 2]", "print(xs)"]), /#1 about to run line 2: print\(xs\).*values now: xs=\[1, 2\]\n#2 program finished/);
+});

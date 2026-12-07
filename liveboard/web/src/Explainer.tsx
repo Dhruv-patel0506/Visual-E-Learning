@@ -18,8 +18,13 @@ import { parseModel, type Model3D } from "../../shared/model3d.ts";
 import { Model3DView } from "./Model3DView.tsx";
 import { runPython } from "./pyrun.ts";
 
-interface Part { title: string; goal: string; module: string; paras?: [number, number] }
+interface Part { title: string; goal: string; module: string; paras?: [number, number]; kind?: "lab" | "improve" }
+const CODEY = /\b(python|code|coding|program\w*|sql|pandas|numpy|machine learning|data science|algorithm\w*|function\w*|javascript|django|api|regression|loops?|class(es)?)\b/i;
+/** Deep courses with code labs: every point becomes the concept, a lab that runs real code, and an improved version. */
+const withLabs = (parts: Part[]): Part[] => parts.flatMap((p) => [p, { ...p, title: `Lab · ${p.title}`, kind: "lab" as const },
+  { ...p, title: `Better code · ${p.title}`, kind: "improve" as const }]);
 interface Course {
+  deep?: boolean;
   title: string; summary: string; parts: Part[]; level: string;
   concepts: { term: string; meaning: string; example: string }[]; language?: string; paragraphs?: string[];
 }
@@ -61,6 +66,7 @@ export function Explainer({ session, teacherKey, send, onQuiz, seed }:
   { session: string; teacherKey: string; send(m: object): void; onQuiz?(c: Check): void; seed?: ExplainSeed | null }) {
   const saved = useRef(load());
   const [mode, setMode] = useState<"topic" | "transcript" | "quick" | "code">("topic");
+  const [deep, setDeep] = useState(true), [labs, setLabs] = useState<boolean | null>(null); // null: on for programming topics
   const [code, setCode] = useState(""), [stdin, setStdin] = useState(""), [lang, setLang] = useState<"python" | "other">("python");
   const [topic, setTopic] = useState(""), [level, setLevel] = useState("beginner"), [hours, setHours] = useState(1);
   const [text, setText] = useState(""), [busy, setBusy] = useState(""), [error, setError] = useState("");
@@ -103,9 +109,9 @@ export function Explainer({ session, teacherKey, send, onQuiz, seed }:
     setBusy(mode === "transcript" ? "Translating and structuring the transcript…" : "Planning the course…");
     try {
       type Out = { plan: Omit<Course, "level">; language?: string; paragraphs?: string[] };
-      const r = mode === "transcript" ? await post<Out>("transcript", { text, level }) : await post<Out>("plan", { topic, level, hours });
+      const r = mode === "transcript" ? await post<Out>("transcript", { text, level }) : await post<Out>("plan", { topic, level, hours, deep });
       const extra = r.paragraphs ? { language: r.language, paragraphs: r.paragraphs } : {};
-      begin({ ...r.plan, level, ...extra });
+      begin({ ...r.plan, level, ...extra, deep, parts: deep && (labs ?? CODEY.test(topic)) ? withLabs(r.plan.parts) : r.plan.parts });
     } catch (e) { setError((e as Error).message); } finally { setBusy(""); }
   }
 
@@ -128,9 +134,10 @@ export function Explainer({ session, teacherKey, send, onQuiz, seed }:
     asked.current.add(i);
     const c = course, p = c.parts[i];
     setScenes((s) => ({ ...s, [i]: "loading" }));
-    queue.current = queue.current.then(() => post<{ scene: Scene }>("explain", { topic: p.title, goal: p.goal, level: c.level, course: c.parts.length > 1 ? c.title : "",
-      part: i + 1, of: c.parts.length, covered: c.parts.slice(0, i).map((x) => x.title), source: sourceOf(c, p) })
-      .then((r) => setScenes((s) => ({ ...s, [i]: r.scene })))
+    const make = p.kind ? () => labScene(c, i) : () => post<{ scene: Scene }>("explain", { topic: p.title, goal: p.goal, level: c.level, course: c.parts.length > 1 ? c.title : "",
+      part: i + 1, of: c.parts.length, covered: c.parts.slice(0, i).filter((x) => !x.kind).map((x) => x.title), source: sourceOf(c, p), deep: !!c.deep }).then((r) => r.scene);
+    queue.current = queue.current.then(() => make()
+      .then((sc) => setScenes((s) => ({ ...s, [i]: sc })))
       .catch((e) => {
         asked.current.delete(i); setScenes((s) => ({ ...s, [i]: { error: (e as Error).message } }));
         const n = (retries.current.get(i) ?? 0) + 1; // the AI is often briefly busy: try again on its own, a few times
@@ -138,6 +145,28 @@ export function Explainer({ session, teacherKey, send, onQuiz, seed }:
         if (n <= 3) setTimeout(() => fetchRef.current(i), 20_000);
       }));
   };
+  const scenesNow = useRef(scenes); scenesNow.current = scenes;
+  /** A code lab, built like a programmer works: the AI writes a program, it runs for real here, a failed run goes back
+   *  to the AI with the real error (twice at most), then the real run is narrated line by line. "Better code" does the
+   *  same starting from the lab's program, asking for a professional rewrite. */
+  async function labScene(c: Course, i: number): Promise<Scene> {
+    const p = c.parts[i], base = { topic: p.title.replace(/^(Lab|Better code) · /, ""), goal: p.goal, level: c.level, course: c.title };
+    const prev = p.kind === "improve" ? scenesNow.current[i - 1] : undefined;
+    if (p.kind === "improve" && (!isScene(prev) || !prev.code)) throw new Error("The lab before this part has to be ready first.");
+    const said = (sc: Scene) => sc.steps.map((x) => x.out ?? "").filter(Boolean).join("\n");
+    type Lab = { code: string; stdin: string; note: string };
+    let w = await post<Lab>("codelab", { ...base, mode: p.kind === "improve" ? "improve" : "write",
+      ...(isScene(prev) && prev.code ? { code: prev.code.join("\n"), output: said(prev) } : {}) });
+    let run = await runPython(w.code, w.stdin, () => {});
+    const notes = [w.note];
+    for (let k = 0; run.error && k < 2; k++) {
+      w = await post<Lab>("codelab", { ...base, mode: "fix", code: w.code, output: run.stdout, error: `${run.error.type} on line ${run.error.line ?? "?"}: ${run.error.message}` });
+      notes.push(`It first failed with ${run.error.type}; fixed: ${w.note}`);
+      run = await runPython(w.code, w.stdin, () => {});
+    }
+    const context = `${p.kind === "improve" ? "IMPROVED VERSION of the previous lab's program, for" : "CODE LAB for"} the lesson point "${base.topic}". ${notes.join(" ")}`.slice(0, 600);
+    return (await post<{ scene: Scene }>("codewalk", { code: w.code, run, level: c.level, context, ran: `Python ${run.version ? `via Pyodide ${run.version}` : ""} in this browser` })).scene;
+  }
   const retries = useRef(new Map<number, number>()), fetchRef = useRef(fetchPart);
   fetchRef.current = fetchPart;
   useEffect(() => { if (course) (prepare ? course.parts.map((_, i) => i) : [part, part + 1, part + 2]).forEach(fetchPart); }, [course, part, prepare]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -156,7 +185,7 @@ export function Explainer({ session, teacherKey, send, onQuiz, seed }:
     for (const [i, sc] of Object.entries(scenes)) if (isScene(sc) && !sc.code && (prepare || (Number(i) >= part && Number(i) <= part + 2))) fetchModel(`p${i}`, sc);
     if (detour?.scene) fetchModel(`q${detour.q}`, detour.scene, detour.q);
   }, [course, scenes, part, prepare, threeD, detour]); // eslint-disable-line react-hooks/exhaustive-deps
-  const ready = course ? course.parts.filter((_, i) => isScene(scenes[i]) && (!threeD || isModel(models[`p${i}`]))).length : 0;
+  const ready = course ? course.parts.filter((_, i) => isScene(scenes[i]) && (!threeD || !!(scenes[i] as Scene).code || isModel(models[`p${i}`]))).length : 0;
 
   const next = () => {
     if (!scene) return;
@@ -248,6 +277,10 @@ export function Explainer({ session, teacherKey, send, onQuiz, seed }:
           </select>
           {mode === "code" && <select value={lang} onChange={(e) => setLang(e.target.value as typeof lang)} aria-label="Code language">
             <option value="python">Python: run it for real, then explain</option><option value="other">Other language: AI walk-through (not run)</option></select>}
+          {mode === "topic" && <label className="small inline" title="Deep: each point is taught like a university tutorial (16-20 steps), about 15 minutes per point">
+            <input type="checkbox" checked={deep} onChange={(e) => setDeep(e.target.checked)} /> Deep</label>}
+          {mode === "topic" && deep && <label className="small inline" title="For every point: a lab that writes and runs real Python, fixes it from real errors, then an improved version">
+            <input type="checkbox" checked={labs ?? CODEY.test(topic)} onChange={(e) => setLabs(e.target.checked)} /> Code labs</label>}
           {mode === "topic" && <select value={hours} onChange={(e) => setHours(Number(e.target.value))} aria-label="Course length">
             {[0.25, 0.5, 1, 2, 3, 4].map((h) => <option key={h} value={h}>{h < 1 ? `${h * 60} minutes` : `${h} hour${h > 1 ? "s" : ""}`}</option>)}
           </select>}
@@ -268,9 +301,9 @@ export function Explainer({ session, teacherKey, send, onQuiz, seed }:
           <button onClick={() => { if (onScreens) send({ t: "explain", scene: null }); shown.current = null; setOnScreens(false); setPlaying(false); setCourse(null); setScenes({}); setModels({}); }} aria-label="Close the course">✕</button></div>
         {course.summary && <p className="small">{course.summary}</p>}
         {course.parts.length > 1 && <div className="flowmap" aria-label="Course flow">
-          {modules.map((m) => <div key={m} className="lane"><h4>{m || "Course"}</h4><ol>
-            {course.parts.map((p, i) => p.module === m && <li key={i}><button className={i === part && !detour ? "on" : ""} title={p.goal}
-              onClick={() => { setDetour(null); setPart(i); setStep(0); }}>{isScene(scenes[i]) ? "✓" : scenes[i] === "loading" ? "…" : scenes[i] ? "⚠" : "○"} {i + 1}. {p.title}</button></li>)}
+          {modules.map((m, mi) => <div key={m} className="lane"><h4>{mi + 1}. {m || "Course"}</h4><ol>
+            {course.parts.map((p, i) => p.module === m && <li key={i}><button className={`${i === part && !detour ? "on" : ""} ${p.kind ?? ""}`} title={p.goal}
+              onClick={() => { setDetour(null); setPart(i); setStep(0); }}>{isScene(scenes[i]) ? "✓" : scenes[i] === "loading" ? "…" : scenes[i] ? "⚠" : "○"} {mi + 1}.{course.parts.slice(0, i + 1).filter((x) => x.module === m).length} {p.kind === "lab" ? "🧪 " : p.kind === "improve" ? "🚀 " : ""}{p.title}</button></li>)}
           </ol></div>)}
         </div>}
         {course.concepts.length > 0 && <details className="small"><summary>Key concepts ({course.concepts.length})</summary>

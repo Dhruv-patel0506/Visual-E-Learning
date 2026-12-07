@@ -73,3 +73,17 @@ test("made once: a model (and a scene) is saved, and a fresh server reuses it wi
   assert.equal(again.model3d.parts.length, 4);
   assert.equal(await new FileStore(dir).get("model", "../../etc/passwd"), null, "keys are hashes only");
 });
+
+test("realism: particle clouds, expand/orbit animations and a backdrop parse; unknown backdrop is ignored", async () => {
+  const m = parseModel({ title: "Supernova", backdrop: "space", parts: [
+    { id: "core", shape: "sphere", radius: 0.5, glow: true }, { id: "ej", shape: "particles", spread: "shell", count: 99999, radius: 3, color: "orange", color2: "#ef4444" },
+    { id: "neb", shape: "particles", spread: "galaxy" }],
+    anims: [{ id: "b", part: "ej", kind: "expand", period: 4, from: 0.1 }, { id: "o", part: "core", kind: "orbit" }] });
+  assert.ok("model" in m);
+  assert.equal(m.model.backdrop, "space");
+  assert.deepEqual(m.model.parts.map((p) => p.id), ["core", "ej"], "an unknown spread drops that part");
+  assert.equal(m.model.parts[1].count, 4000, "particle count is capped");
+  assert.deepEqual(m.model.anims.map((a) => a.kind), ["expand", "orbit"]);
+  const plain = parseModel({ title: "x", backdrop: "disco", parts: [{ id: "a", shape: "box" }, { id: "b", shape: "box" }] });
+  assert.ok("model" in plain && plain.model.backdrop === undefined);
+});

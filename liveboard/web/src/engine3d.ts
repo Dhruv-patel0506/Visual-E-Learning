@@ -7,6 +7,10 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
+import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
+import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
+import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
+import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import type { Anim3D, Model3D, Part3D, Shot3D } from "../../shared/model3d.ts";
 
 const V = (a: number[]) => new THREE.Vector3(a[0], a[1], a[2]);
@@ -14,10 +18,51 @@ const DEG = Math.PI / 180;
 const VIEWS: Record<Shot3D["view"], [number, number, number]> = {
   front: [0, 0.18, 1], back: [0, 0.18, -1], left: [-1, 0.18, 0], right: [1, 0.18, 0], top: [0, 1, 0.02], bottom: [0, -1, 0.02], iso: [1, 0.75, 1.1], inside: [0.6, 0.35, 1],
 };
-interface Live { part: Part3D; obj: THREE.Object3D; mats: THREE.MeshStandardMaterial[]; base: { pos: THREE.Vector3; rot: THREE.Euler; scale: number }; dir: THREE.Vector3; curve?: THREE.Curve<THREE.Vector3> }
+interface Live { part: Part3D; obj: THREE.Object3D; mats: THREE.MeshStandardMaterial[]; dots?: THREE.PointsMaterial; base: { pos: THREE.Vector3; rot: THREE.Euler; scale: number }; dir: THREE.Vector3; curve?: THREE.Curve<THREE.Vector3> }
 
 function shape2(points: [number, number][]) { return new THREE.Shape(points.map(([x, y]) => new THREE.Vector2(x, y))); }
 function curveOf(p: Part3D) { return p.path ? new THREE.CatmullRomCurve3(p.path.map(V), false, "centripetal") : undefined; }
+
+/** A soft round dot, drawn once: particles are glowing discs, not squares. */
+let dotTexture: THREE.Texture | null = null;
+function dot(): THREE.Texture {
+  if (dotTexture) return dotTexture;
+  const c = document.createElement("canvas"); c.width = c.height = 64;
+  const g = c.getContext("2d")!, r = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  r.addColorStop(0, "rgba(255,255,255,1)"); r.addColorStop(0.35, "rgba(255,255,255,.55)"); r.addColorStop(1, "rgba(255,255,255,0)");
+  g.fillStyle = r; g.fillRect(0, 0, 64, 64);
+  return (dotTexture = new THREE.CanvasTexture(c));
+}
+/** Deterministic randomness per part, so every screen shows the same cloud. */
+function rng(seed: string) {
+  let a = [...seed].reduce((h, ch) => Math.imul(h ^ ch.charCodeAt(0), 2654435761), 1779033703) >>> 0;
+  return () => { a = (a + 0x6d2b79f5) >>> 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t ^= t + Math.imul(t ^ (t >>> 7), 61 | t); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+/** Glowing points spread as a ball, shell, disc, ring, cone, clumpy cloud or narrow jet; colour runs inner -> outer. */
+function particles(p: Part3D): { obj: THREE.Points; mat: THREE.PointsMaterial } {
+  const R = rng(p.id), n = p.count, r = p.radius, h = p.height, pos = new Float32Array(n * 3), col = new Float32Array(n * 3);
+  const c1 = new THREE.Color(p.color), c2 = new THREE.Color(p.color2 ?? p.color), tmp = new THREE.Color(), v = new THREE.Vector3();
+  const blobs = Array.from({ length: 5 }, () => new THREE.Vector3(R() - 0.5, (R() - 0.5) * 0.6, R() - 0.5).multiplyScalar(r * 1.2));
+  for (let i = 0; i < n; i++) {
+    const u = R(), dir = new THREE.Vector3(R() * 2 - 1, R() * 2 - 1, R() * 2 - 1).normalize(), a = R() * Math.PI * 2;
+    switch (p.spread) {
+      case "sphere": v.copy(dir).multiplyScalar(r * Math.cbrt(u)); break;
+      case "shell": v.copy(dir).multiplyScalar(r * (0.88 + 0.16 * u)); break;
+      case "disc": { const d = r * Math.sqrt(u); v.set(Math.cos(a) * d, (R() - 0.5) * h * 0.08, Math.sin(a) * d); break; }
+      case "ring": { const d = r * (0.82 + 0.18 * u); v.set(Math.cos(a) * d, (R() - 0.5) * h * 0.04, Math.sin(a) * d); break; }
+      case "cone": { const y = h * u, d = r * u * Math.sqrt(R()); v.set(Math.cos(a) * d, y, Math.sin(a) * d); break; }
+      case "jet": { const y = h * u, d = r * 0.18 * (0.3 + u) * Math.sqrt(R()); v.set(Math.cos(a) * d, y, Math.sin(a) * d); break; }
+      case "cloud": v.copy(blobs[i % blobs.length]).addScaledVector(dir, r * 0.45 * Math.cbrt(u)); break;
+    }
+    v.toArray(pos, i * 3);
+    tmp.copy(c1).lerp(c2, Math.min(1, v.length() / Math.max(r, h, 0.01))).toArray(col, i * 3);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.BufferAttribute(pos, 3)); g.setAttribute("color", new THREE.BufferAttribute(col, 3));
+  const mat = new THREE.PointsMaterial({ size: p.dot * 2.2, map: dot(), vertexColors: true, transparent: true, opacity: p.opacity,
+    depthWrite: false, blending: THREE.AdditiveBlending, sizeAttenuation: true });
+  return { obj: new THREE.Points(g, mat), mat };
+}
 
 /** The meshes for one part, in its own space (centred on its position). */
 function build(p: Part3D, mat: () => THREE.MeshStandardMaterial): THREE.Object3D {
@@ -61,7 +106,7 @@ function build(p: Part3D, mat: () => THREE.MeshStandardMaterial): THREE.Object3D
       head.position.copy(end); head.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), tan.normalize());
       grp.add(head); return grp;
     }
-    case "label": return new THREE.Object3D();
+    case "label": case "particles": return new THREE.Object3D(); // particles are built by particles()
   }
 }
 
@@ -78,7 +123,8 @@ export class Engine3D {
   selected = "";
   onSelect: (p: Part3D | null) => void = () => {};
 
-  private canvas: HTMLCanvasElement;
+  private canvas: HTMLCanvasElement; private composer: EffectComposer; private bloom: UnrealBloomPass;
+  private stage: { grid: THREE.Object3D; floor: THREE.Object3D; stars: THREE.Points };
   constructor(canvas: HTMLCanvasElement, labels: HTMLElement) {
     this.canvas = canvas; this.labels = labels;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false, preserveDrawingBuffer: true });
@@ -96,6 +142,14 @@ export class Engine3D {
     floor.rotation.x = -Math.PI / 2; floor.position.y = -4.99; floor.receiveShadow = true; this.scene.add(floor);
     const fill = new THREE.DirectionalLight("#93c5fd", 0.8); fill.position.set(-8, 3, -6); this.scene.add(fill);
     const grid = new THREE.GridHelper(24, 24, "#334155", "#1e293b"); grid.position.y = -5; this.scene.add(grid);
+    const stars = particles({ id: "stars", shape: "particles", count: 1800, spread: "shell", radius: 140, height: 1, dot: 0.55, color: "#ffffff", color2: "#c7d2fe", opacity: 0.9 } as Part3D).obj;
+    stars.visible = false; this.scene.add(stars);
+    this.stage = { grid, floor, stars };
+    // Glow: hot, emissive things (stars, plasma, lasers, LEDs, particles) bleed light like a camera sees them.
+    this.composer = new EffectComposer(this.renderer);
+    this.composer.addPass(new RenderPass(this.scene, this.camera));
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.85, 0.45, 0.82); this.composer.addPass(this.bloom);
+    this.composer.addPass(new OutputPass());
     this.scene.add(this.root);
     this.controls = new OrbitControls(this.camera, canvas);
     this.controls.enableDamping = true; this.controls.minDistance = 0.3; this.controls.maxDistance = 80;
@@ -113,12 +167,12 @@ export class Engine3D {
     for (const p of model.parts) {
       const mats: THREE.MeshStandardMaterial[] = [];
       const mat = () => { const m = new THREE.MeshStandardMaterial({ color: p.color, metalness: Math.min(p.metal, 0.7), roughness: Math.max(p.rough, 0.25), transparent: p.opacity < 1, opacity: p.opacity,
-        wireframe: p.wire, emissive: p.glow ? p.color : "#000000", emissiveIntensity: p.glow ? 0.6 : 0, side: p.shape === "lathe" || p.opacity < 1 ? THREE.DoubleSide : THREE.FrontSide }); mats.push(m); return m; };
-      const obj = build(p, mat);
+        wireframe: p.wire, emissive: p.glow ? p.color : "#000000", emissiveIntensity: p.glow ? 1.6 : 0, side: p.shape === "lathe" || p.opacity < 1 ? THREE.DoubleSide : THREE.FrontSide }); mats.push(m); return m; };
+      const cloud = p.shape === "particles" ? particles(p) : null, obj = cloud?.obj ?? build(p, mat);
       obj.position.copy(V(p.pos)); if (p.rot) obj.rotation.set(p.rot[0] * DEG, p.rot[1] * DEG, p.rot[2] * DEG); obj.scale.setScalar(p.scale);
       obj.userData.partId = p.id; obj.traverse((o) => { o.userData.partId ??= p.id; });
       (p.parent ? this.live.get(p.parent)!.obj : this.root).add(obj);
-      this.live.set(p.id, { part: p, obj, mats, base: { pos: obj.position.clone(), rot: obj.rotation.clone(), scale: p.scale }, dir: new THREE.Vector3(), curve: curveOf(p) });
+      this.live.set(p.id, { part: p, obj, mats, dots: cloud?.mat, base: { pos: obj.position.clone(), rot: obj.rotation.clone(), scale: p.scale }, dir: new THREE.Vector3(), curve: curveOf(p) });
       if (p.label) { const el = document.createElement("div"); el.className = "tag3d"; el.textContent = p.label; this.labels.appendChild(el); this.tags.set(p.id, el); }
     }
     for (const a of model.anims) if (a.kind === "flow") {
@@ -126,6 +180,9 @@ export class Engine3D {
         new THREE.MeshStandardMaterial({ color: a.color ?? "#fde047", emissive: a.color ?? "#fde047", emissiveIntensity: 0.9 }), a.count);
       l.obj.add(m); this.flows.push({ anim: a, mesh: m, curve: l.curve! });
     }
+    const bd = model.backdrop ?? "studio"; // the world around the model
+    this.scene.background = new THREE.Color({ studio: "#0f172a", space: "#01020a", dark: "#05070f", sky: "#9cc8f0" }[bd]);
+    this.stage.stars.visible = bd === "space"; this.stage.grid.visible = bd === "studio"; this.stage.floor.visible = bd !== "space";
     // Explode directions: each top-level part moves away from the centre of the whole object.
     this.root.updateMatrixWorld(true);
     const box = new THREE.Box3().setFromObject(this.root);
@@ -164,7 +221,7 @@ export class Engine3D {
         const op = see ? Math.min(l.part.opacity, 0.16) : l.part.opacity;
         mt.transparent = op < 1; mt.opacity = op; mt.depthWrite = op > 0.5;
         mt.emissive.set(sel ? "#38bdf8" : hl ? "#f59e0b" : l.part.glow ? l.part.color : "#000000");
-        mt.emissiveIntensity = sel || hl ? 0.55 : l.part.glow ? 0.6 : 0;
+        mt.emissiveIntensity = sel || hl ? 0.55 : l.part.glow ? 1.6 : 0;
       }
     }
   }
@@ -188,7 +245,7 @@ export class Engine3D {
     if (this.playing) this.t += dt;
     const { width, height } = this.canvas.getBoundingClientRect();
     if (width && (this.canvas.width !== Math.round(width * this.renderer.getPixelRatio()) || this.canvas.height !== Math.round(height * this.renderer.getPixelRatio()))) {
-      this.renderer.setSize(width, height, false); this.camera.aspect = width / height; this.camera.updateProjectionMatrix();
+      this.renderer.setSize(width, height, false); this.composer.setSize(width, height); this.camera.aspect = width / height; this.camera.updateProjectionMatrix();
     }
     if (this.tween) {
       const k = Math.min(1, (this.tween.t += dt / 1.2)), e = k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2;
@@ -209,6 +266,13 @@ export class Engine3D {
       else if (a.kind === "move" && a.to) l.obj.position.addScaledVector(V(a.to), 0.5 - 0.5 * Math.cos(w));
       else if (a.kind === "pulse") l.obj.scale.setScalar(l.base.scale * (1 + 0.12 * Math.sin(w)));
       else if (a.kind === "blink") for (const mt of l.mats) { mt.emissive.set(a.color ?? "#facc15"); mt.emissiveIntensity = Math.sin(w) > 0 ? 0.9 : 0; }
+      else if (a.kind === "orbit") l.obj.position.applyAxisAngle(V(a.axis === "x" ? [1, 0, 0] : a.axis === "z" ? [0, 0, 1] : [0, 1, 0]), T * a.speed * 2 * Math.PI);
+      else if (a.kind === "expand") { // a blast or ripple: grows out, thins, starts again
+        const k = (T / a.period) % 1, op = l.part.opacity * (a.fade ? 1 - k * k : 1);
+        l.obj.scale.setScalar(l.base.scale * (a.from + (1 - a.from) * (1 - (1 - k) ** 2)));
+        for (const mt of l.mats) { mt.transparent = true; mt.opacity = op; }
+        if (l.dots) l.dots.opacity = op;
+      }
     }
     const tmp = new THREE.Object3D();
     for (const f of this.flows) {
@@ -219,7 +283,7 @@ export class Engine3D {
       f.mesh.instanceMatrix.needsUpdate = true;
     }
     this.controls.update();
-    this.renderer.render(this.scene, this.camera);
+    this.composer.render();
     this.placeTags(width, height);
   }
 
@@ -249,7 +313,7 @@ export class Engine3D {
     const r = this.canvas.getBoundingClientRect(), ray = new THREE.Raycaster();
     ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), this.camera);
     const hit = ray.intersectObject(this.root, true).find((x) => {
-      let o: THREE.Object3D | null = x.object; while (o) { if (!o.visible) return false; o = o.parent; } return !(x.object instanceof THREE.InstancedMesh);
+      let o: THREE.Object3D | null = x.object; while (o) { if (!o.visible) return false; o = o.parent; } return !(x.object instanceof THREE.InstancedMesh || x.object instanceof THREE.Points);
     });
     this.selected = (hit?.object.userData.partId as string) ?? "";
     this.paint();
@@ -257,7 +321,7 @@ export class Engine3D {
   }
 
   private clear() {
-    this.root.traverse((o) => { if (o instanceof THREE.Mesh) { o.geometry.dispose(); (Array.isArray(o.material) ? o.material : [o.material]).forEach((m) => m.dispose()); } });
+    this.root.traverse((o) => { if (o instanceof THREE.Mesh || o instanceof THREE.Points) { o.geometry.dispose(); (Array.isArray(o.material) ? o.material : [o.material]).forEach((m) => m.dispose()); } });
     this.root.clear(); this.live.clear(); this.flows = []; this.selected = "";
     for (const el of this.tags.values()) el.remove();
     this.tags.clear();
@@ -266,13 +330,13 @@ export class Engine3D {
   /** A still of the current view at any resolution (default 4K UHD, 3840×2160) as PNG, for slides, print or posters. */
   snapshot(width = 3840, height = 2160): Promise<Blob | null> {
     const size = this.renderer.getSize(new THREE.Vector2()), ratio = this.renderer.getPixelRatio();
-    this.renderer.setPixelRatio(1); this.renderer.setSize(width, height, false);
+    this.renderer.setPixelRatio(1); this.renderer.setSize(width, height, false); this.composer.setPixelRatio(1); this.composer.setSize(width, height);
     this.camera.aspect = width / height; this.camera.updateProjectionMatrix();
-    this.renderer.render(this.scene, this.camera);
+    this.composer.render();
     const done = new Promise<Blob | null>((ok) => this.canvas.toBlob(ok, "image/png"));
-    this.renderer.setPixelRatio(ratio); this.renderer.setSize(size.x, size.y, false);
+    this.renderer.setPixelRatio(ratio); this.renderer.setSize(size.x, size.y, false); this.composer.setPixelRatio(ratio); this.composer.setSize(size.x, size.y);
     this.camera.aspect = size.x / size.y; this.camera.updateProjectionMatrix();
     return done;
   }
-  destroy() { cancelAnimationFrame(this.raf); this.clear(); this.controls.dispose(); this.renderer.dispose(); }
+  destroy() { cancelAnimationFrame(this.raf); this.clear(); this.controls.dispose(); this.composer.dispose(); this.renderer.dispose(); }
 }

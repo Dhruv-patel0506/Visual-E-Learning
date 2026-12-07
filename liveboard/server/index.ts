@@ -5,7 +5,7 @@ import { extname, join, normalize, resolve } from "node:path";
 import { WebSocketServer, type WebSocket } from "ws";
 import { config } from "./config.ts";
 import { OverlayMaker, parseOverlayRequest } from "./overlay.ts";
-import { Explainer, MAX_TRANSCRIPT, parseCodeRequest, parseModelRequest, parsePlanRequest, parseSceneRequest } from "./explainer.ts";
+import { Explainer, MAX_TRANSCRIPT, parseCodeRequest, parseLabRequest, parseModelRequest, parsePlanRequest, parseSceneRequest } from "./explainer.ts";
 import { FileStore, dbStore } from "./store.ts";
 import { LEVELS } from "./lessons.ts";
 import { generateLesson, parseLessonRequest, savedLessonProblem } from "./lessons.ts";
@@ -212,6 +212,18 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
         if (s.institutionId) meter?.record(s, "board", { provider: out.provider, tokensIn: out.tokensIn, tokensOut: out.tokensOut });
         return json(res, 200, { scene: out.scene, provider: out.provider, model: out.model, cached: false });
       } catch (e) { console.error("explainer scene failed:", (e as Error).message); return json(res, 502, { error: router.whyUnavailable() || "The AI could not draw this part. Try again." }); }
+    }
+    if (action === "/codelab" && req.method === "POST") { // a program for a code lab: write it, fix it after a failed run, or improve it
+      const r = parseLabRequest(await jsonBody(req, 64_000));
+      if (typeof r === "string") return json(res, 400, { error: r });
+      const stop = await aiGate(s, (s.scenes ?? 0) >= config.scenesPerSession && `This lesson already made ${config.scenesPerSession} explainer parts.`);
+      if (stop) return json(res, stop.status, { error: stop.error });
+      s.scenes = (s.scenes ?? 0) + 1; s.aiCalls++;
+      try {
+        const { tokensIn, tokensOut, ...out } = await explainer.lab(router, r);
+        if (s.institutionId) meter?.record(s, "board", { provider: out.provider, tokensIn, tokensOut });
+        return json(res, 200, out);
+      } catch (e) { console.error("code lab failed:", (e as Error).message); return json(res, 502, { error: router.whyUnavailable() || "The AI could not write the program. Try again." }); }
     }
     if (action === "/codewalk" && req.method === "POST") { // "Explain my code": narrate a real run of the learner's program
       const r = parseCodeRequest(await jsonBody(req, 400_000));

@@ -25,6 +25,7 @@ try {
   await teacher.getByRole("button", { name: "Start lesson" }).click();
   await teacher.waitForURL(/\/teach\//);
   await teacher.locator(".chip.live").waitFor();
+  await teacher.getByRole("tab", { name: /Live Board/ }).click(); // the teaching modes: Course Mat, Live Tutor, Live Board
   assert.equal(new URL(teacher.url()).hash, "", "teacher key is removed from the address bar");
   const id = teacher.url().split("/").pop();
 
@@ -129,6 +130,19 @@ try {
   await student.getByLabel("SQL query").waitFor({ state: "detached" });
   await teacher.getByRole("button", { name: "Leave the course" }).click();
 
+  // Course Mat: a library lesson onto the mat, confirm, see its contents, teach it with the lesson player.
+  await teacher.getByRole("tab", { name: /Course Mat/ }).click();
+  await teacher.getByLabel("Search lessons").fill("Decisions and loops");
+  await teacher.getByRole("button", { name: "Add Decisions and loops to the mat" }).click();
+  await teacher.getByRole("button", { name: "✓ Confirm the flow" }).click();
+  await teacher.locator(".flow-beat summary", { hasText: "if / elif / else" }).waitFor();
+  await teacher.locator(".mat-code .code-panel li", { hasText: "scores = [72, 95, 88]" }).first().waitFor({ state: "attached" }); // real code inside the card
+  if (shots) await teacher.screenshot({ path: `${shots}/course-mat-flow.png`, fullPage: true });
+  await teacher.getByRole("button", { name: "▶ Teach this flow" }).click();
+  await student.locator("svg text", { hasText: "score >= 90?" }).waitFor();
+  await teacher.getByRole("button", { name: "Leave the course" }).click();
+  await teacher.getByRole("tab", { name: /Live Tutor/ }).click();
+
   // Live Explainer, no AI needed: a saved course opens, steps draw in, and students' screens follow the drawing.
   const scene = { title: "Heart pump", steps: ["Blood returns through the veins.", "The right side pumps it to the lungs.", "The left side pumps it to the body."].map((say, i) => ({ say, focus: i ? [`a${i}`] : [] })),
     elements: [{ id: "heart", kind: "path", d: "M500 200 C 420 120 300 200 380 300 L 500 420 L 620 300 C 700 200 580 120 500 200 Z", color: "red", fill: true, at: 0 },
@@ -155,6 +169,7 @@ try {
   await teacher.getByLabel("Show on students' screens").uncheck();
   await student.locator(".sketch-stage").waitFor({ state: "detached" });
   await teacher.getByRole("button", { name: "Close the course" }).click();
+  await teacher.getByRole("tab", { name: /Live Board/ }).click();
 
   // SQL lab: the teacher opens the beat's lab for the class; a student edits and runs it; the teacher sees the count.
   await teacher.getByLabel("Course", { exact: true }).selectOption("sql");

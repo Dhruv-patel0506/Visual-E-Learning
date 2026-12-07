@@ -111,7 +111,7 @@ function draw(e: SketchElement, line1: number | undefined, fit: ReturnType<typeo
       {e.label && label(e.x + e.w / 2, e.y + e.h / 2, e.label, 19, col)}</>;
     case "circle": return <>
       <circle cx={e.x} cy={e.y} r={e.r} {...stroke} fill={e.fill ? `${col}22` : "none"} />
-      {e.label && label(e.x, e.y, e.label, 19, col)}</>;
+      {e.label && (e.r > 60 ? label(e.x, e.y - e.r + 16, e.label, 16, col) : label(e.x, e.y, e.label, 19, col))}</>; {/* big rings (layers, orbits) label their rim, so nested ones don't collide */}
     case "text": return label(e.x, e.y, e.text, FONT[e.size], col, e.size === "lg");
     case "arrow": {
       const d = line(e.points, e.curve), n = e.points.length, mid = e.points[Math.floor((n - 1) / 2)], nx = e.points[Math.ceil((n - 1) / 2)];
