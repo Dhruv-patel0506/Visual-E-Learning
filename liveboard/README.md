@@ -295,6 +295,20 @@ providers for that one answer and is never stored or logged; the class's current
 it. `AI_BUDDY_PER_SESSION` (default 600) caps a class's questions; 0 turns the buddy off. 3D models reuse the per-topic
 cache, so a topic built once costs nothing the next time.
 
+## Admin: keys, who does what, usage and billing
+
+`/admin` (needs `ADMIN_TOKEN`) is the owner's page:
+
+- **💰 Usage & billing**: every AI call this month by provider, model and job, with tokens, our cost (from the price
+  list) and what to charge (cost × markup, default 1.5); per institution in institutions mode; CSV for invoices. Reused
+  lessons, scenes and 3D models are free and don't appear. The ledger is `DATA_DIR/usage.json`.
+- **🔑 API keys**: paste keys for Gemini, Claude, OpenAI (GPT-6 Sol), Groq, OpenRouter, Cloudflare and Higgsfield, and
+  pick models. Stored AES-256-GCM encrypted (`DATA_DIR/keys.enc`) with `KEYS_SECRET`, which only the host's environment
+  holds; the page only ever sees "set …abcd". Keys in the environment still work and are overridden by saved ones.
+- **🧭 Who does what**: for each job (LiveBoard Buddy, explaining, 3D models) the provider tried first and second;
+  the rest follow when it is busy or out of budget.
+- **🏷 Prices**: USD per million tokens per model (defaults checked December 2026; confirm before quoting).
+
 ## Live Explainer: the AI teaches by drawing
 
 A narrated, animated whiteboard that teaches on its own, like a live explainer video (Teacher page, "🎬 Live Explainer").

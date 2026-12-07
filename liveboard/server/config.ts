@@ -15,9 +15,16 @@ export interface ProviderConfig {
   dailyLimit: number;        // our own budget (stay well under the provider's free quota)
   extraHeaders?: Record<string, string>;
   jsonMode: boolean;         // ask the provider for a JSON object response
+  official?: boolean;        // api.openai.com: GPT-5/6 take max_completion_tokens and reasoning_effort, no temperature
 }
 
-function providers(): ProviderConfig[] {
+/** Keys and models an admin may set from the admin page (stored encrypted, see admin.ts); they override the env. */
+export const ADMIN_SETTABLE = ["GEMINI_API_KEY", "GEMINI_MODEL", "ANTHROPIC_API_KEY", "ANTHROPIC_MODEL", "OPENAI_API_KEY", "OPENAI_MODEL",
+  "GROQ_API_KEY", "OPENROUTER_API_KEY", "CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID", "HIGGSFIELD_API_KEY", "HIGGSFIELD_API_SECRET"] as const;
+export const isSecret = (k: string) => /KEY|TOKEN|SECRET/.test(k);
+
+export function providers(overrides: Record<string, string> = {}): ProviderConfig[] {
+  const env: Record<string, string | undefined> = { ...process.env, ...overrides };
   const all: Record<string, ProviderConfig> = {
     // GEMINI_API=openai uses Gemini's OpenAI-compatible endpoint (key sent as "Authorization: Bearer"), e.g. when the
     // key is injected by a proxy that only fills that header.
@@ -26,6 +33,8 @@ function providers(): ProviderConfig[] {
       dailyLimit: int("GEMINI_DAILY_LIMIT", 400), jsonMode: true },
     anthropic: { name: "anthropic", kind: "anthropic", apiKey: env.ANTHROPIC_API_KEY ?? "", model: env.ANTHROPIC_MODEL || "claude-haiku-5-5",
       baseUrl: "", dailyLimit: int("ANTHROPIC_DAILY_LIMIT", 300), jsonMode: true },
+    openai: { name: "openai", kind: "openai", apiKey: env.OPENAI_API_KEY ?? "", model: env.OPENAI_MODEL || "gpt-6-sol",
+      baseUrl: "https://api.openai.com/v1", dailyLimit: int("OPENAI_DAILY_LIMIT", 300), jsonMode: true, official: true },
     groq: { name: "groq", kind: "openai", apiKey: env.GROQ_API_KEY ?? "", model: env.GROQ_MODEL || "llama-3.3-70b-versatile",
       baseUrl: "https://api.groq.com/openai/v1", dailyLimit: int("GROQ_DAILY_LIMIT", 800), jsonMode: true },
     openrouter: { name: "openrouter", kind: "openai", apiKey: env.OPENROUTER_API_KEY ?? "", model: env.OPENROUTER_MODEL || "meta-llama/llama-3.3-70b-instruct:free",
@@ -42,7 +51,7 @@ function providers(): ProviderConfig[] {
   const share = Math.max(1, Math.floor(all.gemini.dailyLimit / (backups.length + 1)));
   if (backups.length) all.gemini.dailyLimit = share;
   const geminiBackups = off.has("gemini") ? [] : backups.map((m) => ({ ...all.gemini, name: `gemini:${m}`, model: m, dailyLimit: share }));
-  return list("AI_PROVIDERS", "gemini,anthropic,groq,openrouter,cloudflare").filter((n) => all[n])
+  return list("AI_PROVIDERS", "gemini,anthropic,openai,groq,openrouter,cloudflare").filter((n) => all[n])
     .flatMap((n) => (n === "gemini" ? [all.gemini, ...geminiBackups] : [all[n]]));
 }
 
@@ -55,7 +64,7 @@ export const config = {
   seatsLiveMax: int("SEAT_MAX_LIVE_SESSIONS", 2, 1, 50), // live lessons one seat may run at once (stops seat sharing)
   sandboxConcurrency: int("SANDBOX_CONCURRENCY", 4, 1, 64), // SQL lab processes running at once (about one per CPU)
   adminToken: env.ADMIN_TOKEN || "",               // enables /api/admin/* (provider health, enable/disable)
-  providers: providers(),
+  keysSecret: env.KEYS_SECRET ?? "",               // encrypts keys entered on the admin page (32+ characters); unset = env keys only
   disabledProviders: new Set(list("AI_DISABLED", "")),
   aiTimeoutMs: int("AI_TIMEOUT_MS", 20000, 2000, 120000),
   aiMinIntervalSec: int("AI_MIN_INTERVAL_SEC", 15, 0, 600),   // per session: at most one automatic AI call per N seconds

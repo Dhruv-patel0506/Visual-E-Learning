@@ -3,7 +3,8 @@ import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { extname, join, normalize, resolve } from "node:path";
 import { WebSocketServer, type WebSocket } from "ws";
-import { config } from "./config.ts";
+import { ADMIN_SETTABLE, config, isSecret, providers } from "./config.ts";
+import { KeyStore, Ledger, Settings, toCsv } from "./admin.ts";
 import { OverlayMaker, parseOverlayRequest } from "./overlay.ts";
 import { Explainer, MAX_TRANSCRIPT, parseCodeRequest, parseLabRequest, parseModelRequest, parsePlanRequest, parseSceneRequest, type ModelRequest } from "./explainer.ts";
 import { FileStore, dbStore } from "./store.ts";
@@ -17,7 +18,12 @@ import { acceptBuddy, BUDDY_MAX_BODY, buddyPrompt, classContext, parseBuddyReque
 import { Tenants } from "./tenants.ts";
 import { SpeechToText } from "./stt.ts";
 
-const router = new Router(config.providers.map((p) => makeProvider(p)), config.disabledProviders);
+// Provider keys come from the environment, overridden by keys an admin entered on the admin page (stored encrypted).
+const keyStore = new KeyStore(join(config.dataDir, "keys.enc"), config.keysSecret);
+const storedKeys = () => { try { return keyStore.load(); } catch { console.error("keys.enc could not be read (KEYS_SECRET changed?): using environment keys only"); return {}; } };
+const router = new Router(providers(storedKeys()).map((p) => makeProvider(p)), config.disabledProviders);
+const settings = new Settings(join(config.dataDir, "admin.json")), ledger = new Ledger(join(config.dataDir, "usage.json"));
+router.roles = settings.value.roles; router.onUsage = (u) => ledger.add(u);
 const planner = new Planner(router, new PlanCache(), { timeoutMs: config.aiTimeoutMs, maxTokens: config.aiMaxOutputTokens });
 // Institutions mode (DATABASE_URL set): lessons need a seat key and AI use is metered per institution.
 const tenants = config.databaseUrl ? await Tenants.connect(config.databaseUrl) : null;
@@ -190,7 +196,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
           return json(res, 200, { model3d: out.model3d, cached: out.cached });
         }
         const q = r as BuddyRequest, p = buddyPrompt(q, classContext(s));
-        const out = await router.complete({ ...p, images: q.images, maxTokens: 1500, temperature: 0.3 }, (t) => acceptBuddy(t, q.size), Math.max(config.aiTimeoutMs, 45_000));
+        const out = await router.complete({ ...p, role: "buddy", images: q.images, maxTokens: 1500, temperature: 0.3 }, (t) => acceptBuddy(t, q.size), Math.max(config.aiTimeoutMs, 45_000));
         if (s.institutionId) meter?.record(s, "board", { provider: out.provider, tokensIn: out.completion.tokensIn, tokensOut: out.completion.tokensOut });
         return json(res, 200, { answer: out.value, provider: out.provider });
       } catch (e) { console.error("buddy failed:", (e as Error).message); return json(res, 502, { error: router.whyUnavailable() || "The AI could not answer. Try again." }); }
@@ -326,6 +332,30 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   if (path.startsWith("/api/admin/")) {
     if (!config.adminToken || req.headers.authorization !== `Bearer ${config.adminToken}`) return json(res, 401, { error: "Admin token required." });
     if (path === "/api/admin/providers" && req.method === "GET") return json(res, 200, router.report());
+    if (path === "/api/admin/keys") { // provider keys and models: values never leave the server, only whether each is set
+      if (req.method === "PUT") { keyStore.save((await jsonBody(req, 16_000)).values as Record<string, unknown> ?? {}); router.replace(providers(storedKeys()).map((p) => makeProvider(p))); }
+      const stored = storedKeys();
+      return json(res, 200, { storeReady: keyStore.ready, providers: router.report().map((p) => p.name),
+        fields: ADMIN_SETTABLE.map((k) => { const v = stored[k] ?? process.env[k] ?? ""; return { name: k, secret: isSecret(k), set: !!v, from: stored[k] ? "admin page" : v ? "environment" : "",
+          hint: !v ? "" : isSecret(k) ? `…${v.slice(-4)}` : v }; }) });
+    }
+    if (path === "/api/admin/settings") { // who does what, prices, markup
+      if (req.method === "PUT") { settings.update(await jsonBody(req, 64_000), router.report().map((p) => p.name.split(":")[0])); router.roles = settings.value.roles; }
+      return json(res, 200, settings.value);
+    }
+    if (path === "/api/admin/usage" && req.method === "GET") { // this month's (or ?month=YYYY-MM) AI use, cost and what to charge
+      const month = /^\d{4}-\d{2}$/.test(url.searchParams.get("month") ?? "") ? url.searchParams.get("month")! : new Date().toISOString().slice(0, 7);
+      const r = ledger.report(month, settings.value), modelOf = new Map(router.report().map((p) => [p.name, p.model]));
+      const institutions = tenants ? (await tenants.usageByProvider(month)).map((u) => {
+        const [pin, pout] = settings.value.prices[modelOf.get(u.provider) ?? ""] ?? [0, 0], cost = (u.tokensIn * pin + u.tokensOut * pout) / 1e6;
+        return { ...u, model: modelOf.get(u.provider) ?? "", costUsd: Math.round(cost * 1e4) / 1e4, chargeUsd: Math.round(cost * settings.value.markup * 1e4) / 1e4 };
+      }) : null;
+      if (url.searchParams.get("format") === "csv") {
+        res.writeHead(200, { "content-type": "text/csv; charset=utf-8", "content-disposition": `attachment; filename="liveboard-usage-${month}.csv"`, "cache-control": "no-store", ...SECURITY_HEADERS });
+        return res.end(toCsv(institutions ?? r.rows));
+      }
+      return json(res, 200, { ...r, institutions });
+    }
     if (path === "/api/admin/institutions" && req.method === "GET") return tenants ? json(res, 200, await tenants.report()) : json(res, 404, { error: "Institutions mode is off (no DATABASE_URL)." });
     const p = path.match(/^\/api\/admin\/providers\/([a-z]+)$/);
     if (p && req.method === "PUT") { const b = await jsonBody(req); return router.setEnabled(p[1], b.enabled === true) ? json(res, 200, router.report()) : json(res, 404, { error: "unknown provider" }); }
@@ -418,3 +448,4 @@ server.listen(config.port, config.host, () => {
   console.log(`AI providers: ${ai.join(" -> ") || "none configured (manual templates only)"}; speech-to-text: ${stt.available ? "Groq Whisper" : "browser only"}`);
 });
 export { server };
+for (const sig of ["SIGTERM", "SIGINT"] as const) process.once(sig, () => { ledger.flush(); process.exit(0); }); // keep the last seconds of usage

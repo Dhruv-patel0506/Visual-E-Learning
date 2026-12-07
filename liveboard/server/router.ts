@@ -5,7 +5,11 @@ import Anthropic from "@anthropic-ai/sdk";
 import type { ProviderConfig } from "./config.ts";
 
 /** `images`: base64 JPEGs sent with the user text (LiveBoard Buddy's screenshots). */
-export interface CompletionRequest { system: string; user: string; maxTokens: number; temperature?: number; images?: string[] }
+export interface CompletionRequest { system: string; user: string; maxTokens: number; temperature?: number; images?: string[]; role?: Role }
+/** The jobs an admin can give to a preferred provider (admin page, "Who does what"). */
+export const ROLES = ["buddy", "explain", "model3d"] as const;
+export type Role = (typeof ROLES)[number];
+export interface UsageEvent { provider: string; model: string; role: Role | ""; tokensIn: number; tokensOut: number }
 export interface Completion { text: string; tokensIn: number; tokensOut: number }
 export type FailureKind = "rate_limit" | "transient" | "auth" | "bad_request" | "bad_output";
 
@@ -78,7 +82,8 @@ export function openAiProvider(c: ProviderConfig, fetchImpl: Fetch = fetch): Pro
       const data = await call(fetchImpl, `${c.baseUrl}/chat/completions`, {
         method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${c.apiKey}`, ...c.extraHeaders },
         body: JSON.stringify({
-          model: c.model, temperature: r.temperature ?? 0.3, max_tokens: r.maxTokens,
+          model: c.model, ...(c.official // GPT-5/6 on api.openai.com: these replace max_tokens and temperature
+            ? { max_completion_tokens: r.maxTokens + 2000, reasoning_effort: "low" } : { temperature: r.temperature ?? 0.3, max_tokens: r.maxTokens }),
           messages: [{ role: "system", content: r.system }, { role: "user", content: r.images?.length
             ? [...r.images.map((d) => ({ type: "image_url", image_url: { url: `data:image/jpeg;base64,${d}` } })), { type: "text", text: r.user }]
             : r.user }],
@@ -140,11 +145,26 @@ interface Health {
 
 export class Router {
   private health = new Map<string, Health>();
-  private providers: Provider[]; private now: () => number;
+  private providers: Provider[] = []; private now: () => number; private disabled: Set<string>;
+  /** Per job, the providers to try first (in order); the rest follow in the usual order. */
+  roles: Partial<Record<Role, string[]>> = {};
+  /** Every completion the providers billed (also when the output was then rejected): for the cost report. */
+  onUsage: (u: UsageEvent) => void = () => {};
   constructor(providers: Provider[], disabled: Set<string> = new Set(), now: () => number = Date.now) {
-    this.providers = providers; this.now = now;
-    for (const p of providers) this.health.set(p.name, { enabled: !disabled.has(p.name), cooldownUntil: 0, failures: 0, lastError: "",
-      day: "", requests: 0, errors: 0, tokensIn: 0, tokensOut: 0, latencyMs: 0 });
+    this.now = now; this.disabled = disabled; this.replace(providers);
+  }
+
+  /** New providers (keys changed on the admin page). Health and today's counts carry over for names that stay. */
+  replace(providers: Provider[]) {
+    this.providers = providers;
+    for (const p of providers) if (!this.health.has(p.name)) this.health.set(p.name, { enabled: !this.disabled.has(p.name), cooldownUntil: 0, failures: 0,
+      lastError: "", day: "", requests: 0, errors: 0, tokensIn: 0, tokensOut: 0, latencyMs: 0 });
+  }
+
+  private order(role?: Role): Provider[] {
+    const first = (role && this.roles[role]) || [];
+    const rank = (p: Provider) => { const i = first.findIndex((n) => p.name === n || p.name.startsWith(`${n}:`)); return i < 0 ? first.length : i; };
+    return [...this.providers].sort((a, b) => rank(a) - rank(b)); // stable: ties keep the configured order
   }
 
   private today(h: Health) {
@@ -178,7 +198,7 @@ export class Router {
   /** Calls providers in order until one returns output that `accept` approves (accept may throw bad_output). */
   async complete<T>(req: CompletionRequest, accept: (text: string) => T, timeoutMs: number): Promise<{ value: T; provider: string; model: string; completion: Completion }> {
     const attempts: AllProvidersFailed["attempts"] = [];
-    for (const p of this.providers) {
+    for (const p of this.order(req.role)) {
       const why = this.unavailable(p);
       if (why) { attempts.push({ provider: p.name, kind: "skipped", message: why }); continue; }
       const h = this.health.get(p.name)!, started = this.now();
@@ -186,6 +206,7 @@ export class Router {
       try {
         const completion = await p.complete(req, timeoutMs);
         h.tokensIn += completion.tokensIn; h.tokensOut += completion.tokensOut;
+        this.onUsage({ provider: p.name, model: p.model, role: req.role ?? "", tokensIn: completion.tokensIn, tokensOut: completion.tokensOut });
         h.latencyMs = this.now() - started;
         const value = accept(completion.text);
         h.failures = 0; h.lastError = "";

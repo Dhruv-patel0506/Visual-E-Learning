@@ -157,6 +157,14 @@ export class Tenants {
     return (await this.pool.query("DELETE FROM lessons WHERE institution_id = $1 AND id = $2", [institutionId, id])).rowCount === 1;
   }
 
+  /** Tokens per institution and provider in a month ("YYYY-MM"), for the bill: the admin page prices them. */
+  async usageByProvider(month: string) {
+    const r = await this.pool.query(`SELECT i.slug, i.name, coalesce(u.provider, '') AS provider, sum(u.tokens_in)::bigint AS tokens_in, sum(u.tokens_out)::bigint AS tokens_out,
+        count(*)::int AS events FROM usage_events u JOIN institutions i ON i.id = u.institution_id
+      WHERE u.at >= to_timestamp($1, 'YYYY-MM') AND u.at < to_timestamp($1, 'YYYY-MM') + interval '1 month' GROUP BY i.slug, i.name, u.provider ORDER BY i.slug`, [month]);
+    return r.rows.map((x) => ({ slug: x.slug as string, name: x.name as string, provider: x.provider as string, tokensIn: Number(x.tokens_in), tokensOut: Number(x.tokens_out), events: x.events as number }));
+  }
+
   /** This month's usage per institution, for the admin report. */
   async report() {
     const r = await this.pool.query(`SELECT i.slug, i.name, i.tier, i.active, i.max_seats, i.monthly_token_quota::bigint AS quota,

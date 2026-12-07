@@ -94,6 +94,17 @@ AI-predicted values (wrong too often for teaching). Gemini overload: `GEMINI_FAL
 gemini-3.5-flash) is tried with the same key, transient cooldowns stop at 60 s, and a busy provider is reported as
 busy with a retry time, not as a missing key.
 
+## D21 — Provider keys on an admin page, jobs per provider, a cost ledger
+Owners bring their clients' keys, so keys can be pasted on `/admin` instead of only set as host env vars. They are
+stored AES-256-GCM encrypted under KEYS_SECRET (scrypt-derived), which never leaves the host; without it the page
+refuses to store keys rather than write them in clear. Only an allow-list of names can be set, and values never come
+back to the browser. Each AI call carries its job (buddy / explain / model3d); the admin picks the provider tried
+first per job, and the existing fallback chain does the rest. The router reports every billed completion (also ones
+whose output was rejected, since they were paid for) to a monthly ledger file; cost = tokens x an editable price list,
+charge = cost x markup. Per-institution billing uses the existing usage_events (provider -> current model price).
+GPT-6 on api.openai.com is its own provider: it takes max_completion_tokens and reasoning_effort, not max_tokens or
+temperature.
+
 ## D20 — LiveBoard Buddy is a web page, not an installed app
 Students get help on their own screen in the browser: `/buddy/<class code>` shares a window or the screen
 (getDisplayMedia, Chrome/Edge on Windows and Mac), and the AI answers aloud and draws on it: a flying pointer, boxes,

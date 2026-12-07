@@ -134,12 +134,11 @@ test("says 'busy, try again in N s' when keys are set but cooling down, and 'no 
 
 test("a Gemini fallback model is its own provider, tried after the main one", async () => {
   process.env.GEMINI_API_KEY = "k"; process.env.AI_PROVIDERS = "gemini"; delete process.env.GEMINI_FALLBACK_MODELS;
-  const { config } = await import(`../server/config.ts?fallback=${Date.now()}`);
-  assert.deepEqual(config.providers.map((p: { name: string; model: string }) => [p.name, p.model]),
-    [["gemini", "gemini-3.5-flash-lite"], ["gemini:gemini-3.5-flash", "gemini-3.5-flash"]]);
-  assert.deepEqual(config.providers.map((p: { dailyLimit: number }) => p.dailyLimit), [200, 200], "one key, one daily budget");
+  const { providers } = await import("../server/config.ts");
+  assert.deepEqual(providers().map((p) => [p.name, p.model]), [["gemini", "gemini-3.5-flash-lite"], ["gemini:gemini-3.5-flash", "gemini-3.5-flash"]]);
+  assert.deepEqual(providers().map((p) => p.dailyLimit), [200, 200], "one key, one daily budget");
+  assert.deepEqual(providers({ GEMINI_MODEL: "gemini-3.8-flash" })[0].model, "gemini-3.8-flash", "a model set on the admin page wins over the env");
   process.env.AI_DISABLED = "gemini";
-  const off = (await import(`../server/config.ts?off=${Date.now()}`)).config;
-  assert.deepEqual(off.providers.map((p: { name: string }) => p.name), ["gemini"], "disabling gemini disables its backups");
+  assert.deepEqual(providers().map((p) => p.name), ["gemini"], "disabling gemini disables its backups");
   delete process.env.AI_DISABLED;
 });

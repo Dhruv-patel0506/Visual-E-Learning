@@ -399,7 +399,7 @@ export class Explainer {
   async scene(router: Router, r: SceneRequest, timeoutMs = 90_000) {
     const hit = await this.cachedScene(r);
     if (hit) return { scene: hit, provider: "cache", model: "", tokensIn: 0, tokensOut: 0, cached: true };
-    const ask = () => router.complete({ system: SCENE_PROMPT, user: sceneUserPrompt(r), maxTokens: r.deep ? 14_000 : 9000, temperature: 0.5 }, (t) => acceptScene(t, isCoding(r)), timeoutMs);
+    const ask = () => router.complete({ role: "explain", system: SCENE_PROMPT, user: sceneUserPrompt(r), maxTokens: r.deep ? 14_000 : 9000, temperature: 0.5 }, (t) => acceptScene(t, isCoding(r)), timeoutMs);
     const { value, provider, model, completion } = await ask().catch(() => ask()); // one more try: answers vary call to call
     this.remember("scene", key(r), value, true);
     return { scene: value, provider, model, tokensIn: completion.tokensIn, tokensOut: completion.tokensOut, cached: false };
@@ -410,7 +410,7 @@ export class Explainer {
     const k = createHash("sha256").update(JSON.stringify({ v: "code1", ...r })).digest("hex");
     const hit = await this.reuse("scene", k, (v) => { if (!v) return null; const p = parseScene(v); return "scene" in p ? p.scene : null; });
     if (hit) return { scene: hit, provider: "cache", model: "", tokensIn: 0, tokensOut: 0, cached: true };
-    const ask = () => router.complete({ system: CODE_PROMPT, user: codeUserPrompt(r), maxTokens: 9000, temperature: 0.4 }, (t) => acceptCodeWalk(t, r), timeoutMs);
+    const ask = () => router.complete({ role: "explain", system: CODE_PROMPT, user: codeUserPrompt(r), maxTokens: 9000, temperature: 0.4 }, (t) => acceptCodeWalk(t, r), timeoutMs);
     const { value, provider, model, completion } = await ask().catch(() => ask());
     this.remember("scene", k, value, true);
     return { scene: value, provider, model, tokensIn: completion.tokensIn, tokensOut: completion.tokensOut, cached: false };
@@ -418,14 +418,14 @@ export class Explainer {
 
   /** A program for a code lab: written, fixed after a failed run, or improved. Not cached: each class can get a fresh one. */
   async lab(router: Router, r: LabRequest, timeoutMs = 60_000) {
-    const { value, provider, model, completion } = await router.complete({ system: LAB_PROMPT, user: labUserPrompt(r), maxTokens: 6000, temperature: 0.4 }, acceptLab, timeoutMs);
+    const { value, provider, model, completion } = await router.complete({ role: "explain", system: LAB_PROMPT, user: labUserPrompt(r), maxTokens: 6000, temperature: 0.4 }, acceptLab, timeoutMs);
     return { ...value, provider, model, tokensIn: completion.tokensIn, tokensOut: completion.tokensOut };
   }
 
   async model(router: Router, r: ModelRequest, timeoutMs = 90_000) {
     const hit = await this.cachedModel(r);
     if (hit) return { model3d: hit, provider: "cache", model: "", tokensIn: 0, tokensOut: 0, cached: true };
-    const ask = () => router.complete({ system: MODEL_PROMPT, user: modelUserPrompt(r), maxTokens: 12_000, temperature: 0.4 }, acceptModel, timeoutMs);
+    const ask = () => router.complete({ role: "model3d", system: MODEL_PROMPT, user: modelUserPrompt(r), maxTokens: 12_000, temperature: 0.4 }, acceptModel, timeoutMs);
     const { value, provider, model, completion } = await ask().catch(() => ask());
     this.remember("model", key(r), value, true);
     return { model3d: value, provider, model, tokensIn: completion.tokensIn, tokensOut: completion.tokensOut, cached: false };
@@ -433,7 +433,7 @@ export class Explainer {
 
   async plan(router: Router, r: PlanRequest, timeoutMs = 60_000) {
     const user = `TOPIC: ${r.topic}\nLEVEL: ${r.level}\nLENGTH: ${r.hours} hours, so about ${partsFor(r.hours, r.deep)} parts in total${r.deep ? "\nDEPTH: deep. Every part is one numbered syllabus point taught in full depth, like a university tutorial." : ""}`;
-    const { value, provider, model, completion } = await router.complete({ system: PLAN_PROMPT, user, maxTokens: 6000 }, (t) => acceptPlan(t), timeoutMs);
+    const { value, provider, model, completion } = await router.complete({ role: "explain", system: PLAN_PROMPT, user, maxTokens: 6000 }, (t) => acceptPlan(t), timeoutMs);
     return { plan: value, provider, model, tokensIn: completion.tokensIn, tokensOut: completion.tokensOut };
   }
 
@@ -444,7 +444,7 @@ export class Explainer {
     const done: { language: string; paragraphs: string[] }[] = [];
     let tokensIn = 0, tokensOut = 0;
     for (let i = 0; i < parts.length; i += 4) {
-      const translate = (c: string) => router.complete({ system: TRANSLATE_PROMPT, user: c, maxTokens: 8000 }, (t) => {
+      const translate = (c: string) => router.complete({ role: "explain", system: TRANSLATE_PROMPT, user: c, maxTokens: 8000 }, (t) => {
         const v = json(t), paragraphs = (Array.isArray(v.paragraphs) ? v.paragraphs : []).map((p) => clean(p, 1500)).filter(Boolean);
         if (!paragraphs.length) throw new ProviderError("bad_output", "no paragraphs in the translation");
         return { language: clean(v.language, 40) || "unknown", paragraphs };
@@ -457,7 +457,7 @@ export class Explainer {
     const languages = [...new Set(done.map((d) => d.language))];
     const words = paragraphs.join(" ").split(/\s+/).length;
     const user = `LEVEL: ${level}\nLENGTH: about ${Math.min(MAX_PARTS, Math.max(3, Math.ceil(words / 350)))} parts\nSOURCE:\n<<<\n${paragraphs.map((p, i) => `[P${i + 1}] ${p}`).join("\n")}\n>>>`;
-    const p = await router.complete({ system: PLAN_PROMPT, user, maxTokens: 8000 }, (t) => acceptPlan(t, paragraphs.length), timeoutMs);
+    const p = await router.complete({ role: "explain", system: PLAN_PROMPT, user, maxTokens: 8000 }, (t) => acceptPlan(t, paragraphs.length), timeoutMs);
     return { language: languages.join(", "), paragraphs, plan: p.value, provider: p.provider, model: p.model,
       tokensIn: tokensIn + p.completion.tokensIn, tokensOut: tokensOut + p.completion.tokensOut };
   }
