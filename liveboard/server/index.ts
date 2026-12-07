@@ -5,7 +5,7 @@ import { extname, join, normalize, resolve } from "node:path";
 import { WebSocketServer, type WebSocket } from "ws";
 import { config } from "./config.ts";
 import { OverlayMaker, parseOverlayRequest } from "./overlay.ts";
-import { Explainer, MAX_TRANSCRIPT, parseCodeRequest, parseLabRequest, parseModelRequest, parsePlanRequest, parseSceneRequest } from "./explainer.ts";
+import { Explainer, MAX_TRANSCRIPT, parseCodeRequest, parseLabRequest, parseModelRequest, parsePlanRequest, parseSceneRequest, type ModelRequest } from "./explainer.ts";
 import { FileStore, dbStore } from "./store.ts";
 import { LEVELS } from "./lessons.ts";
 import { generateLesson, parseLessonRequest, savedLessonProblem } from "./lessons.ts";
@@ -13,7 +13,7 @@ import { Planner, PlanCache } from "./planner.ts";
 import { makeProvider, Router } from "./router.ts";
 import { customLab, loadLabs, SqlSandbox } from "./sandbox.ts";
 import { Sessions, type Meter, type Session } from "./sessions.ts";
-import { BUDDY_MAX_BODY, buddyPrompt, classContext, parseBuddyRequest } from "./buddy.ts";
+import { acceptBuddy, BUDDY_MAX_BODY, buddyPrompt, classContext, parseBuddyRequest, type BuddyRequest } from "./buddy.ts";
 import { Tenants } from "./tenants.ts";
 import { SpeechToText } from "./stt.ts";
 
@@ -172,21 +172,27 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     if (action === "/scene" && req.method === "GET") return json(res, 200, { session: sessions.publicInfo(s), scene: s.scene, quiz: sessions.quizFor(s), lab: s.lab ?? null,
       overlay: s.overlay ?? null, ink: s.ink ?? [], explain: s.explain ?? null, model3d: s.model3d ?? null });
     if (action === "/vote" && req.method === "POST") { const b = await jsonBody(req); sessions.vote(s, b.voter, b.id, b.choice); return json(res, 200, { ok: true }); }
-    if (action === "/buddy" && req.method === "POST") { // the Windows desktop buddy (desktop-buddy/): a student's screen question in this class.
-      // Open to anyone with the class code, like the board; AI_BUDDY_PER_SESSION caps the whole class (0 turns it off)
+    if ((action === "/buddy" || action === "/buddymodel") && req.method === "POST") { // LiveBoard Buddy: a student's question about their shared screen.
+      // Open to anyone with the class code, like the board; AI_BUDDY_PER_SESSION caps the whole class (0 turns it off).
       if (s.status !== "live") return json(res, 410, { error: "This class has ended." });
       if (!allow(`buddy:${s.id}:${ip}`, 120, 60_000)) return json(res, 429, { error: "Too many questions; wait a moment." });
-      const r = parseBuddyRequest(await jsonBody(req, BUDDY_MAX_BODY));
+      const b = await jsonBody(req, action === "/buddy" ? BUDDY_MAX_BODY : 8_000);
+      const r = action === "/buddy" ? parseBuddyRequest(b) : parseModelRequest({ topic: b.topic, question: b.question });
       if (typeof r === "string") return json(res, 400, { error: r });
-      const stop = await aiGate(s, (s.buddy ?? 0) >= config.buddyPerSession && (config.buddyPerSession ? `This class already asked the buddy ${config.buddyPerSession} questions.` : "The desktop buddy is turned off on this server."));
+      if (action === "/buddymodel") { const hit = await explainer.cachedModel(r as ModelRequest); if (hit) return json(res, 200, { model3d: hit, cached: true }); }
+      const stop = await aiGate(s, (s.buddy ?? 0) >= config.buddyPerSession && (config.buddyPerSession ? `This class already asked the buddy ${config.buddyPerSession} questions.` : "LiveBoard Buddy is turned off on this server."));
       if (stop) return json(res, stop.status, { error: stop.error });
       s.buddy = (s.buddy ?? 0) + 1; s.aiCalls++;
       try { // the screenshots live only in this request: never stored or logged
-        const p = buddyPrompt(r, classContext(s));
-        const out = await router.complete({ ...p, images: r.images, plain: true, maxTokens: 1500 }, (t) => {
-          if (!t.trim()) throw new Error("empty answer"); return t.trim(); }, Math.max(config.aiTimeoutMs, 45_000));
+        if (action === "/buddymodel") { // the 3D model the buddy puts over the screen: built once per topic, then reused
+          const out = await explainer.model(router, r as ModelRequest);
+          if (s.institutionId) meter?.record(s, "board", { provider: out.provider, tokensIn: out.tokensIn, tokensOut: out.tokensOut });
+          return json(res, 200, { model3d: out.model3d, cached: out.cached });
+        }
+        const q = r as BuddyRequest, p = buddyPrompt(q, classContext(s));
+        const out = await router.complete({ ...p, images: q.images, maxTokens: 1500, temperature: 0.3 }, (t) => acceptBuddy(t, q.size), Math.max(config.aiTimeoutMs, 45_000));
         if (s.institutionId) meter?.record(s, "board", { provider: out.provider, tokensIn: out.completion.tokensIn, tokensOut: out.completion.tokensOut });
-        return json(res, 200, { text: out.value, provider: out.provider, model: out.model });
+        return json(res, 200, { answer: out.value, provider: out.provider });
       } catch (e) { console.error("buddy failed:", (e as Error).message); return json(res, 502, { error: router.whyUnavailable() || "The AI could not answer. Try again." }); }
     }
     if (!teacherOnly(s, req)) return json(res, 403, { error: "Teacher key required." });

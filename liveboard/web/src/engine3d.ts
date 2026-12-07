@@ -125,9 +125,11 @@ export class Engine3D {
 
   private canvas: HTMLCanvasElement; private composer: EffectComposer; private bloom: UnrealBloomPass;
   private stage: { grid: THREE.Object3D; floor: THREE.Object3D; stars: THREE.Points };
-  constructor(canvas: HTMLCanvasElement, labels: HTMLElement) {
-    this.canvas = canvas; this.labels = labels;
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false, preserveDrawingBuffer: true });
+  /** overlay: drawn over something else (LiveBoard Buddy over a shared screen): see-through, no floor, grid or bloom. */
+  private overlay: boolean;
+  constructor(canvas: HTMLCanvasElement, labels: HTMLElement, opts: { overlay?: boolean } = {}) {
+    this.canvas = canvas; this.labels = labels; this.overlay = !!opts.overlay;
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: this.overlay, preserveDrawingBuffer: true });
     this.renderer.setPixelRatio(Math.min(2, devicePixelRatio)); this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.shadowMap.enabled = true; this.renderer.shadowMap.type = THREE.PCFSoftShadowMap; // soft contact shadows ground the model
     this.scene.background = new THREE.Color("#0f172a");
@@ -148,7 +150,8 @@ export class Engine3D {
     // Glow: hot, emissive things (stars, plasma, lasers, LEDs, particles) bleed light like a camera sees them.
     this.composer = new EffectComposer(this.renderer);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.85, 0.45, 0.82); this.composer.addPass(this.bloom);
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.85, 0.45, 0.82);
+    if (!this.overlay) this.composer.addPass(this.bloom); // bloom paints the whole frame opaque
     this.composer.addPass(new OutputPass());
     this.scene.add(this.root);
     this.controls = new OrbitControls(this.camera, canvas);
@@ -183,6 +186,7 @@ export class Engine3D {
     const bd = model.backdrop ?? "studio"; // the world around the model
     this.scene.background = new THREE.Color({ studio: "#0f172a", space: "#01020a", dark: "#05070f", sky: "#9cc8f0" }[bd]);
     this.stage.stars.visible = bd === "space"; this.stage.grid.visible = bd === "studio"; this.stage.floor.visible = bd !== "space";
+    if (this.overlay) { this.scene.background = null; this.stage.stars.visible = this.stage.grid.visible = this.stage.floor.visible = false; }
     // Explode directions: each top-level part moves away from the centre of the whole object.
     this.root.updateMatrixWorld(true);
     const box = new THREE.Box3().setFromObject(this.root);

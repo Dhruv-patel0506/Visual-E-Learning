@@ -4,8 +4,8 @@
 import Anthropic from "@anthropic-ai/sdk";
 import type { ProviderConfig } from "./config.ts";
 
-/** `images`: base64 JPEGs sent with the user text (the desktop buddy's screenshots). `plain`: free text, not JSON mode. */
-export interface CompletionRequest { system: string; user: string; maxTokens: number; temperature?: number; images?: string[]; plain?: boolean }
+/** `images`: base64 JPEGs sent with the user text (LiveBoard Buddy's screenshots). */
+export interface CompletionRequest { system: string; user: string; maxTokens: number; temperature?: number; images?: string[] }
 export interface Completion { text: string; tokensIn: number; tokensOut: number }
 export type FailureKind = "rate_limit" | "transient" | "auth" | "bad_request" | "bad_output";
 
@@ -58,7 +58,7 @@ export function geminiProvider(c: ProviderConfig, fetchImpl: Fetch = fetch): Pro
         body: JSON.stringify({
           systemInstruction: { parts: [{ text: r.system }] },
           contents: [{ role: "user", parts: [...(r.images ?? []).map((data) => ({ inlineData: { mimeType: "image/jpeg", data } })), { text: r.user }] }],
-          generationConfig: { temperature: r.temperature ?? 0.3, maxOutputTokens: r.maxTokens, ...(c.jsonMode && !r.plain ? { responseMimeType: "application/json" } : {}) },
+          generationConfig: { temperature: r.temperature ?? 0.3, maxOutputTokens: r.maxTokens, ...(c.jsonMode ? { responseMimeType: "application/json" } : {}) },
         }),
       }, timeoutMs) as { candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] }; finishReason?: string }[];
         usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number }; promptFeedback?: { blockReason?: string } };
@@ -82,7 +82,7 @@ export function openAiProvider(c: ProviderConfig, fetchImpl: Fetch = fetch): Pro
           messages: [{ role: "system", content: r.system }, { role: "user", content: r.images?.length
             ? [...r.images.map((d) => ({ type: "image_url", image_url: { url: `data:image/jpeg;base64,${d}` } })), { type: "text", text: r.user }]
             : r.user }],
-          ...(c.jsonMode && !r.plain ? { response_format: { type: "json_object" } } : {}),
+          ...(c.jsonMode ? { response_format: { type: "json_object" } } : {}),
         }),
       }, timeoutMs) as { choices?: { message?: { content?: string } }[]; usage?: { prompt_tokens?: number; completion_tokens?: number } };
       const text = data.choices?.[0]?.message?.content ?? "";
@@ -105,7 +105,7 @@ export function anthropicProvider(c: ProviderConfig, fetchImpl: Fetch = fetch): 
           model: c.model,
           max_tokens: r.maxTokens + 4000,            // headroom: adaptive thinking tokens count toward max_tokens
           output_config: { effort: "low" },          // structured JSON drafting, not deep reasoning; keeps it fast and cheap
-          system: r.plain ? r.system : `${r.system}\n\nReply with the JSON object only.`,
+          system: `${r.system}\n\nReply with the JSON object only.`,
           messages: [{ role: "user", content: r.images?.length
             ? [...r.images.map((data) => ({ type: "image" as const, source: { type: "base64" as const, media_type: "image/jpeg" as const, data } })), { type: "text" as const, text: r.user }]
             : r.user }],

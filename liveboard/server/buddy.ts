@@ -1,20 +1,22 @@
-// The desktop buddy (desktop-buddy/, a Windows app that points at things on the student's screen) asks its questions
-// through this server, so the institution's AI keys never leave the server and every question is tied to a live class.
-// Screenshots go to the AI provider and nowhere else: never stored, never logged.
+// LiveBoard Buddy: a student shares their screen in the browser and asks about it; the AI answers aloud and draws on
+// it (shared/buddy.ts). Questions go through this server, so the institution's AI keys never reach the student and
+// every question is tied to a live class. Screenshots go to the AI provider and nowhere else: never stored or logged.
 import { z } from "zod";
+import { BUDDY_PROMPT, BuddyAnswer } from "../shared/buddy.ts";
 import { describeScene, type SceneState } from "../shared/scene.ts";
 import type { Scene } from "../shared/sketch.ts";
 
-// A 1280-wide JPEG (what the buddy sends) is ~100-400 kB, ~0.5 MB as base64.
-const IMAGE = z.string().max(2_000_000).regex(/^[A-Za-z0-9+/]+={0,2}$/, "images must be base64 JPEG");
+// A 1600-wide JPEG (what the page sends) is ~150-500 kB, ~0.7 MB as base64.
+const IMAGE = z.string().max(2_500_000).regex(/^[A-Za-z0-9+/]+={0,2}$/, "images must be base64 JPEG");
+const Px = z.number().int().min(16).max(8000);
 export const BuddyRequest = z.strictObject({
-  question: z.string().trim().min(1).max(4000),
-  system: z.string().max(16_000).default(""),       // the buddy's own instructions (pointing format, locator grids)
-  images: z.array(IMAGE).max(4).default([]),
-  history: z.array(z.strictObject({ role: z.enum(["user", "assistant"]), content: z.string().max(4000) })).max(12).default([]),
+  question: z.string().trim().min(1).max(2000),
+  images: z.array(IMAGE).max(2).default([]),                     // the shared screen now (and optionally a zoomed part)
+  size: z.strictObject({ w: Px, h: Px }).optional(),             // pixel size of images[0]
+  history: z.array(z.strictObject({ role: z.enum(["user", "assistant"]), content: z.string().max(2000) })).max(10).default([]),
 });
 export type BuddyRequest = z.infer<typeof BuddyRequest>;
-export const BUDDY_MAX_BODY = 8_500_000;
+export const BUDDY_MAX_BODY = 5_500_000;
 
 export function parseBuddyRequest(b: unknown): BuddyRequest | string {
   const r = BuddyRequest.safeParse(b);
@@ -32,12 +34,27 @@ export function classContext(s: { subject: string; scene: SceneState; explain?: 
   return lines.join("\n");
 }
 
-/** The prompt for the router: the buddy's instructions, the class context, then the conversation so far. */
 export function buddyPrompt(r: BuddyRequest, context: string): { system: string; user: string } {
-  const system = `${r.system || "You are a patient tutor who can see the student's screen. Answer in short spoken sentences."}
-
-CLASS CONTEXT (from the teacher's live lesson; use it to connect your answer to what the class is learning):
-${context}`;
   const past = r.history.map((m) => `${m.role === "user" ? "Student" : "You"}: ${m.content}`).join("\n");
-  return { system, user: past ? `Conversation so far:\n${past}\n\nStudent now: ${r.question}` : r.question };
+  const screen = !r.images.length ? "No screen is shared: answer without marks."
+    : `The screenshot is ${r.size ? `${r.size.w}x${r.size.h}` : "unknown size"} pixels.${r.images.length > 1 ? " The second image is a zoomed part of it, for reading; mark on the first." : ""}`;
+  return {
+    system: `${BUDDY_PROMPT}\n\nCLASS CONTEXT (the teacher's live lesson):\n${context}`,
+    user: [past && `Conversation so far:\n${past}`, screen, `Student now: <<<${r.question}>>>`].filter(Boolean).join("\n\n"),
+  };
+}
+
+/** The AI's JSON, checked; marks are clamped to the screenshot so nothing is drawn off screen. */
+export function acceptBuddy(text: string, size?: { w: number; h: number }): BuddyAnswer {
+  const m = text.match(/\{[\s\S]*\}/);
+  let raw: unknown;
+  try { raw = JSON.parse(m ? m[0] : text); } catch { throw new Error("the answer was not JSON"); }
+  const r = BuddyAnswer.safeParse(raw);
+  if (!r.success) throw new Error(`the answer did not match: ${r.error.issues[0]?.path.join(".")} ${r.error.issues[0]?.message}`);
+  if (!size) return { ...r.data, marks: [], model: r.data.model && { ...r.data.model, x: 0, y: 0 } };
+  const cx = (v: number) => Math.min(v, size.w), cy = (v: number) => Math.min(v, size.h);
+  const marks = r.data.marks.map((k) => k.kind === "arrow" ? { ...k, x1: cx(k.x1), y1: cy(k.y1), x2: cx(k.x2), y2: cy(k.y2) }
+    : k.kind === "box" ? { ...k, x: cx(k.x), y: cy(k.y), w: Math.min(k.w, size.w - cx(k.x)), h: Math.min(k.h, size.h - cy(k.y)) }
+    : { ...k, x: cx(k.x), y: cy(k.y) });
+  return { ...r.data, marks, model: r.data.model && { ...r.data.model, x: cx(r.data.model.x), y: cy(r.data.model.y) } };
 }

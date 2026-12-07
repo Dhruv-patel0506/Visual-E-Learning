@@ -16,6 +16,7 @@ export function Student({ id }: { id: string }) {
       <header className="bar">
         <strong>{live.info?.subject || "Live lesson"}</strong>
         <span className={`chip ${live.conn}`}>{live.info?.status === "ended" ? "lesson ended" : live.conn}</span>
+        {live.info?.status !== "ended" && <a className="button small" href={`/buddy/${id}`} target="_blank" rel="noopener">🖥 Help on my screen</a>}
       </header>
       {live.explain && <div className="player explain-stage">
         <LessonCard scene={live.explain.scene} step={live.explain.step} where={live.explain.scene.title} />

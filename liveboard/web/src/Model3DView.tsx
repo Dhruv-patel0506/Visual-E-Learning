@@ -6,7 +6,8 @@ import type { Model3D, Part3D } from "../../shared/model3d.ts";
 import type { Engine3D } from "./engine3d.ts";
 import { download } from "./saveBoard.ts";
 
-export function Model3DView({ model, step, onAsk }: { model: Model3D; step: number; onAsk?(q: string): void }) {
+/** overlay: see-through, drawn over a shared screen (LiveBoard Buddy). */
+export function Model3DView({ model, step, onAsk, overlay = false }: { model: Model3D; step: number; onAsk?(q: string): void; overlay?: boolean }) {
   const canvas = useRef<HTMLCanvasElement>(null), tags = useRef<HTMLDivElement>(null), eng = useRef<Engine3D | null>(null);
   const [ready, setReady] = useState(false), [failed, setFailed] = useState(false), [picked, setPicked] = useState<Part3D | null>(null);
   const [playing, setPlaying] = useState(true), [xray, setXray] = useState(false), [explode, setExplode] = useState(0), [labels, setLabels] = useState<"auto" | "all" | "off">("auto");
@@ -15,18 +16,18 @@ export function Model3DView({ model, step, onAsk }: { model: Model3D; step: numb
     let gone = false;
     void import("./engine3d.ts").then(({ Engine3D }) => {
       if (gone || !canvas.current || !tags.current) return;
-      try { eng.current = new Engine3D(canvas.current, tags.current); } catch { setFailed(true); return; } // no WebGL
+      try { eng.current = new Engine3D(canvas.current, tags.current, { overlay }); } catch { setFailed(true); return; } // no WebGL
       eng.current.onSelect = setPicked; setPlaying(eng.current.isPlaying); setReady(true);
     });
     return () => { gone = true; eng.current?.destroy(); eng.current = null; };
-  }, []);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (ready) { eng.current!.load(model); setPicked(null); eng.current!.setStep(step, true); } }, [ready, model]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (ready) eng.current!.setStep(step); }, [ready, step]);
   useEffect(() => { if (!ready) return; Object.assign(eng.current!.view, { xrayAll: xray, explode, labels }); eng.current!.refresh(); }, [ready, xray, explode, labels]);
 
   if (failed) return <p className="muted small">3D needs WebGL, which this device or browser has turned off. The drawing above still works.</p>;
   return (
-    <div className="model3d">
+    <div className={overlay ? "model3d overlay" : "model3d"}>
       <div className="model3d-stage">
         <canvas ref={canvas} aria-label={`3D model: ${model.title}. Drag to turn, scroll to zoom.`} />
         <div ref={tags} className="tags3d" aria-hidden="true" />

@@ -94,16 +94,16 @@ AI-predicted values (wrong too often for teaching). Gemini overload: `GEMINI_FAL
 gemini-3.5-flash) is tried with the same key, transient cooldowns stop at 60 s, and a busy provider is reported as
 busy with a retry time, not as a missing key.
 
-## D20 — Desktop buddy: vendor clicky-windows, answer through the LiveBoard server
-HeyClicky-style help on the student's own screen comes from vendoring clicky-windows (MIT, Python/PyQt6, a port of
-farzaa/clicky, MIT) into `desktop-buddy/` rather than rewriting it: it already does screen capture, push-to-talk,
-pointing (grid locator) and voice on Windows. (Neither project has a 3D engine: the "overlay" is a 2D pointer on a
-transparent click-through window; our 3D stays in the web app.) The only coupling is a new AI provider that posts the
-question and screenshots to `POST /api/sessions/<code>/buddy`, so schools pay for and keep the AI keys on their
-server, quotas and metering apply, and answers know the class's current lesson. The route is open to anyone with the
-class code (like the board itself), capped per class by AI_BUDDY_PER_SESSION and per IP; screenshots live only in the
-request. The router gained `images` and `plain` (free-text) on CompletionRequest for this. The app keeps its upstream
-name for now; it must be renamed before it ships to clients under our brand.
+## D20 — LiveBoard Buddy is a web page, not an installed app
+Students get help on their own screen in the browser: `/buddy/<class code>` shares a window or the screen
+(getDisplayMedia, Chrome/Edge on Windows and Mac), and the AI answers aloud and draws on it: a flying pointer, boxes,
+circles, arrows, notes, numbered steps, and a live 3D model over the screen (the 3D engine in a see-through overlay
+mode). The design follows farzaa/clicky (MIT: answer + pointing protocol, curved-arc flight) but nothing is installed;
+the Python Windows port tried first was removed. The answer is JSON (shared/buddy.ts), checked and clamped to the
+screenshot; the server owns the prompt (the page cannot send instructions), adds the class's current lesson, and caps
+questions per class (AI_BUDDY_PER_SESSION, 0 = off) and per IP. Screenshots live only in the request. 3D models come
+from the same per-topic cache as the explainer, so a topic built once is free for every later class. Drawing over
+other apps outside the browser needs the desktop wrapper (ai-tutor-platform/desktop: transparent click-through window).
 
 ## D19 — Course Mat, deep code labs, particle 3D; no video-generation service in the live path
 The teacher page is split into three modes. The Course Mat composes premade lessons (by reference; loaded from the

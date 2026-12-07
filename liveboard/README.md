@@ -284,16 +284,16 @@ AI drafts as full lessons when you confirm. "✓ Confirm the flow" lays the flow
 lesson: talking points, the code with its notes and real outputs, tables, diagrams and quiz questions. "▶ Teach this
 flow" opens it in the lesson player (students see each beat's visual). The mat is kept in the browser.
 
-## Desktop buddy (Windows): help on the student's own screen
+## LiveBoard Buddy: help on the student's own screen
 
-`desktop-buddy/` is a Windows app (MIT, from clicky-windows) that lives next to the student's cursor: hold Ctrl + Win,
-ask about anything on screen (an IDE error, a menu in Excel, a chart), and it answers aloud and flies to the thing to
-click. Students join the class from its tray menu (*Join a LiveBoard class…*: this server's address and the class
-code), and then every question goes to `POST /api/sessions/<code>/buddy` with the screenshot. The server adds what the
-class is on (lesson, step, board), asks this server's AI providers (screenshots go to the provider for that answer and
-are never stored or logged), and counts it toward the institution's quota. Students need no API key.
-`AI_BUDDY_PER_SESSION` (default 600; one question can take 2-3 calls when the buddy locates a button) caps the whole
-class; 0 turns the buddy off. See `desktop-buddy/README.md` for building the installer.
+Students open **🖥 Help on my screen** on the class page (or `/buddy/<class code>`), share a window or their whole
+screen (Chrome or Edge, Windows or Mac; nothing to install) and ask by voice or typing: "why is this red?", "where do I
+click to export?". The buddy answers aloud and draws on the shared screen: it flies to the thing to click, frames and
+circles areas, draws arrows, writes notes, lists steps ("next" advances), and when a 3D model explains it better (the
+heart, a gear train, a supernova) puts the live 3D model over the screen. The screenshot goes to this server's AI
+providers for that one answer and is never stored or logged; the class's current lesson is added so answers connect to
+it. `AI_BUDDY_PER_SESSION` (default 600) caps a class's questions; 0 turns the buddy off. 3D models reuse the per-topic
+cache, so a topic built once costs nothing the next time.
 
 ## Live Explainer: the AI teaches by drawing
 
