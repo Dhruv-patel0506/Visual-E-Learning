@@ -295,6 +295,20 @@ providers for that one answer and is never stored or logged; the class's current
 it. `AI_BUDDY_PER_SESSION` (default 600) caps a class's questions; 0 turns the buddy off. 3D models reuse the per-topic
 cache, so a topic built once costs nothing the next time.
 
+## Demo mode and spending safety (no keys, no spend)
+
+With no AI key, LiveBoard runs in **demo mode**: lessons, courses, 3D models, the screen buddy, code walks, labs and
+the live board answer from the sample files in `demo/` and `examples/` (plain JSON; `{{topic}}` becomes the topic).
+Demo answers are free, never billed and never saved as a topic's lesson, so real lessons are made fresh once keys
+are added. Workbench lesson packs and small 3D overlays have no sample yet and say so.
+
+- **AI mode** (admin page, usage tab; default from `AI_DEMO`): *auto* = demo until a key is added, *on* = always
+  demo (safe for sales demos even with keys), *off* = real AI only.
+- **Monthly budget**: once this month's cost reaches it, paid AI, studio voice and video clips stop with a clear
+  message until next month or until it is raised. 0 = no cap.
+- **Free key checks**: the Test buttons and `npm run check-keys` only list the models and voices a key can use; they
+  never generate anything. Run `npm run check-keys` after adding keys: it prints OK / !! per service.
+
 ## Admin: keys, who does what, usage and billing
 
 `/admin` (needs `ADMIN_TOKEN`) is the owner's page:

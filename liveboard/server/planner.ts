@@ -144,7 +144,7 @@ export class Planner {
     const { value, provider, model, completion } = await this.router.complete(
       { system: SYSTEM_PROMPT, user: buildUserPrompt(mode, speech, ctx, request), maxTokens: this.opts.maxTokens },
       acceptPlan, this.opts.timeoutMs);
-    if (value.plan.decision === "new") this.cache.set(k, value.plan);
+    if (value.plan.decision === "new" && provider !== "demo") this.cache.set(k, value.plan); // demo samples are never cached
     return { plan: value.plan, provider, model, cached: false, dropped: value.dropped, tokensIn: completion.tokensIn, tokensOut: completion.tokensOut };
   }
 }

@@ -150,6 +150,8 @@ export class Router {
   roles: Partial<Record<Role, string[]>> = {};
   /** Every completion the providers billed (also when the output was then rejected): for the cost report. */
   onUsage: (u: UsageEvent) => void = () => {};
+  /** Why paid providers must not be called now (e.g. the monthly budget is reached), or "". The demo provider is free. */
+  paused: () => string = () => "";
   constructor(providers: Provider[], disabled: Set<string> = new Set(), now: () => number = Date.now) {
     this.now = now; this.disabled = disabled; this.replace(providers);
   }
@@ -177,6 +179,7 @@ export class Router {
   private unavailable(p: Provider): string {
     const h = this.today(this.health.get(p.name)!);
     if (!p.configured) return "no key";
+    if (p.name !== "demo") { const why = this.paused(); if (why) return why; }
     if (!h.enabled) return "disabled";
     if (h.cooldownUntil > this.now()) return `cooling down ${Math.ceil((h.cooldownUntil - this.now()) / 1000)}s`;
     if (h.requests >= p.dailyLimit) return "daily budget used";
@@ -189,6 +192,7 @@ export class Router {
   whyUnavailable(): string {
     if (this.anyAvailable) return "";
     const live = this.providers.filter((p) => p.configured && this.health.get(p.name)!.enabled);
+    if (live.length && this.paused()) return this.paused();
     if (!live.length) return "No AI key is set on the server. Set GEMINI_API_KEY (or ANTHROPIC_API_KEY) in the server's environment.";
     const waits = live.map((p) => this.health.get(p.name)!.cooldownUntil - this.now()).filter((ms) => ms > 0);
     if (waits.length) return `The AI provider is busy right now (overloaded or rate-limited), not missing. Try again in ${Math.ceil(Math.min(...waits) / 1000)} s.`;
@@ -214,7 +218,7 @@ export class Router {
       } catch (e) {
         const err = e instanceof ProviderError ? e : new ProviderError("bad_output", (e as Error).message);
         h.errors++; h.failures++; h.lastError = `${err.kind}: ${err.message}`.slice(0, 200);
-        h.cooldownUntil = this.now() + this.cooldownMs(err, h.failures);
+        h.cooldownUntil = p.name === "demo" ? 0 : this.now() + this.cooldownMs(err, h.failures); // demo: a feature without a sample must not pause the rest
         attempts.push({ provider: p.name, kind: err.kind, message: err.message });
       }
     }

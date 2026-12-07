@@ -11,7 +11,7 @@ const { chromium } = createRequire(import.meta.url)("playwright"); // a local de
 const PORT = 8800 + Math.floor(Math.random() * 100), BASE = `http://localhost:${PORT}`;
 const shots = process.env.SHOTS; // optional directory for screenshots
 if (shots) mkdirSync(shots, { recursive: true });
-const server = spawn(process.execPath, ["server/index.ts"], { env: { PATH: process.env.PATH, PORT: String(PORT), DATA_DIR: mkdtempSync(join(tmpdir(), "lb-")) }, stdio: ["ignore", "pipe", "inherit"] });
+const server = spawn(process.execPath, ["server/index.ts"], { env: { PATH: process.env.PATH, PORT: String(PORT), DATA_DIR: mkdtempSync(join(tmpdir(), "lb-")), AI_DEMO: "off" }, stdio: ["ignore", "pipe", "inherit"] });
 await new Promise((ok, fail) => { server.stdout.on("data", (d) => String(d).includes("LiveBoard on") && ok()); server.on("exit", fail); });
 
 const browser = await chromium.launch();

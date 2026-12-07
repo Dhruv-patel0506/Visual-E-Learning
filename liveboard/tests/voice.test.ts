@@ -71,3 +71,17 @@ test("key tests: report what works, list voices and video models, catch bad keys
   assert.equal((await testService("google-tts", {}, f)).ok, false);
   assert.equal((await testService("nope", {}, f)).ok, false);
 });
+
+test("AI key tests are free: they list models and never generate", async () => {
+  const seen: string[] = [];
+  const f = (async (url: string) => { seen.push(url);
+    if (url.startsWith("https://api.anthropic.com/v1/models")) return new Response(JSON.stringify({ data: [{ id: "claude-haiku-5-5" }, { id: "claude-sonnet-5-5" }] }));
+    if (url.includes("generativelanguage")) return new Response(JSON.stringify({ models: [{ name: "models/gemini-9" }] }));
+    return new Response("", { status: 401 });
+  }) as typeof fetch;
+  assert.equal((await testService("anthropic", { ANTHROPIC_API_KEY: "k" }, f)).ok, true);
+  const g = await testService("gemini", { GEMINI_API_KEY: "k" }, f);
+  assert.equal(g.ok, false); assert.match(g.detail, /gemini-9/, "says which models the key can use instead");
+  assert.match((await testService("openai", { OPENAI_API_KEY: "k" }, f)).detail, /401 \(the key is wrong/);
+  assert.ok(seen.every((u) => !/generateContent|messages$|chat\/completions/.test(u)), "no paid endpoint is ever called");
+});

@@ -1,0 +1,21 @@
+{
+  "title": "{{topic}}: how it works (demo)",
+  "elements": [
+    { "id": "in", "kind": "box", "x": 60, "y": 230, "w": 200, "h": 110, "label": "What goes in", "color": "blue", "at": 0 },
+    { "id": "core", "kind": "circle", "x": 500, "y": 285, "r": 95, "label": "{{topic}}", "color": "purple", "at": 1 },
+    { "id": "out", "kind": "box", "x": 740, "y": 230, "w": 200, "h": 110, "label": "What comes out", "color": "green", "at": 2 },
+    { "id": "a1", "kind": "arrow", "points": [[260, 285], [405, 285]], "label": "feeds", "at": 1 },
+    { "id": "a2", "kind": "arrow", "points": [[595, 285], [740, 285]], "label": "produces", "at": 2 },
+    { "id": "loop", "kind": "path", "d": "M 840 340 C 840 520, 160 520, 160 340", "flow": true, "color": "orange", "at": 3 },
+    { "id": "note", "kind": "text", "x": 500, "y": 540, "text": "Demo mode: sample drawing. Add an AI key for real lessons.", "size": "sm", "at": 0 }
+  ],
+  "steps": [
+    { "say": "This is a demo lesson about {{topic}}. With an AI key, this drawing and narration are written for the real topic.", "title": "Why it matters", "phase": "why", "key": "Demo mode shows how a lesson looks and plays, at no cost.", "focus": ["note"] },
+    { "say": "Every system starts with what goes in. Here it is on the left.", "title": "The inputs", "phase": "what", "focus": ["in"], "points": ["Name the inputs", "Say where they come from"] },
+    { "say": "In the middle is {{topic}} itself, where the real work happens.", "title": "The core", "phase": "how", "focus": ["core", "a1"] },
+    { "say": "On the right is what it produces, the result we care about.", "title": "The output", "phase": "how", "focus": ["out", "a2"] },
+    { "say": "Often the output feeds back in, and the cycle repeats.", "title": "The loop", "phase": "example", "focus": ["loop"], "example": "A thermostat reads the room, heats it, and reads it again." },
+    { "say": "To recap: inputs, the core, outputs, and the loop between them.", "title": "Recap", "phase": "recap", "focus": ["in", "core", "out", "loop"], "ask": { "q": "What happens to the output in a feedback loop?", "a": "It goes back in as a new input." } }
+  ],
+  "check": { "question": "Which part does the real work?", "options": ["The inputs", "The core", "The arrow"], "answer": 1, "why": "The core turns inputs into outputs." }
+}

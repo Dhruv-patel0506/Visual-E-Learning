@@ -146,3 +146,11 @@ per-lesson character cap bounds spend, and any failure falls back to the device 
 provider on the same Gemini key, opt-in because it bills per second. Model ids change often, so every model and voice
 is a setting, and the admin page's Test buttons list what the key can really use. shortcut: the voice cache is never
 pruned; at ~1 MB per minute of speech that is fine for years of lessons on one disk.
+
+## D24 — Demo mode first, real AI by adding keys; a monthly budget cap
+The owner wants to sell and test before paying for AI. The demo is a provider like any other (server/demo.ts) that
+answers each job from editable sample files, so every screen, the 3D engine and the desktop overlay run end to end
+with no key, and switching to real AI changes no code: keys in, demo off ("auto"). Demo answers are never cached,
+billed or metered. Key checks are free model/voice listings, not generations. A monthly budget pauses paid
+providers (router.paused) and the voice and video routes, so a bug or a busy month cannot run up a bill.
+

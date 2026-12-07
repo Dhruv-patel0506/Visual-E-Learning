@@ -401,7 +401,7 @@ export class Explainer {
     if (hit) return { scene: hit, provider: "cache", model: "", tokensIn: 0, tokensOut: 0, cached: true };
     const ask = () => router.complete({ role: "explain", system: SCENE_PROMPT, user: sceneUserPrompt(r), maxTokens: r.deep ? 14_000 : 9000, temperature: 0.5 }, (t) => acceptScene(t, isCoding(r)), timeoutMs);
     const { value, provider, model, completion } = await ask().catch(() => ask()); // one more try: answers vary call to call
-    this.remember("scene", key(r), value, true);
+    if (provider !== "demo") this.remember("scene", key(r), value, true); // demo samples are never saved as a topic's lesson
     return { scene: value, provider, model, tokensIn: completion.tokensIn, tokensOut: completion.tokensOut, cached: false };
   }
 
@@ -412,7 +412,7 @@ export class Explainer {
     if (hit) return { scene: hit, provider: "cache", model: "", tokensIn: 0, tokensOut: 0, cached: true };
     const ask = () => router.complete({ role: "explain", system: CODE_PROMPT, user: codeUserPrompt(r), maxTokens: 9000, temperature: 0.4 }, (t) => acceptCodeWalk(t, r), timeoutMs);
     const { value, provider, model, completion } = await ask().catch(() => ask());
-    this.remember("scene", k, value, true);
+    if (provider !== "demo") this.remember("scene", k, value, true); // demo samples are never saved as a topic's lesson
     return { scene: value, provider, model, tokensIn: completion.tokensIn, tokensOut: completion.tokensOut, cached: false };
   }
 
@@ -427,7 +427,7 @@ export class Explainer {
     if (hit) return { model3d: hit, provider: "cache", model: "", tokensIn: 0, tokensOut: 0, cached: true };
     const ask = () => router.complete({ role: "model3d", system: MODEL_PROMPT, user: modelUserPrompt(r), maxTokens: 12_000, temperature: 0.4 }, acceptModel, timeoutMs);
     const { value, provider, model, completion } = await ask().catch(() => ask());
-    this.remember("model", key(r), value, true);
+    if (provider !== "demo") this.remember("model", key(r), value, true); // demo samples are never saved as a topic's lesson
     return { model3d: value, provider, model, tokensIn: completion.tokensIn, tokensOut: completion.tokensOut, cached: false };
   }
 

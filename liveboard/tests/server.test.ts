@@ -10,7 +10,7 @@ import WebSocket from "ws";
 
 test("server survives malformed WebSocket input and checks the teacher key", async () => {
   const port = 9100 + Math.floor(Math.random() * 500), base = `http://localhost:${port}`;
-  const srv = spawn(process.execPath, ["server/index.ts"], { env: { PATH: process.env.PATH, PORT: String(port), DATA_DIR: mkdtempSync(join(tmpdir(), "lb-srv-")) }, stdio: ["ignore", "pipe", "pipe"] });
+  const srv = spawn(process.execPath, ["server/index.ts"], { env: { PATH: process.env.PATH, PORT: String(port), DATA_DIR: mkdtempSync(join(tmpdir(), "lb-srv-")), AI_DEMO: "off" }, stdio: ["ignore", "pipe", "pipe"] });
   try {
     await new Promise<void>((ok, fail) => { srv.stdout!.on("data", (d) => String(d).includes("LiveBoard on") && ok()); srv.on("exit", fail); });
     const { session, teacherKey } = await (await fetch(`${base}/api/sessions`, { method: "POST", headers: { "content-type": "application/json" }, body: '{"consent":true}' })).json();
@@ -106,6 +106,30 @@ test("server survives malformed WebSocket input and checks the teacher key", asy
   } finally { srv.kill(); }
 });
 
+test("demo mode: with no key, lessons, 3D models and the buddy work from samples, free and never cached", async () => {
+  const port = 9100 + Math.floor(Math.random() * 500), base = `http://localhost:${port}`, dir = mkdtempSync(join(tmpdir(), "lb-demo-"));
+  const srv = spawn(process.execPath, ["server/index.ts"], { env: { PATH: process.env.PATH, PORT: String(port), DATA_DIR: dir, ADMIN_TOKEN: "t".repeat(20) }, stdio: ["ignore", "pipe", "pipe"] });
+  try {
+    await new Promise<void>((ok, fail) => { srv.stdout!.on("data", (d) => String(d).includes("LiveBoard on") && ok()); srv.on("exit", fail); });
+    const { session, teacherKey } = await (await fetch(`${base}/api/sessions`, { method: "POST", headers: { "content-type": "application/json" }, body: '{"consent":true}' })).json();
+    const post = (path: string, b: object) => fetch(`${base}/api/sessions/${session.id}/${path}`, { method: "POST",
+      headers: { "content-type": "application/json", "x-teacher-key": teacherKey }, body: JSON.stringify(b) }).then(async (r) => ({ status: r.status, body: await r.json() }));
+    const scene = await post("explain", { topic: "Volcanoes", level: "beginner" });
+    assert.equal(scene.status, 200, JSON.stringify(scene.body));
+    assert.equal(scene.body.provider, "demo"); assert.match(scene.body.scene.title, /Volcanoes/);
+    assert.equal((await post("explain", { topic: "Volcanoes", level: "beginner" })).body.provider, "demo", "a demo lesson is never served from the cache");
+    const model = await post("model", { topic: "Volcanoes", steps: ["a", "b"] });
+    assert.equal(model.status, 200, JSON.stringify(model.body)); assert.ok(model.body.model3d.parts.length >= 4);
+    const plan = await post("plan", { topic: "Volcanoes", level: "beginner", hours: 1 });
+    assert.equal(plan.status, 200, JSON.stringify(plan.body));
+    const buddy = await post("buddy", { question: "where do I click?", images: ["aGVsbG8="], size: { w: 1000, h: 500 } });
+    assert.equal(buddy.status, 200, JSON.stringify(buddy.body));
+    assert.deepEqual(buddy.body.answer.marks[0], { kind: "point", x: 500, y: 225, label: "Look here" }, "sample marks scale to the screen");
+    const usage = await (await fetch(`${base}/api/admin/usage`, { headers: { authorization: `Bearer ${"t".repeat(20)}` } })).json();
+    assert.equal(usage.rows.length, 0, "demo answers cost nothing and are not billed");
+  } finally { srv.kill(); }
+});
+
 const DB = process.env.TEST_DATABASE_URL;
 test("institutions mode: lessons need a live seat key, labs need a lesson", { skip: !DB && "set TEST_DATABASE_URL to run" }, async () => {
   const pg = (await import("pg")).default, { Tenants } = await import("../server/tenants.ts");
@@ -114,7 +138,7 @@ test("institutions mode: lessons need a live seat key, labs need a lesson", { sk
   const url = new URL(DB!); url.searchParams.set("options", `-c search_path=${schema}`);
   const t = await Tenants.connect(url.toString());
   const port = 9600 + Math.floor(Math.random() * 300), base = `http://localhost:${port}`;
-  const srv = spawn(process.execPath, ["server/index.ts"], { env: { PATH: process.env.PATH, PORT: String(port), DATABASE_URL: url.toString(), SEAT_MAX_LIVE_SESSIONS: "1",
+  const srv = spawn(process.execPath, ["server/index.ts"], { env: { PATH: process.env.PATH, PORT: String(port), AI_DEMO: "off", DATABASE_URL: url.toString(), SEAT_MAX_LIVE_SESSIONS: "1",
     DATA_DIR: mkdtempSync(join(tmpdir(), "lb-srv-")) }, stdio: ["ignore", "pipe", "pipe"] });
   try {
     await t.createInstitution({ slug: "uni-b", name: "University B", tier: "pilot", maxSeats: 1, monthlyTokenQuota: 100 });

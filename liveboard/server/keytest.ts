@@ -1,7 +1,6 @@
 // "Test" buttons on the admin page: one small live call per service, to show whether a key works before a class
-// depends on it. AI tests send a 1-word prompt (a fraction of a cent); the others use free listing endpoints.
+// depends on it. Every test is free: it lists what the key can use (models, voices) and never generates anything.
 import { providers } from "./config.ts";
-import { makeProvider } from "./router.ts";
 
 type Fetch = typeof fetch;
 export interface TestResult { ok: boolean; ms: number; detail: string }
@@ -49,12 +48,27 @@ export async function testService(id: string, keys: Record<string, string | unde
         return r.status === 401 || r.status === 403 ? done(false, `Higgsfield rejected the key (HTTP ${r.status}).`)
           : done(true, `Key accepted (HTTP ${r.status} for a test request). Make one clip to be sure.`);
       }
-      default: {
+      default: { // AI providers: list the models the key can use (free), and check the chosen model is among them
         const c = providers(keys as Record<string, string>).find((p) => p.name === id);
         if (!c) return done(false, "Unknown service.");
         if (!c.apiKey) return done(false, "No key set.");
-        const out = await makeProvider(c, fetchImpl).complete({ system: "Reply with the single word OK.", user: "Say OK.", maxTokens: 20 }, 20_000);
-        return done(true, `${c.model} answered "${out.text.trim().slice(0, 40)}" (${out.tokensIn} + ${out.tokensOut} tokens).`);
+        if (c.name === "cloudflare") {
+          const r = await get("https://api.cloudflare.com/client/v4/user/tokens/verify", { authorization: `Bearer ${c.apiKey}` });
+          return r.status === 200 ? done(!c.baseUrl.includes("/missing/"), c.baseUrl.includes("/missing/") ? "Token works; set CLOUDFLARE_ACCOUNT_ID too." : `Token works. Model: ${c.model}.`)
+            : done(false, `HTTP ${r.status}: ${r.body}`);
+        }
+        if (c.name === "openrouter") { // its model list is public, so ask about the key itself
+          const r = await get("https://openrouter.ai/api/v1/key", { authorization: `Bearer ${c.apiKey}` });
+          return r.status === 200 ? done(true, `Key works. Model: ${c.model}.`) : done(false, `HTTP ${r.status}: ${r.body}`);
+        }
+        const r = c.kind === "anthropic" ? await get("https://api.anthropic.com/v1/models?limit=1000", { "x-api-key": c.apiKey, "anthropic-version": "2023-06-01" })
+          : c.kind === "gemini" ? await get(`${c.baseUrl}/models?pageSize=1000`, { "x-goog-api-key": c.apiKey })
+          : await get(`${c.baseUrl}/models`, { authorization: `Bearer ${c.apiKey}`, ...c.extraHeaders });
+        if (r.status !== 200) return done(false, `HTTP ${r.status}${r.status === 401 || r.status === 403 ? " (the key is wrong or has no access)" : ""}: ${r.body}`);
+        const v = JSON.parse(r.body) as { data?: { id: string }[]; models?: { name: string }[] };
+        const ids = (v.data?.map((m) => m.id) ?? v.models?.map((m) => m.name.replace(/^models\//, "")) ?? []);
+        return ids.includes(c.model) ? done(true, `Key works and ${c.model} is available (${ids.length} models).`)
+          : done(false, `Key works, but ${c.model} is not in its model list: set the model to one of ${ids.slice(0, 15).join(", ")}${ids.length > 15 ? ", …" : ""}`);
       }
     }
   } catch (e) {

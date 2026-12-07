@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { download } from "../saveBoard.ts";
 
 type Prices = Record<string, [number, number]>;
-interface Settings { roles: Record<string, string[]>; prices: Prices; markup: number }
+interface Settings { roles: Record<string, string[]>; prices: Prices; markup: number; demo: "auto" | "on" | "off"; budgetUsd: number }
 interface Row { provider: string; model: string; role: string; requests: number; tokensIn: number; tokensOut: number; seconds?: number; chars?: number; priced: boolean; costUsd: number; chargeUsd: number }
 interface Inst { slug: string; name: string; provider: string; model: string; tokensIn: number; tokensOut: number; events: number; costUsd: number; chargeUsd: number }
 interface Usage { month: string; months: string[]; markup: number; rows: Row[]; total: Omit<Row, "provider" | "model" | "role" | "priced">; institutions: Inst[] | null }
@@ -82,6 +82,18 @@ export function Admin() {
       {err && <p className="error">{err}</p>}{note && <p className="notice small">{note}</p>}
 
       {tab === "usage" && <section>
+        {settings && <div className="key-group">
+          <h3>🛡 Spending safety</h3>
+          <div className="row">
+            <label>AI mode <select value={settings.demo} onChange={(e) => void saveSettings({ demo: e.target.value as Settings["demo"] })}>
+              <option value="auto">Auto: demo until a key is added</option><option value="on">Demo: free samples, no AI calls</option><option value="off">Live: real AI only</option></select></label>
+            <label>Monthly budget in US dollars (0 = no cap) <input type="number" min={0} step={1} defaultValue={settings.budgetUsd} key={settings.budgetUsd}
+              onBlur={(e) => { if (Number(e.target.value) !== settings.budgetUsd) void saveSettings({ budgetUsd: Number(e.target.value) }); }} /></label>
+          </div>
+          <p className="muted small">{health.some((h) => h.name === "demo")
+            ? "Demo mode is on: lessons, 3D models and the buddy answer from the sample files in demo/. Nothing is billed."
+            : "Live AI is on."} {settings.budgetUsd > 0 && <>Spent this month: {usd(usage.total.costUsd)} of {usd(settings.budgetUsd)}. At the budget, paid AI, voice and video stop until next month or until you raise it.</>}</p>
+        </div>}
         <div className="row">
           <label>Month <select value={usage.month} onChange={(e) => setMonth(e.target.value)}>{[...new Set([usage.month, ...usage.months])].map((m) => <option key={m}>{m}</option>)}</select></label>
           <button onClick={() => void call<Blob>(`/api/admin/usage?month=${usage.month}&format=csv`).then((b) => download(b, `liveboard-usage-${usage.month}.csv`)).catch((e) => setErr(e.message))}>⬇ CSV for billing</button>
@@ -111,7 +123,7 @@ export function Admin() {
       {tab === "keys" && keys && <section>
         {!keys.storeReady && <p className="notice">To save keys from this page, set <code>KEYS_SECRET</code> (32+ random characters) on the server. Until then keys come only from the server's environment.</p>}
         <p className="muted small">Paste a key to add or replace it; leave a field empty to keep it. Keys are stored encrypted on the server and never shown again.
-          Save, then press Test: each test makes one tiny live call (AI tests cost a fraction of a cent).</p>
+          Save, then press Test. Tests are free: they only list what the key can use (models, voices) and never generate anything.</p>
         {GROUPS.map(([g, title, help]) => <div key={g} className="key-group">
         <h3>{title}</h3><p className="muted small">{help}</p>
         <table className="admin-table"><tbody>{keys.fields.filter((f) => f.group === g).map((f) => <tr key={f.name}>

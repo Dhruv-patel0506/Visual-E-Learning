@@ -19,7 +19,9 @@ COPY package.json ./
 COPY shared ./shared
 COPY server ./server
 COPY courses ./courses
-COPY scripts/admin.ts ./scripts/admin.ts
+COPY demo ./demo
+COPY examples ./examples
+COPY scripts/admin.ts scripts/check-keys.ts ./scripts/
 RUN mkdir -p /data && chown liveboard /data
 USER liveboard
 EXPOSE 8080

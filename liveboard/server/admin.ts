@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { dirname } from "node:path";
 import { ADMIN_SETTABLE } from "./config.ts";
 import { ROLES, type Role, type UsageEvent } from "./router.ts";
+import type { DemoMode } from "./demo.ts";
 
 function writeAtomic(file: string, body: string) {
   mkdirSync(dirname(file), { recursive: true });
@@ -51,13 +52,17 @@ export const DEFAULT_PRICES: Record<string, [number, number]> = {
   "bytedance/seedance-2.0/text-to-video": [0.25, 0], "veo-3.1-fast-generate-preview": [0.10, 0],
   "eleven_multilingual_v2": [100, 0], "eleven_flash_v2_5": [50, 0], "google-chirp3-hd": [30, 0],
 };
-export interface AdminSettings { roles: Partial<Record<Role, string[]>>; prices: Record<string, [number, number]>; markup: number }
+/** demo: see demo.ts. budgetUsd: paid AI, voice and video stop for the month once our cost reaches it (0 = no cap). */
+export interface AdminSettings { roles: Partial<Record<Role, string[]>>; prices: Record<string, [number, number]>; markup: number; demo: DemoMode; budgetUsd: number }
+
+/** AI_DEMO in the environment sets the default (auto, on, off); the admin page overrides it. */
+const envDemo = (): DemoMode => (["auto", "on", "off"].includes(process.env.AI_DEMO ?? "") ? process.env.AI_DEMO as DemoMode : "auto");
 
 export class Settings {
   value: AdminSettings; private file: string;
   constructor(file: string) {
     this.file = file; const v = readJson<Partial<AdminSettings>>(file, {});
-    this.value = { roles: v.roles ?? {}, prices: { ...DEFAULT_PRICES, ...v.prices }, markup: v.markup ?? 1.5 };
+    this.value = { roles: v.roles ?? {}, prices: { ...DEFAULT_PRICES, ...v.prices }, markup: v.markup ?? 1.5, demo: v.demo ?? envDemo(), budgetUsd: v.budgetUsd ?? 0 };
   }
   update(b: Record<string, unknown>, providers: string[]) {
     const bad = (m: string) => Object.assign(new Error(m), { status: 400 });
@@ -77,6 +82,8 @@ export class Settings {
       }
       this.value.prices = prices;
     }
+    if (b.demo !== undefined) { if (!["auto", "on", "off"].includes(b.demo as string)) throw bad("demo: auto, on or off"); this.value.demo = b.demo as DemoMode; }
+    if (b.budgetUsd !== undefined) { const n = Number(b.budgetUsd); if (!(n >= 0 && n <= 1_000_000)) throw bad("budgetUsd: 0 (no cap) to 1,000,000"); this.value.budgetUsd = n; }
     if (b.markup !== undefined) { const m = Number(b.markup); if (!(m >= 1 && m <= 20)) throw bad("markup: between 1 and 20"); this.value.markup = m; }
     writeAtomic(this.file, JSON.stringify(this.value));
     return this.value;
@@ -98,6 +105,8 @@ export class Ledger {
     this.timer ??= setTimeout(() => this.flush(), 5000);
   }
   flush() { if (this.timer) clearTimeout(this.timer); this.timer = null; writeAtomic(this.file, JSON.stringify(this.months)); }
+  /** Our cost so far this month (for the budget cap). */
+  spentThisMonth(s: AdminSettings) { return this.report(this.now().toISOString().slice(0, 7), s).total.costUsd; }
   months_(): string[] { return Object.keys(this.months).sort().reverse(); }
   report(month: string, s: AdminSettings) {
     const rows = Object.values(this.months[month] ?? {}).map((r) => {

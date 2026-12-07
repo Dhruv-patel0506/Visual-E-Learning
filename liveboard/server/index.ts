@@ -6,6 +6,7 @@ import { WebSocketServer, type WebSocket } from "ws";
 import { ADMIN_SETTABLE, config, isSecret, KEY_GROUPS, providers } from "./config.ts";
 import { KeyStore, Ledger, Settings, toCsv } from "./admin.ts";
 import { clipConfig, Clips } from "./clips.ts";
+import { demoProvider, useDemo } from "./demo.ts";
 import { MAX_SPEAK, Voice, voiceConfig } from "./voice.ts";
 import { testService, TESTS } from "./keytest.ts";
 import { OverlayMaker, parseOverlayRequest } from "./overlay.ts";
@@ -24,9 +25,19 @@ import { SpeechToText } from "./stt.ts";
 // Provider keys come from the environment, overridden by keys an admin entered on the admin page (stored encrypted).
 const keyStore = new KeyStore(join(config.dataDir, "keys.enc"), config.keysSecret);
 const storedKeys = () => { try { return keyStore.load(); } catch { console.error("keys.enc could not be read (KEYS_SECRET changed?): using environment keys only"); return {}; } };
-const router = new Router(providers(storedKeys()).map((p) => makeProvider(p)), config.disabledProviders);
 const settings = new Settings(join(config.dataDir, "admin.json")), ledger = new Ledger(join(config.dataDir, "usage.json"));
-router.roles = settings.value.roles; router.onUsage = (u) => ledger.add(u);
+/** The AI providers to use: the real ones with keys, or the free demo stand-in (admin page: demo auto/on/off). */
+const aiProviders = () => {
+  const real = providers(storedKeys()).map((p) => makeProvider(p));
+  return useDemo(settings.value.demo, real.some((p) => p.configured)) ? [demoProvider()] : real;
+};
+const router = new Router(aiProviders(), config.disabledProviders);
+router.roles = settings.value.roles; router.onUsage = (u) => { if (u.provider !== "demo") ledger.add(u); };
+const overBudget = () => { // paid AI, voice and video pause for the month at the admin's budget
+  const cap = settings.value.budgetUsd;
+  return cap > 0 && ledger.spentThisMonth(settings.value) >= cap ? `This month's AI budget (US$ ${cap}) is used up. The owner can raise it on the admin page.` : "";
+};
+router.paused = overBudget;
 const clips = new Clips(join(config.dataDir, "clips")); clips.onUsage = (u) => ledger.add(u);
 const voice = new Voice(join(config.dataDir, "voice")); voice.onUsage = (u) => ledger.add(u);
 const allKeys = (): Record<string, string | undefined> => ({ ...process.env, ...storedKeys() }); // admin page wins over env
@@ -222,6 +233,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       if (req.method !== "POST" || now?.status === "ready" || now?.status === "working") return json(res, 200, now ?? { status: "none" });
       const cfg = clipConfig(allKeys());
       if (!cfg) return json(res, 503, { error: "Cinematic clips need a Higgsfield key or a Gemini key with VEO_MODEL (admin page → API keys)." });
+      if (overBudget()) return json(res, 429, { error: overBudget() });
       if ((s.clips ?? 0) >= config.clipsPerSession) return json(res, 429, { error: `This lesson already made ${config.clipsPerSession} new clips.` });
       const st = clips.start(topic, cfg, router);
       if (st.status === "working") s.clips = (s.clips ?? 0) + 1;
@@ -232,6 +244,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       if (!text || text.length > MAX_SPEAK) return json(res, 400, { error: `Send 1 to ${MAX_SPEAK} characters.` });
       const cfg = voiceConfig(allKeys());
       if (!cfg) return json(res, 503, { error: "No studio voice is set up (admin page → API keys → Talking)." });
+      if (overBudget()) return json(res, 429, { error: overBudget() });
       if (!allow(`speak:${s.id}`, 60, 60_000)) return json(res, 429, { error: "Too many voice requests; wait a moment." });
       if ((s.voiceChars ?? 0) + text.length > config.voiceCharsPerSession) return json(res, 429, { error: "This lesson used its studio-voice budget; the device voice takes over." });
       try {
@@ -372,10 +385,10 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     if (!config.adminToken || req.headers.authorization !== `Bearer ${config.adminToken}`) return json(res, 401, { error: "Admin token required." });
     if (path === "/api/admin/providers" && req.method === "GET") return json(res, 200, router.report());
     if (path === "/api/admin/keys") { // provider keys and models: values never leave the server, only whether each is set
-      if (req.method === "PUT") { keyStore.save((await jsonBody(req, 16_000)).values as Record<string, unknown> ?? {}); router.replace(providers(storedKeys()).map((p) => makeProvider(p))); }
+      if (req.method === "PUT") { keyStore.save((await jsonBody(req, 16_000)).values as Record<string, unknown> ?? {}); router.replace(aiProviders()); }
       const stored = storedKeys();
       const group = (k: string) => Object.entries(KEY_GROUPS).find(([, ks]) => (ks as readonly string[]).includes(k))![0];
-      return json(res, 200, { storeReady: keyStore.ready, providers: router.report().map((p) => p.name), tests: TESTS,
+      return json(res, 200, { storeReady: keyStore.ready, providers: providers().map((p) => p.name), tests: TESTS,
         fields: ADMIN_SETTABLE.map((k) => { const v = stored[k] ?? process.env[k] ?? ""; return { name: k, group: group(k), secret: isSecret(k), set: !!v, from: stored[k] ? "admin page" : v ? "environment" : "",
           hint: !v ? "" : isSecret(k) ? `…${v.slice(-4)}` : v }; }) });
     }
@@ -386,7 +399,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       return json(res, 200, await testService(id, allKeys()));
     }
     if (path === "/api/admin/settings") { // who does what, prices, markup
-      if (req.method === "PUT") { settings.update(await jsonBody(req, 64_000), router.report().map((p) => p.name.split(":")[0])); router.roles = settings.value.roles; }
+      if (req.method === "PUT") { settings.update(await jsonBody(req, 64_000), providers().map((p) => p.name.split(":")[0])); router.roles = settings.value.roles; router.replace(aiProviders()); }
       return json(res, 200, settings.value);
     }
     if (path === "/api/admin/usage" && req.method === "GET") { // this month's (or ?month=YYYY-MM) AI use, cost and what to charge

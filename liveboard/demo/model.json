@@ -1,0 +1,26 @@
+{
+  "title": "{{topic}} (demo model)",
+  "backdrop": "space",
+  "parts": [
+    { "id": "core", "shape": "sphere", "radius": 0.9, "color": "#7c3aed", "glow": true, "label": "Core", "info": "The centre of the system. With an AI key, this model is built for the real topic." },
+    { "id": "ring", "shape": "torus", "radius": 2.0, "tube": 0.05, "rot": [70, 0, 0], "color": "#38bdf8", "label": "Orbit", "info": "A path things travel around the core." },
+    { "id": "moon", "parent": "ring", "shape": "sphere", "radius": 0.25, "pos": [2.0, 0, 0], "color": "#f59e0b", "label": "Moving part", "info": "Something that moves around the core." },
+    { "id": "cloud", "shape": "particles", "count": 900, "spread": "shell", "radius": 2.8, "dot": 0.05, "color": "#a78bfa", "color2": "#38bdf8", "label": "Field", "info": "The area the core affects." },
+    { "id": "beam", "shape": "tube", "path": [[0, 0, 0], [0, 3.2, 0]], "tube": 0.06, "color": "#22c55e", "label": "Output", "info": "What the system sends out." },
+    { "id": "tag", "shape": "label", "pos": [0, -2.2, 0], "label": "Demo model" }
+  ],
+  "anims": [
+    { "id": "turn", "part": "ring", "kind": "spin", "axis": "z", "speed": 0.3 },
+    { "id": "beat", "part": "core", "kind": "pulse", "period": 2 },
+    { "id": "send", "part": "beam", "kind": "flow", "count": 10 },
+    { "id": "grow", "part": "cloud", "kind": "expand", "from": 0.4 }
+  ],
+  "shots": [
+    { "step": 0, "view": "iso" },
+    { "step": 1, "focus": ["core"], "highlight": ["core"], "zoom": 1.6 },
+    { "step": 2, "focus": ["ring", "moon"], "highlight": ["moon"] },
+    { "step": 3, "focus": ["beam"], "highlight": ["beam"], "view": "front" },
+    { "step": 4, "view": "top", "highlight": ["cloud"] },
+    { "step": 5, "view": "iso", "explode": 0.3 }
+  ]
+}

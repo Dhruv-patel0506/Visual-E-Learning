@@ -1,0 +1,1 @@
+{ "code": "# Demo lab: add the numbers in a list\nnumbers = [3, 5, 8]\ntotal = 0\nfor n in numbers:\n    total = total + n\n    print('added', n, 'total is', total)\nprint('sum:', total)", "stdin": "", "note": "Demo program. With an AI key, labs are written for the topic." }

@@ -62,3 +62,19 @@ test("GPT-6 on api.openai.com gets max_completion_tokens and low reasoning effor
   await openAiProvider(c, f).complete({ system: "s", user: "u", maxTokens: 100 }, 1000);
   assert.deepEqual([body.max_tokens, body.temperature], [100, 0.3], "other OpenAI-compatible services unchanged");
 });
+
+test("monthly budget: paid providers pause at the cap, with a clear reason; demo stays free", async () => {
+  const p = (name: string): Provider => ({ name, model: "m", configured: true, dailyLimit: 99, async complete() { return { text: "ok", tokensIn: 1, tokensOut: 1 }; } });
+  const r = new Router([p("gemini")]);
+  let spent = 0; r.paused = () => (spent >= 5 ? "budget used" : "");
+  assert.equal((await r.complete({ system: "s", user: "u", maxTokens: 1 }, (t) => t, 1000)).value, "ok");
+  spent = 5;
+  await assert.rejects(r.complete({ system: "s", user: "u", maxTokens: 1 }, (t) => t, 1000));
+  assert.equal(r.whyUnavailable(), "budget used");
+  const d = new Router([p("demo")]); d.paused = () => "budget used";
+  assert.equal((await d.complete({ system: "s", user: "u", maxTokens: 1 }, (t) => t, 1000)).value, "ok");
+  const s = new Settings(join(dir(), "a.json"));
+  assert.throws(() => s.update({ budgetUsd: -1 }, []), /budgetUsd/);
+  assert.throws(() => s.update({ demo: "maybe" }, []), /demo/);
+  assert.deepEqual([s.update({ budgetUsd: 50, demo: "on" }, []).budgetUsd, s.value.demo], [50, "on"]);
+});

@@ -1,0 +1,15 @@
+{
+  "title": "{{topic}} (demo course)",
+  "summary": "A sample three-part course. With an AI key, the plan is written for the real topic and length.",
+  "modules": [
+    { "title": "Getting started", "parts": [
+      { "title": "What {{topic}} is", "goal": "Say in one sentence what it is and why it matters." },
+      { "title": "How {{topic}} works", "goal": "Explain the inputs, the core and the outputs." } ] },
+    { "title": "Using it", "parts": [
+      { "title": "{{topic}} in the real world", "goal": "Give one real example and one common mistake." } ] }
+  ],
+  "concepts": [
+    { "term": "Input", "meaning": "What goes into the system.", "example": "Sunlight into a leaf." },
+    { "term": "Output", "meaning": "What the system produces.", "example": "Oxygen out of a leaf." }
+  ]
+}

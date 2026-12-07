@@ -21,7 +21,7 @@ export function clipConfig(k: Record<string, string | undefined>): ClipConfig | 
 export type ClipState = { status: "ready"; url: string } | { status: "working"; since: number } | { status: "failed"; error: string };
 type Fetch = typeof fetch;
 
-const PROMPT = `You write ONE text-to-video prompt for a short cinematic clip that helps students understand a topic.
+export const CLIP_PROMPT = `You write ONE text-to-video prompt for a short cinematic clip that helps students understand a topic.
 Show the real thing in motion, photoreal and physically accurate (a cutaway, a macro shot, a slow orbit, a time-lapse),
 lit like a documentary. No on-screen text or captions, no logos, no real people's faces. At most 600 characters.
 Reply with the prompt only.`;
@@ -53,7 +53,7 @@ export class Clips {
   }
 
   private async make(topic: string, k: string, cfg: ClipConfig, router: Router) {
-    const prompt = await router.complete({ role: "explain", system: PROMPT, user: `TOPIC: ${topic}`, maxTokens: 400, temperature: 0.7 },
+    const prompt = await router.complete({ role: "explain", system: CLIP_PROMPT, user: `TOPIC: ${topic}`, maxTokens: 400, temperature: 0.7 },
       (t) => { const p = t.trim().replace(/^["']|["']$/g, "").slice(0, 600); if (p.length < 20) throw new Error("prompt too short"); return p; }, 30_000)
       .then((r) => r.value).catch(() => `A cinematic, physically accurate visual explanation of ${topic}, slow camera orbit, documentary lighting.`);
     const video = cfg.provider === "veo" ? await this.veo(prompt, cfg) : await this.higgsfield(prompt, cfg);
