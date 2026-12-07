@@ -256,3 +256,4 @@ label.inline { display: inline-flex; align-items: center; gap: .3rem; margin: 0;
 .admin .row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .admin .row > button, .admin .row > label, .admin nav.modes button { height: auto; padding: .45rem .8rem; }
 .admin header.row { margin-bottom: 8px; }
+.clip { width: 100%; max-height: 60vh; border-radius: 12px; background: #000; margin: 8px 0; }

@@ -16,6 +16,7 @@ import type { Check } from "../../courses/kit.ts";
 import { SketchStage, LessonCard } from "./Sketch.tsx";
 import { parseModel, type Model3D } from "../../shared/model3d.ts";
 import { Model3DView } from "./Model3DView.tsx";
+import { Clip } from "./Clip.tsx";
 import { runPython } from "./pyrun.ts";
 
 interface Part { title: string; goal: string; module: string; paras?: [number, number]; kind?: "lab" | "improve" }
@@ -342,6 +343,7 @@ export function Explainer({ session, teacherKey, send, onQuiz, seed }:
             <button className="primary" onClick={next} disabled={!scene} aria-label="Next step">Next →</button>
           </div>
         </div>
+        {scene && !scene.code && !detour && <Clip session={session} teacherKey={teacherKey} topic={scene.title} />}
         <div className="row controls small">
           <select value={voice} onChange={(e) => setVoice(e.target.value)} aria-label="Voice"><option value="">Default voice</option>
             {voices.map((v) => <option key={v.name} value={v.name}>{v.name}</option>)}</select>

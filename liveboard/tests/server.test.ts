@@ -71,6 +71,10 @@ test("server survives malformed WebSocket input and checks the teacher key", asy
     assert.equal((await ai("explain", { topic: "Loops" })).status, 503);
     const nokey = await ai("codewalk", { code: "x = 1", run: { steps: [{ line: 1, fn: "<module>" }] } });
     assert.equal(nokey.status, 503); assert.match((await nokey.json()).error, /No AI key is set/, "says the key is missing (not 'busy')");
+    assert.equal((await ai("clip", { topic: "The heart" }, "wrong")).status, 403, "cinematic clips are teacher-only");
+    assert.match((await (await ai("clip", { topic: "The heart" })).json()).error, /Higgsfield key/);
+    assert.equal((await fetch(`${base}/clips/${"0".repeat(24)}.mp4`)).status, 404);
+    assert.notEqual((await fetch(`${base}/clips/..%2Fusage.json`)).headers.get("content-type"), "video/mp4");
     assert.equal((await ai("codewalk", { code: "x = 1", run: "nope" })).status, 400);
     const wasm = await fetch(`${base}/pyodide/0.29.5/pyodide.asm.wasm`);
     assert.equal(wasm.headers.get("content-type"), "application/wasm"); await wasm.body?.cancel();

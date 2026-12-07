@@ -5,6 +5,7 @@ import { extname, join, normalize, resolve } from "node:path";
 import { WebSocketServer, type WebSocket } from "ws";
 import { ADMIN_SETTABLE, config, isSecret, providers } from "./config.ts";
 import { KeyStore, Ledger, Settings, toCsv } from "./admin.ts";
+import { Clips, type ClipConfig } from "./clips.ts";
 import { OverlayMaker, parseOverlayRequest } from "./overlay.ts";
 import { Explainer, MAX_TRANSCRIPT, parseCodeRequest, parseLabRequest, parseModelRequest, parsePlanRequest, parseSceneRequest, type ModelRequest } from "./explainer.ts";
 import { FileStore, dbStore } from "./store.ts";
@@ -24,6 +25,12 @@ const storedKeys = () => { try { return keyStore.load(); } catch { console.error
 const router = new Router(providers(storedKeys()).map((p) => makeProvider(p)), config.disabledProviders);
 const settings = new Settings(join(config.dataDir, "admin.json")), ledger = new Ledger(join(config.dataDir, "usage.json"));
 router.roles = settings.value.roles; router.onUsage = (u) => ledger.add(u);
+const clips = new Clips(join(config.dataDir, "clips")); clips.onUsage = (u) => ledger.add(u);
+const clipConfig = (): ClipConfig | null => { // Higgsfield: key id + secret from the admin page or the environment
+  const k = { ...process.env, ...storedKeys() };
+  return k.HIGGSFIELD_API_KEY && k.HIGGSFIELD_API_SECRET ? { keyId: k.HIGGSFIELD_API_KEY, secret: k.HIGGSFIELD_API_SECRET,
+    path: k.HIGGSFIELD_VIDEO_PATH || "bytedance/seedance-2.0/text-to-video", seconds: 5, resolution: "720p" } : null;
+};
 const planner = new Planner(router, new PlanCache(), { timeoutMs: config.aiTimeoutMs, maxTokens: config.aiMaxOutputTokens });
 // Institutions mode (DATABASE_URL set): lessons need a seat key and AI use is metered per institution.
 const tenants = config.databaseUrl ? await Tenants.connect(config.databaseUrl) : null;
@@ -122,6 +129,13 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     res.writeHead(200, { "content-type": MIME[extname(py[1])], "cache-control": "public, max-age=31536000, immutable", ...SECURITY_HEADERS });
     return void createReadStream(join(PYODIDE, py[1])).pipe(res);
   }
+  const clip = path.match(/^\/clips\/([0-9a-f]{24})\.mp4$/);
+  if (clip) { // saved cinematic clips (names are hashes, so they never change: cache for a year)
+    const file = join(config.dataDir, "clips", `${clip[1]}.mp4`);
+    if (!existsSync(file)) return json(res, 404, { error: "No such clip." });
+    res.writeHead(200, { "content-type": "video/mp4", "content-length": statSync(file).size, "cache-control": "public, max-age=31536000, immutable", ...SECURITY_HEADERS });
+    return void createReadStream(file).pipe(res);
+  }
   if (!path.startsWith("/api/")) return serveStatic(req, res, path);
   // Generous: a whole school may share one IP.
   if (!allow(`api:${ip}`, 1200, 60_000)) return json(res, 429, { error: "Too many requests; slow down." });
@@ -202,6 +216,18 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       } catch (e) { console.error("buddy failed:", (e as Error).message); return json(res, 502, { error: router.whyUnavailable() || "The AI could not answer. Try again." }); }
     }
     if (!teacherOnly(s, req)) return json(res, 403, { error: "Teacher key required." });
+    if (action === "/clip") { // a cinematic clip for a topic (Higgsfield): made once per topic, then reused by every class
+      const topic = String((req.method === "POST" ? (await jsonBody(req, 4000)).topic : url.searchParams.get("topic")) ?? "").trim().slice(0, 160);
+      if (topic.length < 2) return json(res, 400, { error: "Give the topic of the clip." });
+      const now = clips.state(topic);
+      if (req.method !== "POST" || now?.status === "ready" || now?.status === "working") return json(res, 200, now ?? { status: "none" });
+      const cfg = clipConfig();
+      if (!cfg) return json(res, 503, { error: "Cinematic clips need a Higgsfield key (admin page → API keys)." });
+      if ((s.clips ?? 0) >= config.clipsPerSession) return json(res, 429, { error: `This lesson already made ${config.clipsPerSession} new clips.` });
+      const st = clips.start(topic, cfg, router);
+      if (st.status === "working") s.clips = (s.clips ?? 0) + 1;
+      return json(res, st.status === "failed" ? 502 : 202, st);
+    }
     if (action === "/lesson" && req.method === "POST") { // Workbench: draft a whole lesson with the AI router
       const r = parseLessonRequest(await jsonBody(req));
       if (typeof r === "string") return json(res, 400, { error: r });

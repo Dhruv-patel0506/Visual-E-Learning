@@ -5,7 +5,7 @@ import { download } from "../saveBoard.ts";
 
 type Prices = Record<string, [number, number]>;
 interface Settings { roles: Record<string, string[]>; prices: Prices; markup: number }
-interface Row { provider: string; model: string; role: string; requests: number; tokensIn: number; tokensOut: number; priced: boolean; costUsd: number; chargeUsd: number }
+interface Row { provider: string; model: string; role: string; requests: number; tokensIn: number; tokensOut: number; seconds?: number; priced: boolean; costUsd: number; chargeUsd: number }
 interface Inst { slug: string; name: string; provider: string; model: string; tokensIn: number; tokensOut: number; events: number; costUsd: number; chargeUsd: number }
 interface Usage { month: string; months: string[]; markup: number; rows: Row[]; total: Omit<Row, "provider" | "model" | "role" | "priced">; institutions: Inst[] | null }
 interface Field { name: string; secret: boolean; set: boolean; from: string; hint: string }
@@ -81,7 +81,7 @@ export function Admin() {
         </div>
         <table className="admin-table"><thead><tr><th>Provider</th><th>Model</th><th>Job</th><th>Calls</th><th>Tokens in</th><th>Tokens out</th><th>Cost</th><th>Charge</th></tr></thead>
           <tbody>{usage.rows.map((r) => <tr key={`${r.provider}${r.model}${r.role}`}><td>{r.provider}</td><td>{r.model}{!r.priced && <span className="muted" title="No price set for this model"> (no price)</span>}</td><td>{r.role || "other"}</td>
-            <td>{num(r.requests)}</td><td>{num(r.tokensIn)}</td><td>{num(r.tokensOut)}</td><td>{usd(r.costUsd)}</td><td>{usd(r.chargeUsd)}</td></tr>)}
+            <td>{num(r.requests)}</td><td>{num(r.tokensIn)}</td><td>{r.seconds ? `${num(r.seconds)} s video` : num(r.tokensOut)}</td><td>{usd(r.costUsd)}</td><td>{usd(r.chargeUsd)}</td></tr>)}
             {!usage.rows.length && <tr><td colSpan={8} className="muted">No AI calls this month yet. Saved lessons, 3D models and scenes are reused for free and don't appear here.</td></tr>}</tbody></table>
         {usage.institutions ? <>
           <h2>Per institution</h2>

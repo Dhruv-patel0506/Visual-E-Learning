@@ -20,7 +20,7 @@ export interface ProviderConfig {
 
 /** Keys and models an admin may set from the admin page (stored encrypted, see admin.ts); they override the env. */
 export const ADMIN_SETTABLE = ["GEMINI_API_KEY", "GEMINI_MODEL", "ANTHROPIC_API_KEY", "ANTHROPIC_MODEL", "OPENAI_API_KEY", "OPENAI_MODEL",
-  "GROQ_API_KEY", "OPENROUTER_API_KEY", "CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID", "HIGGSFIELD_API_KEY", "HIGGSFIELD_API_SECRET"] as const;
+  "GROQ_API_KEY", "OPENROUTER_API_KEY", "CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID", "HIGGSFIELD_API_KEY", "HIGGSFIELD_API_SECRET", "HIGGSFIELD_VIDEO_PATH"] as const;
 export const isSecret = (k: string) => /KEY|TOKEN|SECRET/.test(k);
 
 export function providers(overrides: Record<string, string> = {}): ProviderConfig[] {
@@ -72,6 +72,7 @@ export const config = {
   lessonsPerSession: int("AI_LESSONS_PER_SESSION", 10, 0, 100),
   overlaysPerSession: int("AI_OVERLAYS_PER_SESSION", 60, 0, 500),   // AI 3D overlays (cached repeats are free)
   scenesPerSession: int("AI_SCENES_PER_SESSION", 300, 0, 2000),     // Live Explainer scenes + 3D models (a 4-hour course is ~96; saved repeats are free)
+  clipsPerSession: int("CLIPS_PER_SESSION", 10, 0, 200),        // new cinematic clips per lesson (each costs video seconds; saved clips are free)
   buddyPerSession: int("AI_BUDDY_PER_SESSION", 600, 0, 5000),     // desktop buddy questions per lesson, whole class (one question can take 2-3 calls)
   aiMaxOutputTokens: int("AI_MAX_OUTPUT_TOKENS", 2500, 256, 8192),
   stt: { provider: env.STT_PROVIDER || (env.GROQ_API_KEY ? "groq" : "none"), apiKey: env.GROQ_API_KEY ?? "",

@@ -130,3 +130,11 @@ clips" made during "Prepare class" and saved like scenes.
 
 ## D5 — Vendored front-end libraries (Plotly 2.35.2, math.js 13.2.0, KaTeX 0.16.11)
 Lessons work offline and on static hosts, and no third-party CDN is involved at view time. Math expressions are evaluated with math.js `compile`, after a symbol allow-list check on both the server and the client.
+
+## D22 — Cinematic clips: made once per topic, kept on our server
+Higgsfield video takes minutes and is billed per second, so it can't be the live layer: the live drawing and 3D model
+stay the teacher; a clip is a cutaway the teacher asks for. Each clip is keyed by its topic (sha256 of the lowercased
+title), downloaded to `DATA_DIR/clips` because Higgsfield's URLs expire, and served from `/clips/<hash>.mp4` to every
+later class for free. Caps (per lesson, 3 jobs per server) bound spend; the ledger records seconds so the owner can
+bill them. shortcut: running jobs live in memory, so a restart mid-render loses that job (the teacher clicks again;
+Higgsfield's idempotency key is per attempt).

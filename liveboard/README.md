@@ -307,7 +307,18 @@ cache, so a topic built once costs nothing the next time.
   holds; the page only ever sees "set …abcd". Keys in the environment still work and are overridden by saved ones.
 - **🧭 Who does what**: for each job (LiveBoard Buddy, explaining, 3D models) the provider tried first and second;
   the rest follow when it is busy or out of budget.
-- **🏷 Prices**: USD per million tokens per model (defaults checked December 2026; confirm before quoting).
+- **🏷 Prices**: USD per million tokens per model (defaults checked December 2026; confirm before quoting). Video
+  models are priced per second of clip (first number; Seedance 2.0 defaults to an estimated $0.25/s).
+
+## Cinematic clips (Higgsfield)
+
+In the Live Tutor, "🎬 Cinematic clip" under a part asks Higgsfield for a 5-second, 720p video of that part's topic.
+The AI writes the shot description, Higgsfield renders it (1–5 minutes; the button shows progress), and the server
+downloads the file to `DATA_DIR/clips/` (Higgsfield's own links expire). The same topic is never paid for twice: every
+later class gets the saved file at once. Set `HIGGSFIELD_API_KEY` (key id), `HIGGSFIELD_API_SECRET` and optionally
+`HIGGSFIELD_VIDEO_PATH` (default `bytedance/seedance-2.0/text-to-video`) on the admin page. At most
+`CLIPS_PER_SESSION` (default 10) new clips per lesson and 3 at a time per server; each one shows on the usage page by
+its seconds. Clips are made ahead of time, not live: the drawing and 3D model teach live, the clip is the cutaway.
 
 ## Live Explainer: the AI teaches by drawing
 
