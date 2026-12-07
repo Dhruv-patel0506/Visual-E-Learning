@@ -36,6 +36,9 @@ test("tenants: seats, revocation, seat limit under concurrency, monthly quota, r
     await t.record(id, ok[0].seatId, "sess1", "lesson", { provider: "anthropic", tokensIn: 50, tokensOut: 50 });
     assert.match(await t.denyAi(id), /allowance for this month is used up/);
     await t.record(id, undefined, "sess2", "sandbox");
+    await t.record(id, undefined, "sess2", "board", { provider: "veo", seconds: 8 }); // a video clip, billed per second
+    const month = new Date().toISOString().slice(0, 7), veo = (await t.usageByProvider(month)).find((u) => u.provider === "veo");
+    assert.deepEqual([veo?.seconds, veo?.events], [8, 1]);
     await t.record("00000000-0000-0000-0000-000000000000", undefined, "x", "board"); // unknown institution: logged, not thrown
 
     // Revoking frees a seat; a revoked token stops working. Suspending an institution blocks AI.
@@ -60,7 +63,7 @@ test("tenants: seats, revocation, seat limit under concurrency, monthly quota, r
 
     const [r] = await t.report();
     assert.deepEqual({ slug: r.slug, seats: r.seats, tokens: r.tokens, board: r.board_calls, lessons: r.lesson_drafts, sandbox: r.sandbox_runs, sessions: r.sessions },
-      { slug: "uni-a", seats: 2, tokens: 1000, board: 1, lessons: 1, sandbox: 1, sessions: 2 });
+      { slug: "uni-a", seats: 2, tokens: 1000, board: 2, lessons: 1, sandbox: 1, sessions: 2 });
   } finally {
     await t.close();
     await admin.query(`DROP SCHEMA ${schema} CASCADE`);

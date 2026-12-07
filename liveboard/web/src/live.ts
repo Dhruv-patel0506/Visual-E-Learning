@@ -1,3 +1,4 @@
+import type { Notes, NotesStatus } from "../../shared/notes.ts";
 // Live connection to a session: WebSocket with automatic reconnect and resync; students fall back to HTTP polling
 // if WebSockets keep failing (strict school networks/proxies).
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -11,7 +12,8 @@ import type { Model3D } from "../../shared/model3d.ts";
 export interface SessionInfo { id: string; subject: string; status: "live" | "ended"; createdAt: number; endsAt: number; endedAt: number; students: number }
 export interface Status { ai: "idle" | "thinking" | "unavailable"; note: string; capturing: boolean; students: number; aiCalls: number; endsAt: number }
 export interface Summary { id: string; subject: string; minutes: number; lessonSummary: string; visuals: { at: number; topic: string; source: string }[];
-  aiCalls: number; reason?: string; finalScene: SceneState; transcript?: string[]; quizzes?: { question: string; answered: number; correct: number }[] }
+  aiCalls: number; reason?: string; finalScene: SceneState; transcript?: string[]; quizzes?: { question: string; answered: number; correct: number }[];
+  startedAt?: number; notes?: Notes; notesStatus?: NotesStatus; notesError?: string }
 export interface SceneEvent { ops: Op[]; seq: number }
 export interface Poll { id: string; question: string; options: string[] }
 export interface Lab { id: string; starter: string }

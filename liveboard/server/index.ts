@@ -7,7 +7,7 @@ import { ADMIN_SETTABLE, config, isSecret, KEY_GROUPS, providers } from "./confi
 import { KeyStore, Ledger, Settings, toCsv } from "./admin.ts";
 import { clipConfig, Clips } from "./clips.ts";
 import { demoProvider, useDemo } from "./demo.ts";
-import { MAX_SPEAK, Voice, voiceConfig } from "./voice.ts";
+import { acceptNotes, addTaught, notesMaterial, NOTES_PROMPT } from "./notes.ts";
 import { testService, TESTS } from "./keytest.ts";
 import { OverlayMaker, parseOverlayRequest } from "./overlay.ts";
 import { Explainer, MAX_TRANSCRIPT, parseCodeRequest, parseLabRequest, parseModelRequest, parsePlanRequest, parseSceneRequest, type ModelRequest } from "./explainer.ts";
@@ -33,13 +33,28 @@ const aiProviders = () => {
 };
 const router = new Router(aiProviders(), config.disabledProviders);
 router.roles = settings.value.roles; router.onUsage = (u) => { if (u.provider !== "demo") ledger.add(u); };
-const overBudget = () => { // paid AI, voice and video pause for the month at the admin's budget
+const overBudget = () => { // paid AI and video pause for the month at the admin's budget
   const cap = settings.value.budgetUsd;
   return cap > 0 && ledger.spentThisMonth(settings.value) >= cap ? `This month's AI budget (US$ ${cap}) is used up. The owner can raise it on the admin page.` : "";
 };
 router.paused = overBudget;
+
+/** The class notes, written once the lesson ends (and again if the teacher adds a transcript afterwards). */
+async function writeNotes(s: Session) {
+  const material = notesMaterial(s);
+  if (!material) return sessions.saveNotes(s.id, { notesStatus: "none" });
+  s.notesRuns = (s.notesRuns ?? 0) + 1;
+  sessions.saveNotes(s.id, { notesStatus: "making" });
+  try {
+    const r = await router.complete({ role: "explain", system: NOTES_PROMPT, user: material, maxTokens: 10_000, temperature: 0.3 }, acceptNotes, 180_000);
+    if (s.institutionId) meter?.record(s, "lesson", { provider: r.provider, tokensIn: r.completion.tokensIn, tokensOut: r.completion.tokensOut });
+    sessions.saveNotes(s.id, { notesStatus: "ready", notes: r.value, notesError: undefined });
+  } catch (e) {
+    console.error(`notes for ${s.id} failed:`, (e as Error).message);
+    sessions.saveNotes(s.id, { notesStatus: "failed", notesError: router.whyUnavailable() || "The AI could not write the notes. The teacher can try again by adding the transcript." });
+  }
+}
 const clips = new Clips(join(config.dataDir, "clips")); clips.onUsage = (u) => ledger.add(u);
-const voice = new Voice(join(config.dataDir, "voice")); voice.onUsage = (u) => ledger.add(u);
 const allKeys = (): Record<string, string | undefined> => ({ ...process.env, ...storedKeys() }); // admin page wins over env
 const planner = new Planner(router, new PlanCache(), { timeoutMs: config.aiTimeoutMs, maxTokens: config.aiMaxOutputTokens });
 // Institutions mode (DATABASE_URL set): lessons need a seat key and AI use is metered per institution.
@@ -49,6 +64,7 @@ const meter: Meter | undefined = tenants ? {
   record: (s, kind, u) => void tenants.record(s.institutionId!, s.seatId, s.id, kind, u),
 } : undefined;
 const sessions = new Sessions(config, planner, () => router.anyAvailable, meter);
+sessions.onEnd = (s) => void writeNotes(s); // the class notes (lessons that ended while the server was down get none)
 const overlays = new OverlayMaker();
 const explainer = new Explainer(tenants ? dbStore(tenants) : new FileStore(join(config.dataDir, "cache"))); // made once, reused by every class
 const labs = await loadLabs(), sandbox = new SqlSandbox(config.sandboxConcurrency);
@@ -194,7 +210,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   if (m) {
     const s = sessions.get(m[1]), action = m[2] ?? "";
     if (action === "/summary") { // public by session id, so never includes the transcript (the teacher gets it over the socket)
-      const sum = s?.status === "ended" ? sessions.summaryOf(s, false) : sessions.readSummary(m[1]);
+      const sum = sessions.readSummary(m[1]) ?? (s?.status === "ended" ? sessions.summaryOf(s, false) : null); // the file has the notes
       return sum ? json(res, 200, { ...sum, transcript: undefined }) : json(res, 404, { error: "No summary for this session (yet)." }); }
     if (!s) return json(res, 404, { error: "Session not found or already closed." });
     if (action === "" && req.method === "GET") return json(res, 200, sessions.publicInfo(s));
@@ -235,24 +251,9 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       if (!cfg) return json(res, 503, { error: "Cinematic clips need a Higgsfield key or a Gemini key with VEO_MODEL (admin page → API keys)." });
       if (overBudget()) return json(res, 429, { error: overBudget() });
       if ((s.clips ?? 0) >= config.clipsPerSession) return json(res, 429, { error: `This lesson already made ${config.clipsPerSession} new clips.` });
-      const st = clips.start(topic, cfg, router);
+      const st = clips.start(topic, cfg, router, () => { if (s.institutionId) meter?.record(s, "board", { provider: cfg.provider, seconds: cfg.seconds }); });
       if (st.status === "working") s.clips = (s.clips ?? 0) + 1;
       return json(res, st.status === "failed" ? 502 : 202, st);
-    }
-    if (action === "/speak" && req.method === "POST") { // studio voice for narration: MP3, made once per sentence
-      const text = String((await jsonBody(req, 8000)).text ?? "").trim();
-      if (!text || text.length > MAX_SPEAK) return json(res, 400, { error: `Send 1 to ${MAX_SPEAK} characters.` });
-      const cfg = voiceConfig(allKeys());
-      if (!cfg) return json(res, 503, { error: "No studio voice is set up (admin page → API keys → Talking)." });
-      if (overBudget()) return json(res, 429, { error: overBudget() });
-      if (!allow(`speak:${s.id}`, 60, 60_000)) return json(res, 429, { error: "Too many voice requests; wait a moment." });
-      if ((s.voiceChars ?? 0) + text.length > config.voiceCharsPerSession) return json(res, 429, { error: "This lesson used its studio-voice budget; the device voice takes over." });
-      try {
-        const { mp3, cached } = await voice.speak(text, cfg);
-        if (!cached) s.voiceChars = (s.voiceChars ?? 0) + text.length;
-        res.writeHead(200, { "content-type": "audio/mpeg", "content-length": mp3.length, "cache-control": "private, max-age=86400", ...SECURITY_HEADERS });
-        return res.end(mp3);
-      } catch (e) { return json(res, 502, { error: (e as Error).message }); }
     }
     if (action === "/lesson" && req.method === "POST") { // Workbench: draft a whole lesson with the AI router
       const r = parseLessonRequest(await jsonBody(req));
@@ -285,12 +286,13 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       const r = parseSceneRequest(await jsonBody(req, 64_000));
       if (typeof r === "string") return json(res, 400, { error: r });
       const hit = await explainer.cachedScene(r);
-      if (hit) return json(res, 200, { scene: hit, provider: "cache", cached: true });
+      if (hit) { addTaught(s, hit); return json(res, 200, { scene: hit, provider: "cache", cached: true }); }
       const stop = await aiGate(s, (s.scenes ?? 0) >= config.scenesPerSession && `This lesson already made ${config.scenesPerSession} explainer parts.`);
       if (stop) return json(res, stop.status, { error: stop.error });
       s.scenes = (s.scenes ?? 0) + 1; s.aiCalls++;
       try {
         const out = await explainer.scene(router, r);
+        addTaught(s, out.scene);
         if (s.institutionId) meter?.record(s, "board", { provider: out.provider, tokensIn: out.tokensIn, tokensOut: out.tokensOut });
         return json(res, 200, { scene: out.scene, provider: out.provider, model: out.model, cached: false });
       } catch (e) { console.error("explainer scene failed:", (e as Error).message); return json(res, 502, { error: router.whyUnavailable() || "The AI could not draw this part. Try again." }); }
@@ -345,9 +347,19 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       s.lessons = (s.lessons ?? 0) + 1; s.aiCalls++;
       try {
         const { tokensIn, tokensOut, ...out } = plan ? await explainer.plan(router, plan) : await explainer.transcript(router, text, level);
+        const paras = (out as { paragraphs?: string[] }).paragraphs; if (paras) (s.sources ??= []).push(paras.join("\n\n")); // the lecture, for the class notes
         if (s.institutionId) meter?.record(s, "lesson", { provider: out.provider, tokensIn, tokensOut });
         return json(res, 200, out);
       } catch (e) { console.error(`explainer ${action} failed:`, (e as Error).message); return json(res, 502, { error: router.whyUnavailable() || "The AI could not build the course plan. Try again." }); }
+    }
+    if (action === "/notes" && req.method === "POST") { // the teacher adds a lecture transcript to today's notes
+      const text = String((await jsonBody(req, MAX_TRANSCRIPT * 4)).text ?? "").trim();
+      if (text.length < 40 || text.length > MAX_TRANSCRIPT) return json(res, 400, { error: `Paste the lecture transcript (40 to ${MAX_TRANSCRIPT} characters).` });
+      (s.sources ??= []).push(text);
+      if (s.status !== "ended") return json(res, 200, { notesStatus: "later", note: "Added: the notes are written when the class ends." });
+      if ((s.notesRuns ?? 0) >= 5) return json(res, 429, { error: "These notes were already rewritten 5 times." });
+      void writeNotes(s);
+      return json(res, 202, { notesStatus: "making" });
     }
     if (action === "/library") { // the institution's shared lessons (institutions mode only)
       const inst = s.institutionId;
@@ -404,9 +416,10 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     }
     if (path === "/api/admin/usage" && req.method === "GET") { // this month's (or ?month=YYYY-MM) AI use, cost and what to charge
       const month = /^\d{4}-\d{2}$/.test(url.searchParams.get("month") ?? "") ? url.searchParams.get("month")! : new Date().toISOString().slice(0, 7);
-      const r = ledger.report(month, settings.value), modelOf = new Map(router.report().map((p) => [p.name, p.model]));
+      const r = ledger.report(month, settings.value), modelOf = new Map(router.report().map((p) => [p.name, p.model])), clip = clipConfig(allKeys());
+      if (clip) modelOf.set(clip.provider, clip.path); // video is priced per second, under the clip model's price
       const institutions = tenants ? (await tenants.usageByProvider(month)).map((u) => {
-        const [pin, pout] = settings.value.prices[modelOf.get(u.provider) ?? ""] ?? [0, 0], cost = (u.tokensIn * pin + u.tokensOut * pout) / 1e6;
+        const [pin, pout] = settings.value.prices[modelOf.get(u.provider) ?? ""] ?? [0, 0], cost = (u.tokensIn * pin + u.tokensOut * pout) / 1e6 + u.seconds * pin;
         return { ...u, model: modelOf.get(u.provider) ?? "", costUsd: Math.round(cost * 1e4) / 1e4, chargeUsd: Math.round(cost * settings.value.markup * 1e4) / 1e4 };
       }) : null;
       if (url.searchParams.get("format") === "csv") {

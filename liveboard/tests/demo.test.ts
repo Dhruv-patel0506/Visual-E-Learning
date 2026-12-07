@@ -8,6 +8,7 @@ import { acceptBuddy } from "../server/buddy.ts";
 import { BUDDY_PROMPT } from "../shared/buddy.ts";
 import { CLIP_PROMPT } from "../server/clips.ts";
 import { LESSON_PROMPT } from "../server/lessons.ts";
+import { acceptNotes, NOTES_PROMPT } from "../server/notes.ts";
 
 const demo = demoProvider();
 const say = async (system: string, user: string) => (await demo.complete({ system, user, maxTokens: 1 }, 1)).text;
@@ -19,6 +20,8 @@ test("every demo sample passes the real checks, with the topic filled in", async
   assert.ok(acceptPlan(await say(PLAN_PROMPT, "TOPIC: Black holes")).parts.length >= 3);
   assert.match(acceptLab(await say(LAB_PROMPT, "x")).code, /print/);
   assert.match(await say(CLIP_PROMPT, "TOPIC: Black holes"), /Black holes/);
+  const notes = acceptNotes(await say(NOTES_PROMPT, "SUBJECT: Black holes\nMATERIAL: <<<x>>>"));
+  assert.match(notes.title, /Black holes/); assert.ok(notes.questions.length >= 4);
   assert.deepEqual(JSON.parse(await say(TRANSLATE_PROMPT, "One.\n\nTwo.")).paragraphs, ["One.", "Two."]);
   assert.equal(acceptBoard(await say(BOARD_PROMPT, "the teacher says: photosynthesis")).plan.topic, "Photosynthesis");
   const b = acceptBuddy(await say(`${BUDDY_PROMPT}\n\nCLASS CONTEXT: x`, "The screenshot is 800x600 pixels.\n\nStudent now: <<<q>>>"), { w: 800, h: 600 });

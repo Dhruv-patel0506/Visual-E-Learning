@@ -5,19 +5,17 @@ import { download } from "../saveBoard.ts";
 
 type Prices = Record<string, [number, number]>;
 interface Settings { roles: Record<string, string[]>; prices: Prices; markup: number; demo: "auto" | "on" | "off"; budgetUsd: number }
-interface Row { provider: string; model: string; role: string; requests: number; tokensIn: number; tokensOut: number; seconds?: number; chars?: number; priced: boolean; costUsd: number; chargeUsd: number }
-interface Inst { slug: string; name: string; provider: string; model: string; tokensIn: number; tokensOut: number; events: number; costUsd: number; chargeUsd: number }
+interface Row { provider: string; model: string; role: string; requests: number; tokensIn: number; tokensOut: number; seconds?: number; priced: boolean; costUsd: number; chargeUsd: number }
+interface Inst { slug: string; name: string; provider: string; model: string; tokensIn: number; tokensOut: number; seconds: number; events: number; costUsd: number; chargeUsd: number }
 interface Usage { month: string; months: string[]; markup: number; rows: Row[]; total: Omit<Row, "provider" | "model" | "role" | "priced">; institutions: Inst[] | null }
-interface Field { name: string; group: "teaching" | "voice" | "video"; secret: boolean; set: boolean; from: string; hint: string }
+interface Field { name: string; group: "teaching" | "video"; secret: boolean; set: boolean; from: string; hint: string }
 interface Keys { storeReady: boolean; providers: string[]; fields: Field[]; tests: { id: string; group: string }[] }
 interface Tested { ok: boolean; ms: number; detail: string }
 const GROUPS = [
   ["teaching", "🧠 Teaching & explaining", "The AI that plans, draws, explains and answers. Best quality per dollar: Claude (Haiku for volume, Sonnet or Opus for depth), with Gemini Flash-Lite as the cheap backup."],
-  ["voice", "🗣 Talking (studio voice)", "Narration in a human voice instead of the device's. ElevenLabs sounds best; Google Chirp 3 HD costs less. VOICE_PROVIDER: elevenlabs, google or browser."],
   ["video", "🎬 Video clips", "Cinematic clips, made once per topic. Higgsfield (key id + secret) or Google Veo (uses the Gemini key; set VEO_MODEL). VIDEO_PROVIDER: higgsfield or veo."],
 ] as const;
-const HINTS: Record<string, string> = { ELEVENLABS_VOICE_ID: "voice id (Test lists them)", ELEVENLABS_MODEL: "eleven_multilingual_v2", GOOGLE_TTS_VOICE: "en-US-Chirp3-HD-Charon",
-  VEO_MODEL: "model id (Test lists them)", HIGGSFIELD_VIDEO_PATH: "bytedance/seedance-2.0/text-to-video", VOICE_PROVIDER: "elevenlabs / google / browser", VIDEO_PROVIDER: "higgsfield / veo" };
+const HINTS: Record<string, string> = { VEO_MODEL: "model id (Test lists them)", HIGGSFIELD_VIDEO_PATH: "bytedance/seedance-2.0/text-to-video", VIDEO_PROVIDER: "higgsfield / veo" };
 interface Health { name: string; model: string; configured: boolean; status: string; today: { requests: number; errors: number }; lastError: string }
 
 const JOBS: [string, string][] = [["buddy", "LiveBoard Buddy (sees the student's screen)"], ["explain", "Explaining: lessons, live tutor, code labs"], ["model3d", "3D models"]];
@@ -92,7 +90,7 @@ export function Admin() {
           </div>
           <p className="muted small">{health.some((h) => h.name === "demo")
             ? "Demo mode is on: lessons, 3D models and the buddy answer from the sample files in demo/. Nothing is billed."
-            : "Live AI is on."} {settings.budgetUsd > 0 && <>Spent this month: {usd(usage.total.costUsd)} of {usd(settings.budgetUsd)}. At the budget, paid AI, voice and video stop until next month or until you raise it.</>}</p>
+            : "Live AI is on."} {settings.budgetUsd > 0 && <>Spent this month: {usd(usage.total.costUsd)} of {usd(settings.budgetUsd)}. At the budget, paid AI and video stop until next month or until you raise it.</>}</p>
         </div>}
         <div className="row">
           <label>Month <select value={usage.month} onChange={(e) => setMonth(e.target.value)}>{[...new Set([usage.month, ...usage.months])].map((m) => <option key={m}>{m}</option>)}</select></label>
@@ -107,13 +105,15 @@ export function Admin() {
         </div>
         <table className="admin-table"><thead><tr><th>Provider</th><th>Model</th><th>Job</th><th>Calls</th><th>Tokens in</th><th>Tokens out</th><th>Cost</th><th>Charge</th></tr></thead>
           <tbody>{usage.rows.map((r) => <tr key={`${r.provider}${r.model}${r.role}`}><td>{r.provider}</td><td>{r.model}{!r.priced && <span className="muted" title="No price set for this model"> (no price)</span>}</td><td>{r.role || "other"}</td>
-            <td>{num(r.requests)}</td><td>{num(r.tokensIn)}</td><td>{r.seconds ? `${num(r.seconds)} s video` : r.chars ? `${num(r.chars)} characters` : num(r.tokensOut)}</td><td>{usd(r.costUsd)}</td><td>{usd(r.chargeUsd)}</td></tr>)}
+            <td>{num(r.requests)}</td><td>{num(r.tokensIn)}</td><td>{r.seconds ? `${num(r.seconds)} s video` : num(r.tokensOut)}</td><td>{usd(r.costUsd)}</td><td>{usd(r.chargeUsd)}</td></tr>)}
             {!usage.rows.length && <tr><td colSpan={8} className="muted">No AI calls this month yet. Saved lessons, 3D models and scenes are reused for free and don't appear here.</td></tr>}</tbody></table>
         {usage.institutions ? <>
           <h2>Per institution</h2>
+          <p>To invoice for {usage.month}: {Object.entries(usage.institutions.reduce<Record<string, number>>((t, i) => ({ ...t, [i.name]: (t[i.name] ?? 0) + i.chargeUsd }), {}))
+            .map(([name, usd_]) => `${name} ${usd(usd_)}`).join(" · ") || "nothing yet"}</p>
           <table className="admin-table"><thead><tr><th>Institution</th><th>Provider</th><th>Calls</th><th>Tokens</th><th>Cost</th><th>Charge</th></tr></thead>
             <tbody>{usage.institutions.map((i) => <tr key={i.slug + i.provider}><td>{i.name} <span className="muted">({i.slug})</span></td><td>{i.provider} {i.model}</td><td>{num(i.events)}</td>
-              <td>{num(i.tokensIn + i.tokensOut)}</td><td>{usd(i.costUsd)}</td><td>{usd(i.chargeUsd)}</td></tr>)}</tbody></table>
+              <td>{i.seconds ? `${num(i.seconds)} s video` : num(i.tokensIn + i.tokensOut)}</td><td>{usd(i.costUsd)}</td><td>{usd(i.chargeUsd)}</td></tr>)}</tbody></table>
         </> : <p className="muted small">Per-institution totals need institutions mode (DATABASE_URL): lessons are then tied to an institution's seat.</p>}
         <h2>Providers today</h2>
         <table className="admin-table"><thead><tr><th>Provider</th><th>Model</th><th>Status</th><th>Calls</th><th>Errors</th><th>Last error</th></tr></thead>
@@ -123,7 +123,7 @@ export function Admin() {
       {tab === "keys" && keys && <section>
         {!keys.storeReady && <p className="notice">To save keys from this page, set <code>KEYS_SECRET</code> (32+ random characters) on the server. Until then keys come only from the server's environment.</p>}
         <p className="muted small">Paste a key to add or replace it; leave a field empty to keep it. Keys are stored encrypted on the server and never shown again.
-          Save, then press Test. Tests are free: they only list what the key can use (models, voices) and never generate anything.</p>
+          Save, then press Test. Tests are free: they only list what the key can use and never generate anything.</p>
         {GROUPS.map(([g, title, help]) => <div key={g} className="key-group">
         <h3>{title}</h3><p className="muted small">{help}</p>
         <table className="admin-table"><tbody>{keys.fields.filter((f) => f.group === g).map((f) => <tr key={f.name}>

@@ -5,6 +5,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { BUDDY_PROMPT } from "../shared/buddy.ts";
 import { CLIP_PROMPT } from "./clips.ts";
+import { NOTES_PROMPT } from "./notes.ts";
 import { CODE_PROMPT, LAB_PROMPT, MODEL_PROMPT, PLAN_PROMPT, SCENE_PROMPT, TRANSLATE_PROMPT } from "./explainer.ts";
 import { SYSTEM_PROMPT as BOARD_PROMPT } from "./planner.ts";
 import { ProviderError, type CompletionRequest, type Provider } from "./router.ts";
@@ -28,6 +29,7 @@ export function demoProvider(dir = DEMO_DIR): Provider {
         const files = readdirSync(EXAMPLES).filter((f) => f.endsWith(".json")).sort(), said = r.user.toLowerCase();
         return read(EXAMPLES, files.find((f) => said.includes(f.replace(/\.json$/, "").split("-")[0])) ?? files[0]);
       }
+      case is(NOTES_PROMPT): return fill(read(dir, "notes.json"), /^SUBJECT: (.+)$/m.exec(r.user)?.[1]?.trim() || "Today's lesson");
       case is(CLIP_PROMPT): return fill(read(dir, "clip.txt"), topic);
       case is(TRANSLATE_PROMPT): return JSON.stringify({ language: "not translated (demo)", paragraphs: r.user.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean).slice(0, 40) });
       case is(CODE_PROMPT): return JSON.stringify({ title: "Your program, step by step (demo)", steps: Array.from({ length: 40 }, (_, i) =>

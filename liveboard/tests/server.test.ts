@@ -74,8 +74,6 @@ test("server survives malformed WebSocket input and checks the teacher key", asy
     assert.equal((await ai("clip", { topic: "The heart" }, "wrong")).status, 403, "cinematic clips are teacher-only");
     assert.match((await (await ai("clip", { topic: "The heart" })).json()).error, /Higgsfield key/);
     assert.equal((await fetch(`${base}/clips/${"0".repeat(24)}.mp4`)).status, 404);
-    assert.match((await (await ai("speak", { text: "Hello" })).json()).error, /studio voice/, "no voice key: the device voice is used");
-    assert.equal((await ai("speak", { text: "" })).status, 400);
     assert.notEqual((await fetch(`${base}/clips/..%2Fusage.json`)).headers.get("content-type"), "video/mp4");
     assert.equal((await ai("codewalk", { code: "x = 1", run: "nope" })).status, 400);
     const wasm = await fetch(`${base}/pyodide/0.29.5/pyodide.asm.wasm`);
@@ -127,6 +125,16 @@ test("demo mode: with no key, lessons, 3D models and the buddy work from samples
     assert.deepEqual(buddy.body.answer.marks[0], { kind: "point", x: 500, y: 225, label: "Look here" }, "sample marks scale to the screen");
     const usage = await (await fetch(`${base}/api/admin/usage`, { headers: { authorization: `Bearer ${"t".repeat(20)}` } })).json();
     assert.equal(usage.rows.length, 0, "demo answers cost nothing and are not billed");
+    // the class notes: written when the lesson ends, kept on the student's link; a transcript rewrites them
+    const sum = () => fetch(`${base}/api/sessions/${session.id}/summary`).then((r) => r.json());
+    assert.equal((await post("notes", { text: "short" })).status, 400);
+    assert.equal((await post("notes", { text: "The lecture was about magma, plates and pressure building under a volcano." })).body.notesStatus, "later");
+    assert.equal((await post("end", {})).status, 200);
+    let s = await sum();
+    for (let i = 0; i < 50 && s.notesStatus !== "ready"; i++) { await new Promise((r) => setTimeout(r, 100)); s = await sum(); }
+    assert.equal(s.notesStatus, "ready", JSON.stringify(s));
+    assert.ok(s.notes.sections.length >= 1); assert.equal(s.transcript, undefined, "students never get the transcript");
+    assert.equal((await post("notes", { text: "More of the lecture: eruptions, lava flows and the ash cloud afterwards." })).status, 202);
   } finally { srv.kill(); }
 });
 

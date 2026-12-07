@@ -240,7 +240,7 @@ try {
   const downloads = []; teacher.on("download", (d) => downloads.push(d));
   await teacher.getByRole("button", { name: "End lesson" }).click();
   await teacher.getByText("Lesson summary").waitFor();
-  await student.getByText("The lesson has ended").waitFor();
+  await student.locator(".review").waitFor(); // the same link now shows the review
   if (shots) await teacher.screenshot({ path: `${shots}/teacher-summary.png` });
   const sum = await (await fetch(`${BASE}/api/sessions/${id}/summary`)).json();
   assert.equal(sum.transcript, undefined);

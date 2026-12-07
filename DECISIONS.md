@@ -139,7 +139,7 @@ later class for free. Caps (per lesson, 3 jobs per server) bound spend; the ledg
 bill them. shortcut: running jobs live in memory, so a restart mid-render loses that job (the teacher clicks again;
 Higgsfield's idempotency key is per attempt).
 
-## D23 — Studio voice and Veo next to Higgsfield; a live Test per key
+## D23 — Veo next to Higgsfield; a live Test per key (studio voice withdrawn, see D26)
 Narration in the device's voice sounds robotic, so the Live Tutor can ask the server for a hosted voice (ElevenLabs or
 Google Chirp 3 HD). Audio is cached per exact sentence and voice, which makes replays and repeat lessons free; a
 per-lesson character cap bounds spend, and any failure falls back to the device voice. Veo is a second video
@@ -154,7 +154,8 @@ with no key, and switching to real AI changes no code: keys in, demo off ("auto"
 billed or metered. Key checks are free model/voice listings, not generations. A monthly budget pauses paid
 providers (router.paused) and the voice and video routes, so a bug or a busy month cannot run up a bill.
 
-## D25 — The desktop app is a thin shell around the hosted Buddy page
+## D25 — (withdrawn) A desktop shell around the Buddy page
+Withdrawn: LiveBoard is web only, nothing to download (see D26). Kept for history:
 Drawing over other apps needs a native window, but the product should stay a website. So the desktop app is ~100
 lines of Electron that loads the server's own page in a transparent, click-through, always-on-top window and adds
 three things a browser can't: a screenshot without a share dialog (with its own window excluded via content
@@ -162,3 +163,16 @@ protection), letting clicks through except on the panel, and global shortcuts. A
 server, so a server deploy updates every desktop, and the same page runs in a browser tab. The older
 ai-tutor-platform/desktop app talks to a different backend and is left as it was.
 
+## D26 — Web only; device voice; Claude teaches, Gemini builds 3D
+The owner decided: nothing to download (the desktop app is removed; the buddy draws over the shared screen in the
+browser), no paid voice (narration uses the device's free voice; ElevenLabs and Google TTS are removed), Claude for
+teaching and Gemini for 3D models and backup (DEFAULT_ROLES, editable on the admin page), and video clips from Veo
+Fast (default, Gemini key) or Higgsfield. Prompts describe the general rule for any topic; examples only show format.
+
+
+## D27 — Class notes on the student link; every AI cost billed to the school
+When a lesson ends, Claude writes the class notes (summary, sections with points and formulas, terms, examples,
+practice questions) from what was taught: Live Tutor parts, lecture transcripts, live-board topics. They are saved
+with the lesson, and the link students joined with shows them (and the final board) from then on. The teacher can
+paste a transcript after class to rewrite them. In institutions mode every AI call, the notes and video clips (per
+second) are recorded against the school, and the admin page shows what to invoice each one for the month.

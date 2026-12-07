@@ -52,7 +52,7 @@ export class OverlayMaker {
     const hit = this.cached(req);
     if (hit) return hit;
     const user = `TOPIC: ${req.topic}\nWHAT THE TEACHER SAYS:\n${req.points.map((p) => `- ${p}`).join("\n") || "- (no notes)"}`;
-    const { value, provider, model, completion } = await router.complete({ system: OVERLAY_PROMPT, user, maxTokens: 2000 }, acceptOverlay, timeoutMs);
+    const { value, provider, model, completion } = await router.complete({ role: "model3d", system: OVERLAY_PROMPT, user, maxTokens: 2000 }, acceptOverlay, timeoutMs);
     const k = key(req);
     if (this.cache.size >= this.max) this.cache.delete(this.cache.keys().next().value!);
     this.cache.set(k, { overlay: value, provider, model });

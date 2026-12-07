@@ -63,8 +63,6 @@ function download(course: Course, scenes: Record<number, Slot>, models: Record<s
 }
 const sentences = (t: string) => t.match(/[^.!?]+[.!?]*\s*/g) ?? [t];
 
-const STUDIO = "__studio";
-
 export function Explainer({ session, teacherKey, send, onQuiz, seed }:
   { session: string; teacherKey: string; send(m: object): void; onQuiz?(c: Check): void; seed?: ExplainSeed | null }) {
   const saved = useRef(load());
@@ -198,29 +196,13 @@ export function Explainer({ session, teacherKey, send, onQuiz, seed }:
   };
   const prev = () => (detour ? setDetour({ ...detour, step: Math.max(0, at - 1) }) : step > 0 ? setStep(step - 1) : part > 0 && (setPart(part - 1), setStep(0)));
 
-  // Studio voice: the server's hosted voice (ElevenLabs or Google), saved per sentence there, so replays are free.
-  const studio = async (text: string) => {
-    const res = await fetch(`/api/sessions/${session}/speak`, { method: "POST", headers: { "content-type": "application/json", "x-teacher-key": teacherKey }, body: JSON.stringify({ text: text.slice(0, 1500) }) });
-    if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { error?: string }).error ?? `HTTP ${res.status}`);
-    return URL.createObjectURL(await res.blob());
-  };
-
   // Autopilot: narrate the step (sentence by sentence: long utterances stall in some browsers), then move on.
   useEffect(() => {
     if (!playing || !scene) return;
-    let alive = true, timer: ReturnType<typeof setTimeout> | undefined, audio: HTMLAudioElement | undefined;
+    let alive = true, timer: ReturnType<typeof setTimeout> | undefined;
     const say = scene.steps[at].say, done = () => { if (alive) timer = setTimeout(next, 700); };
-    if (mute || (voice !== STUDIO && typeof speechSynthesis === "undefined")) timer = setTimeout(next, Math.max(4000, say.split(/\s+/).length * 400 / rate));
-    else if (voice === STUDIO) {
-      const a = audio = new Audio();
-      studio(say).then((src) => {
-        if (!alive) return URL.revokeObjectURL(src);
-        a.src = src; a.playbackRate = rate; a.onended = a.onerror = () => { URL.revokeObjectURL(src); done(); };
-        return a.play();
-      }).catch((e) => { if (alive) { setError(`Studio voice: ${(e as Error).message} Using this device's voice.`); setVoice(""); } });
-      const after = scene.steps[at + 1]?.say; // get the next step ready while this one plays
-      if (after) void studio(after).then(URL.revokeObjectURL, () => {});
-    } else {
+    if (mute || typeof speechSynthesis === "undefined") timer = setTimeout(next, Math.max(4000, say.split(/\s+/).length * 400 / rate));
+    else {
       speechSynthesis.cancel();
       const parts = sentences(say), v = voices.find((x) => x.name === voice);
       parts.forEach((t, i) => {
@@ -230,7 +212,7 @@ export function Explainer({ session, teacherKey, send, onQuiz, seed }:
         speechSynthesis.speak(u);
       });
     }
-    return () => { alive = false; clearTimeout(timer); audio?.pause(); if (typeof speechSynthesis !== "undefined") speechSynthesis.cancel(); };
+    return () => { alive = false; clearTimeout(timer); if (typeof speechSynthesis !== "undefined") speechSynthesis.cancel(); };
   }, [playing, scene, at, mute, voice, rate]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Students' screens follow the drawing.
@@ -363,7 +345,7 @@ export function Explainer({ session, teacherKey, send, onQuiz, seed }:
         </div>
         {scene && !scene.code && !detour && <Clip session={session} teacherKey={teacherKey} topic={scene.title} />}
         <div className="row controls small">
-          <select value={voice} onChange={(e) => setVoice(e.target.value)} aria-label="Voice"><option value="">Default voice</option><option value={STUDIO}>✨ Studio voice (server)</option>
+          <select value={voice} onChange={(e) => setVoice(e.target.value)} aria-label="Voice"><option value="">Default voice</option>
             {voices.map((v) => <option key={v.name} value={v.name}>{v.name}</option>)}</select>
           <select value={rate} onChange={(e) => setRate(Number(e.target.value))} aria-label="Speed">{[0.8, 0.9, 1, 1.1, 1.25].map((r) => <option key={r} value={r}>{r}×</option>)}</select>
           <label className="small"><input type="checkbox" checked={mute} onChange={(e) => setMute(e.target.checked)} /> Mute</label>
@@ -379,7 +361,7 @@ export function Explainer({ session, teacherKey, send, onQuiz, seed }:
             placeholder="Ask anything, e.g. “I still don't get why the loop stops” — answered with a drawing, then the course continues" />
           <button disabled={!question.trim() || !!detour}>Ask</button>
         </form>
-        <p className="small muted">AI-generated: check facts and code before relying on them. Narration uses this device's voice, or the studio voice when chosen.</p>
+        <p className="small muted">AI-generated: check facts and code before relying on them. Narration uses this device's voice (free).</p>
       </>}
     </section>
   );

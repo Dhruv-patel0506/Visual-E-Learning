@@ -36,7 +36,10 @@ export interface Session {
   ink?: Stroke[];                                     // the teacher's whiteboard strokes                      // AI-written labs the teacher opened in this lesson
   labStats?: Record<string, { runs: number; errors: number; matched: number }>; // anonymous counts per lab
   institutionId?: string; seatId?: string;            // set when the lesson was started with an institution seat
-  clips?: number; voiceChars?: number;                                     // cinematic clips started this lesson
+  taught?: string[];                                  // Live Tutor parts taught, as text (for the class notes)
+  sources?: string[];                                 // lecture transcripts the teacher gave (cleaned English), for the notes
+  notesRuns?: number;                                 // class notes written (capped)
+  clips?: number;                                     // cinematic clips started this lesson
   buddy?: number;                                     // desktop buddy questions this lesson (whole class)
   lessons?: number;                                   // Workbench drafts generated (counted for the per-session cap)
   planning: boolean; capturing: boolean; clients: Set<Client>; timers: NodeJS.Timeout[];
@@ -57,7 +60,7 @@ export const PollInput = z.strictObject({ question: Label(200), options: z.array
 /** Institution metering (tenants.ts): may this session's institution make an AI call, and record what one used. */
 export interface Meter {
   deny(s: Session): Promise<string>;
-  record(s: Session, kind: "board" | "lesson" | "sandbox", u?: { provider?: string; tokensIn?: number; tokensOut?: number }): void;
+  record(s: Session, kind: "board" | "lesson" | "sandbox", u?: { provider?: string; tokensIn?: number; tokensOut?: number; seconds?: number }): void;
 }
 
 const MAX_PENDING = 3000, MAX_CONCEPTS = 20, MAX_HISTORY = 100;
@@ -352,6 +355,7 @@ export class Sessions {
     rmSync(join(this.cfg.dataDir, "live", `${s.id}.json`), { force: true });
     this.broadcast(s, { t: "ended", summary }, "teacher");
     this.broadcast(s, { t: "ended", summary: { ...summary, transcript: undefined } }, "student"); // transcript: teacher only
+    this.onEnd(s);
     return summary;
   }
 
@@ -388,6 +392,15 @@ export class Sessions {
       for (const c of s.clients) c.close(1000, "session ended");
       this.map.delete(id);
     }
+  }
+
+  /** Called once when a lesson ends (index.ts writes the class notes). */
+  onEnd: (s: Session) => void = () => {};
+
+  /** Adds to a saved lesson summary (the class notes as they are written). */
+  saveNotes(id: string, patch: Record<string, unknown>) {
+    const cur = this.readSummary(id);
+    if (cur) writeAtomic(join(this.cfg.dataDir, "summaries", `${id}.json`), { ...cur, ...patch });
   }
 
   readSummary(id: string) {

@@ -284,24 +284,25 @@ AI drafts as full lessons when you confirm. "✓ Confirm the flow" lays the flow
 lesson: talking points, the code with its notes and real outputs, tables, diagrams and quiz questions. "▶ Teach this
 flow" opens it in the lesson player (students see each beat's visual). The mat is kept in the browser.
 
+## Class notes and the review link
+
+Share one link with students (`/s/<id>`). During class it shows the live board; once the lesson ends, the same link
+shows **that day's notes**: a short summary, each topic's key points and formulas, key terms, examples and practice
+questions (answers hidden until clicked), plus the final board. Students can print or save them as PDF. Claude writes
+the notes from everything taught (Live Tutor parts, lecture transcripts, board topics). The teacher can paste a
+lecture transcript on the summary page to rewrite them (up to 5 times, within 30 minutes of the end). Notes never
+contain names of people in the room.
+
 ## LiveBoard Buddy: help on the student's own screen
 
 Students open **🖥 Help on my screen** on the class page (or `/buddy/<class code>`), share a window or their whole
 screen (Chrome or Edge, Windows or Mac; nothing to install) and ask by voice or typing: "why is this red?", "where do I
 click to export?". The buddy answers aloud and draws on the shared screen: it flies to the thing to click, frames and
-circles areas, draws arrows, writes notes, lists steps ("next" advances), and when a 3D model explains it better (the
-heart, a gear train, a supernova) puts the live 3D model over the screen. The screenshot goes to this server's AI
+circles areas, draws arrows, writes notes, lists steps ("next" advances), and when a 3D model explains it better (an
+object, a machine, a process in space or time) puts the live 3D model over the screen. The screenshot goes to this server's AI
 providers for that one answer and is never stored or logged; the class's current lesson is added so answers connect to
 it. `AI_BUDDY_PER_SESSION` (default 600) caps a class's questions; 0 turns the buddy off. 3D models reuse the per-topic
 cache, so a topic built once costs nothing the next time.
-
-## LiveBoard desktop: the buddy over the whole screen (Windows and Mac)
-
-`desktop/` is a small Electron app that opens the Buddy page (`/buddy/<class>?desktop=1`) as a transparent,
-always-on-top layer over the entire screen, so the buddy points, draws and floats 3D models over any app, not just
-inside a browser tab. It takes the screenshot itself (no share dialog) and keeps its own drawings out of it; only its
-corner panel takes clicks. The server address and class code are entered on first run. GitHub Actions builds the
-Windows installer and the Mac disk images (`.github/workflows/liveboard-desktop.yml`). See `desktop/README.md`.
 
 ## Demo mode and spending safety (no keys, no spend)
 
@@ -312,7 +313,7 @@ are added. Workbench lesson packs and small 3D overlays have no sample yet and s
 
 - **AI mode** (admin page, usage tab; default from `AI_DEMO`): *auto* = demo until a key is added, *on* = always
   demo (safe for sales demos even with keys), *off* = real AI only.
-- **Monthly budget**: once this month's cost reaches it, paid AI, studio voice and video clips stop with a clear
+- **Monthly budget**: once this month's cost reaches it, paid AI and video clips stop with a clear
   message until next month or until it is raised. 0 = no cap.
 - **Free key checks**: the Test buttons and `npm run check-keys` only list the models and voices a key can use; they
   never generate anything. Run `npm run check-keys` after adding keys: it prints OK / !! per service.
@@ -324,13 +325,13 @@ are added. Workbench lesson packs and small 3D overlays have no sample yet and s
 - **💰 Usage & billing**: every AI call this month by provider, model and job, with tokens, our cost (from the price
   list) and what to charge (cost × markup, default 1.5); per institution in institutions mode; CSV for invoices. Reused
   lessons, scenes and 3D models are free and don't appear. The ledger is `DATA_DIR/usage.json`.
-- **🔑 API keys**, in three groups, each with **Test** buttons that make one tiny live call and show what works (and,
-  for ElevenLabs, Google TTS and Veo, which voices or models your key can use):
-  - 🧠 *Teaching*: Claude, Gemini, OpenAI (GPT-6 Sol), Groq, OpenRouter, Cloudflare, and their models.
-  - 🗣 *Talking*: ElevenLabs (most human) or Google Cloud TTS Chirp 3 HD (cheaper) for the "✨ Studio voice" option in
-    the Live Tutor. Each sentence is made once and saved in `DATA_DIR/voice`, so replays are free.
-    `VOICE_CHARS_PER_SESSION` (default 60,000, about an hour of talk) caps new characters per lesson.
-  - 🎬 *Video*: Higgsfield, or Google Veo with the Gemini key (`VIDEO_PROVIDER=veo`, `VEO_MODEL` from the Test list).
+- **🔑 API keys**, in two groups, each with free **Test** buttons (they list the models a key can use; nothing is
+  generated):
+  - 🧠 *Teaching*: Claude teaches (explaining, the buddy, notes); Gemini builds the 3D models and is the backup. Also
+    optional: OpenAI (GPT-6 Sol), Groq, OpenRouter, Cloudflare.
+  - 🎬 *Video*: Google Veo Fast on the Gemini key (default; `VEO_MODEL` from the Test list), or Higgsfield
+    (`VIDEO_PROVIDER=higgsfield`).
+  Narration uses the device's own voice, which is free.
   Keys and models are stored AES-256-GCM encrypted (`DATA_DIR/keys.enc`) with `KEYS_SECRET`, which only the host's environment
   holds; the page only ever sees "set …abcd". Keys in the environment still work and are overridden by saved ones.
 - **🧭 Who does what**: for each job (LiveBoard Buddy, explaining, 3D models) the provider tried first and second;
@@ -377,8 +378,8 @@ and the narration explains what changed and why it is better.
 
 **Realistic 3D.** Hot and glowing things bloom like a camera sees them, and natural phenomena are built from particle
 clouds (thousands of glowing points: stars, ejecta, nebulae, galaxies, fire, plasma, sprays) with "expand" blasts and
-shock waves, "orbit" motion and a space backdrop with stars. A supernova is a layered star, a core collapse, an
-expanding shock wave and ejecta, and a glowing nebula around a neutron star.
+shock waves, "orbit" motion and a space backdrop with stars. Every model is built for the topic taught: its own
+parts, and the stages the narration describes.
 
 **The player.** Each step shows a lesson card beside the visual, in the format of a good tutorial: where you are
 (part · step x of N), a heading, a coloured phase (why it matters, what it is, how it works, worked example, code,

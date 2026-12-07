@@ -148,7 +148,7 @@ async function verifyLabs(router: Router, sandbox: SqlSandbox, beats: Beat[], dr
   for (const [i, b] of beats.entries()) { const error = await check(b); if (error) failed.push({ beat: i + 1, ...b.lab!, error }); }
   if (!failed.length) return tokens;
   try {
-    const { value, completion } = await router.complete({ system: REPAIR_PROMPT, user: JSON.stringify(failed), maxTokens: 4000 }, (t) => {
+    const { value, completion } = await router.complete({ role: "explain", system: REPAIR_PROMPT, user: JSON.stringify(failed), maxTokens: 4000 }, (t) => {
       const v = JSON.parse(t.slice(t.indexOf("{"), t.lastIndexOf("}") + 1)) as { labs?: unknown };
       if (!Array.isArray(v.labs)) throw new ProviderError("bad_output", "no labs in the repair");
       return v.labs as { beat?: unknown; setup?: unknown; solution?: unknown }[];
@@ -193,7 +193,7 @@ async function fillOverlays(router: Router, maker: OverlayMaker, beats: Beat[], 
 export async function generateLesson(router: Router, req: LessonRequest, opts: { sandbox?: SqlSandbox; overlays?: OverlayMaker; timeoutMs?: number } = {}): Promise<LessonResult> {
   const { sandbox, overlays, timeoutMs = 120_000 } = opts;
   const { value, provider, model, completion } = await router.complete(
-    { system: LESSON_PROMPT, user: lessonUserPrompt(req), maxTokens: 16_000 }, (t) => acceptLesson(t, req), timeoutMs);
+    { role: "explain", system: LESSON_PROMPT, user: lessonUserPrompt(req), maxTokens: 16_000 }, (t) => acceptLesson(t, req), timeoutMs);
   let { tokensIn, tokensOut } = completion;
   if (sandbox) { const t = await verifyLabs(router, sandbox, value.lesson.beats, value.dropped, timeoutMs); tokensIn += t.tokensIn; tokensOut += t.tokensOut; }
   else for (const b of value.lesson.beats) delete b.lab; // nothing to check them with: never show an unchecked lab

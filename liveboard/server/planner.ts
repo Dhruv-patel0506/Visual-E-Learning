@@ -142,7 +142,7 @@ export class Planner {
       if (hit) return { plan: { ...hit, summary: ctx.summary || hit.summary }, provider: "cache", model: "", cached: true, dropped: [], tokensIn: 0, tokensOut: 0 };
     }
     const { value, provider, model, completion } = await this.router.complete(
-      { system: SYSTEM_PROMPT, user: buildUserPrompt(mode, speech, ctx, request), maxTokens: this.opts.maxTokens },
+      { role: "explain", system: SYSTEM_PROMPT, user: buildUserPrompt(mode, speech, ctx, request), maxTokens: this.opts.maxTokens },
       acceptPlan, this.opts.timeoutMs);
     if (value.plan.decision === "new" && provider !== "demo") this.cache.set(k, value.plan); // demo samples are never cached
     return { plan: value.plan, provider, model, cached: false, dropped: value.dropped, tokensIn: completion.tokensIn, tokensOut: completion.tokensOut };

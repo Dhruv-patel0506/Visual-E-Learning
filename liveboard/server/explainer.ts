@@ -249,16 +249,15 @@ HOW TO BUILD IT
   weather, chemical reactions, sound and radio waves. Build them from "particles" clouds (thousands of glowing
   points, "glow":true, inner "color" to outer "color2"), "expand" animations for blasts and shockwaves, "orbit" for
   things going round, flows for streams, and "backdrop":"space" in space. Show the stages the narration describes
-  with shots ("show"/"hide"), e.g. a supernova: a layered star (iron core inside silicon/oxygen/helium/hydrogen
-  shells, x-ray to see them) -> the core collapses (pulse) -> a shock wave and ejecta blow outward (expand) ->
-  a neutron star remains inside a glowing, expanding nebula. Never stand in for an event with a ball moving up and down.
-- EXAMPLE of energy (a supernova moment, shape only):
+  with shots ("show"/"hide"): the starting state -> what changes, and why -> the result, each stage built from
+  the real parts of THIS topic. Never stand in for an event with a ball moving up and down.
+- FORMAT EXAMPLE of an energy event (shows the JSON shape only; build the real topic's own parts):
   {"title":"...","backdrop":"space","parts":[
-  {"id":"core","shape":"sphere","radius":0.5,"color":"#e0f2fe","glow":true,"label":"Neutron star"},
-  {"id":"ejecta","shape":"particles","spread":"shell","count":2500,"radius":3,"dot":0.09,"color":"#fde68a","color2":"#ef4444","glow":true,"label":"Ejected gas"},
-  {"id":"shock","shape":"torus","radius":3.2,"tube":0.04,"rot":[90,0,0],"color":"#93c5fd","glow":true,"opacity":0.7,"label":"Shock wave"},
-  {"id":"nebula","shape":"particles","spread":"cloud","count":3000,"radius":6,"dot":0.12,"color":"#a855f7","color2":"#22d3ee","opacity":0.6,"label":"Nebula"}],
-  "anims":[{"id":"blast","part":"ejecta","kind":"expand","period":4,"from":0.1},{"id":"ring","part":"shock","kind":"expand","period":4,"from":0.1},
+  {"id":"core","shape":"sphere","radius":0.5,"color":"#e0f2fe","glow":true,"label":"Centre"},
+  {"id":"burst","shape":"particles","spread":"shell","count":2500,"radius":3,"dot":0.09,"color":"#fde68a","color2":"#ef4444","glow":true,"label":"Outflow"},
+  {"id":"front","shape":"torus","radius":3.2,"tube":0.04,"rot":[90,0,0],"color":"#93c5fd","glow":true,"opacity":0.7,"label":"Wave front"},
+  {"id":"cloud","shape":"particles","spread":"cloud","count":3000,"radius":6,"dot":0.12,"color":"#a855f7","color2":"#22d3ee","opacity":0.6,"label":"Cloud"}],
+  "anims":[{"id":"blast","part":"burst","kind":"expand","period":4,"from":0.1},{"id":"ring","part":"front","kind":"expand","period":4,"from":0.1},
   {"id":"glow","part":"core","kind":"pulse","period":0.6}]}
 - Place parts where they really are: touching, inside or attached to their neighbours, never floating apart.
 - Use 15-60 parts. Colours that tell parts apart (cool air blue, hot exhaust orange, power red, data green).

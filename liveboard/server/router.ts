@@ -9,7 +9,7 @@ export interface CompletionRequest { system: string; user: string; maxTokens: nu
 /** The jobs an admin can give to a preferred provider (admin page, "Who does what"). */
 export const ROLES = ["buddy", "explain", "model3d"] as const;
 export type Role = (typeof ROLES)[number];
-export interface UsageEvent { provider: string; model: string; role: Role | "" | "voice"; tokensIn: number; tokensOut: number }
+export interface UsageEvent { provider: string; model: string; role: Role | ""; tokensIn: number; tokensOut: number }
 export interface Completion { text: string; tokensIn: number; tokensOut: number }
 export type FailureKind = "rate_limit" | "transient" | "auth" | "bad_request" | "bad_output";
 

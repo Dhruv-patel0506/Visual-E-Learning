@@ -8,7 +8,7 @@ import pg from "pg";
 export const TIERS = ["pilot", "department", "campus_enterprise"] as const;
 export type Tier = (typeof TIERS)[number];
 export interface SeatInfo { seatId: string; institutionId: string; institution: string; active: boolean }
-export interface Usage { provider?: string; tokensIn?: number; tokensOut?: number }
+export interface Usage { provider?: string; tokensIn?: number; tokensOut?: number; seconds?: number } // seconds: video clips
 export type UsageKind = "board" | "lesson" | "sandbox";
 
 const SCHEMA = `
@@ -41,6 +41,7 @@ CREATE TABLE IF NOT EXISTS usage_events (
   tokens_out int NOT NULL DEFAULT 0 CHECK (tokens_out >= 0),
   at timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE usage_events ADD COLUMN IF NOT EXISTS seconds real NOT NULL DEFAULT 0 CHECK (seconds >= 0);
 CREATE INDEX IF NOT EXISTS usage_by_institution_time ON usage_events (institution_id, at);
 CREATE TABLE IF NOT EXISTS lessons (
   institution_id uuid NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
@@ -124,8 +125,8 @@ export class Tenants {
   /** Records one metered event. Never throws: losing a usage row must not break a live lesson (it's logged instead). */
   async record(institutionId: string, seatId: string | undefined, sessionId: string, kind: UsageKind, u: Usage = {}) {
     try {
-      await this.pool.query("INSERT INTO usage_events (institution_id, seat_id, session_id, kind, provider, tokens_in, tokens_out) VALUES ($1, $2, $3, $4, $5, $6, $7)",
-        [institutionId, seatId ?? null, sessionId, kind, u.provider ?? null, Math.max(0, u.tokensIn ?? 0), Math.max(0, u.tokensOut ?? 0)]);
+      await this.pool.query("INSERT INTO usage_events (institution_id, seat_id, session_id, kind, provider, tokens_in, tokens_out, seconds) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+        [institutionId, seatId ?? null, sessionId, kind, u.provider ?? null, Math.max(0, u.tokensIn ?? 0), Math.max(0, u.tokensOut ?? 0), Math.max(0, u.seconds ?? 0)]);
     } catch (e) { console.error(`usage not recorded (${institutionId}, ${kind}):`, (e as Error).message); }
   }
 
@@ -160,9 +161,9 @@ export class Tenants {
   /** Tokens per institution and provider in a month ("YYYY-MM"), for the bill: the admin page prices them. */
   async usageByProvider(month: string) {
     const r = await this.pool.query(`SELECT i.slug, i.name, coalesce(u.provider, '') AS provider, sum(u.tokens_in)::bigint AS tokens_in, sum(u.tokens_out)::bigint AS tokens_out,
-        count(*)::int AS events FROM usage_events u JOIN institutions i ON i.id = u.institution_id
+        sum(u.seconds)::float8 AS seconds, count(*)::int AS events FROM usage_events u JOIN institutions i ON i.id = u.institution_id
       WHERE u.at >= to_timestamp($1, 'YYYY-MM') AND u.at < to_timestamp($1, 'YYYY-MM') + interval '1 month' GROUP BY i.slug, i.name, u.provider ORDER BY i.slug`, [month]);
-    return r.rows.map((x) => ({ slug: x.slug as string, name: x.name as string, provider: x.provider as string, tokensIn: Number(x.tokens_in), tokensOut: Number(x.tokens_out), events: x.events as number }));
+    return r.rows.map((x) => ({ slug: x.slug as string, name: x.name as string, provider: x.provider as string, tokensIn: Number(x.tokens_in), tokensOut: Number(x.tokens_out), seconds: Number(x.seconds), events: x.events as number }));
   }
 
   /** This month's usage per institution, for the admin report. */

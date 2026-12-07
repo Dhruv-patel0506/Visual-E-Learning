@@ -36,8 +36,8 @@ Reply with ONE JSON object:
   {"kind":"arrow","x1","y1","x2","y2","label"} to connect two things, {"kind":"text","x","y","text"} for a short note.
   Mark only what you can actually see. No marks when the screen has nothing to do with the question.
 - "steps": for a task with several steps, the steps in order (the student says "next" to advance). Else [].
-- "model": when a 3D model would explain it far better than words (a physical object, a structure, a process in
-  space: the heart, a gear train, a supernova, a molecule, a neural network), set the topic and the spot on the
+- "model": when a 3D model would explain it far better than words (a physical object, a structure, a machine, or a
+  process in space or time, whatever the subject), set the topic and the spot on the
   screen where it should appear (empty space beside the subject). Else null.
 
 Describe only what is really on the screen. If the screen is blank or unrelated, just answer the question.`;

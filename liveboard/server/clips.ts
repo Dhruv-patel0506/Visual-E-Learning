@@ -9,12 +9,13 @@ import type { Router, UsageEvent } from "./router.ts";
 /** provider "higgsfield": keyId + secret, path = model path. "veo": keyId = the Gemini API key, path = the Veo model id. */
 export interface ClipConfig { provider: "higgsfield" | "veo"; keyId: string; secret: string; path: string; seconds: number; resolution: string; baseUrl?: string }
 
-/** From the admin page's keys (or the environment). VIDEO_PROVIDER picks one when both are set; Higgsfield by default. */
+/** From the admin page's keys (or the environment). VIDEO_PROVIDER (veo / higgsfield) picks one when both are set;
+ *  otherwise Higgsfield when its keys are set, else Veo Fast on the Gemini key. */
 export function clipConfig(k: Record<string, string | undefined>): ClipConfig | null {
   const want = k.VIDEO_PROVIDER?.toLowerCase();
   const hf: ClipConfig | null = k.HIGGSFIELD_API_KEY && k.HIGGSFIELD_API_SECRET ? { provider: "higgsfield", keyId: k.HIGGSFIELD_API_KEY, secret: k.HIGGSFIELD_API_SECRET,
     path: k.HIGGSFIELD_VIDEO_PATH || "bytedance/seedance-2.0/text-to-video", seconds: 5, resolution: "720p" } : null;
-  const veo: ClipConfig | null = k.GEMINI_API_KEY && (want === "veo" || k.VEO_MODEL) ? { provider: "veo", keyId: k.GEMINI_API_KEY, secret: "",
+  const veo: ClipConfig | null = k.GEMINI_API_KEY ? { provider: "veo", keyId: k.GEMINI_API_KEY, secret: "",
     path: k.VEO_MODEL || "veo-3.1-fast-generate-preview", seconds: 8, resolution: "720p" } : null;
   return want === "veo" ? veo ?? hf : hf ?? veo;
 }
@@ -42,13 +43,14 @@ export class Clips {
   }
 
   /** Starts making the clip unless it exists or is being made. Returns at once; poll state(). */
-  start(topic: string, cfg: ClipConfig, router: Router): ClipState {
+  /** onMade: once the clip is saved (index.ts bills the school whose lesson asked for it). */
+  start(topic: string, cfg: ClipConfig, router: Router, onMade: () => void = () => {}): ClipState {
     const now = this.state(topic);
     if (now && now.status !== "failed") return now;
     if ([...this.jobs.values()].filter((j) => j.status === "working").length >= 3) return { status: "failed", error: "Three clips are already being made. Try again in a minute." };
     const k = clipKey(topic), s: ClipState = { status: "working", since: Date.now() };
     this.jobs.set(k, s);
-    this.make(topic, k, cfg, router).catch((e) => { this.jobs.set(k, { status: "failed", error: String((e as Error).message).slice(0, 300) }); });
+    this.make(topic, k, cfg, router).then(onMade, (e) => { this.jobs.set(k, { status: "failed", error: String((e as Error).message).slice(0, 300) }); });
     return s;
   }
 

@@ -3,6 +3,8 @@ import { useLive } from "../live.ts";
 import { Board } from "../Board.tsx";
 import { TemplatePicker } from "../TemplatePicker.tsx";
 import { SummaryView } from "./SummaryPage.tsx";
+import { useSummary } from "../Notes.tsx";
+import type { Summary } from "../live.ts";
 import { api, keyFor, saveKey } from "../api.ts";
 import { COURSES, loadCourse } from "../../../courses/index.ts";
 import type { Beat, Check, Course, Visual } from "../../../courses/kit.ts";
@@ -142,7 +144,7 @@ export function Teacher({ id }: { id: string }) {
         {!ended && <button className="danger" onClick={() => { if (confirm("End the lesson for everyone? The board is saved to this device.")) void endLesson(); }}>End lesson</button>}
       </header>
 
-      {ended && live.summary ? <SummaryView s={live.summary} /> : (
+      {ended && live.summary ? <Ended id={id} teacherKey={key} first={live.summary} /> : (
         <>
         <nav className="modes" role="tablist" aria-label="Teaching mode">{MODES.map(([m, label, hint]) =>
           <button key={m} role="tab" aria-selected={mode === m} className={mode === m ? "on" : ""} onClick={() => setMode(m)} title={hint}>
@@ -238,4 +240,10 @@ export function Teacher({ id }: { id: string }) {
       )}
     </main>
   );
+}
+
+/** After class: the saved lesson (with its notes as they are written), the live summary until it loads. */
+function Ended({ id, teacherKey, first }: { id: string; teacherKey: string; first: Summary }) {
+  const { s, reload } = useSummary(id);
+  return <SummaryView s={s ?? first} teacherKey={teacherKey} onNotes={reload} />;
 }

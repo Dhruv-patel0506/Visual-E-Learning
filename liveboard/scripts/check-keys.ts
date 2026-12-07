@@ -1,4 +1,4 @@
-// Checks every configured key for free (lists models and voices; nothing is generated) and prints what is ready.
+// Checks every configured key for free (lists models; nothing is generated) and prints what is ready.
 // Run on the server after adding keys:  npm run check-keys
 import { join } from "node:path";
 import { config } from "../server/config.ts";
