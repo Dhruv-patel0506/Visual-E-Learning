@@ -295,6 +295,14 @@ providers for that one answer and is never stored or logged; the class's current
 it. `AI_BUDDY_PER_SESSION` (default 600) caps a class's questions; 0 turns the buddy off. 3D models reuse the per-topic
 cache, so a topic built once costs nothing the next time.
 
+## LiveBoard desktop: the buddy over the whole screen (Windows and Mac)
+
+`desktop/` is a small Electron app that opens the Buddy page (`/buddy/<class>?desktop=1`) as a transparent,
+always-on-top layer over the entire screen, so the buddy points, draws and floats 3D models over any app, not just
+inside a browser tab. It takes the screenshot itself (no share dialog) and keeps its own drawings out of it; only its
+corner panel takes clicks. The server address and class code are entered on first run. GitHub Actions builds the
+Windows installer and the Mac disk images (`.github/workflows/liveboard-desktop.yml`). See `desktop/README.md`.
+
 ## Demo mode and spending safety (no keys, no spend)
 
 With no AI key, LiveBoard runs in **demo mode**: lessons, courses, 3D models, the screen buddy, code walks, labs and

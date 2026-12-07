@@ -3,9 +3,9 @@
   "marks": [
     { "kind": "point", "x": 0.5, "y": 0.45, "label": "Look here" },
     { "kind": "box", "x": 0.08, "y": 0.08, "w": 0.34, "h": 0.18, "label": "Title area" },
-    { "kind": "arrow", "x1": 0.75, "y1": 0.8, "x2": 0.56, "y2": 0.52, "label": "This part" },
-    { "kind": "text", "x": 0.62, "y": 0.86, "text": "Sample marks: positions are fractions of the screen" }
+    { "kind": "arrow", "x1": 0.3, "y1": 0.78, "x2": 0.46, "y2": 0.52, "label": "This part" },
+    { "kind": "text", "x": 0.04, "y": 0.92, "text": "Sample marks: positions are fractions of the screen" }
   ],
   "steps": ["Ask your question", "Watch the marks on your screen", "Say next to go on"],
-  "model": { "topic": "demo", "x": 0.8, "y": 0.3 }
+  "model": { "topic": "Your topic", "x": 0.8, "y": 0.3 }
 }

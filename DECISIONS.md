@@ -154,3 +154,11 @@ with no key, and switching to real AI changes no code: keys in, demo off ("auto"
 billed or metered. Key checks are free model/voice listings, not generations. A monthly budget pauses paid
 providers (router.paused) and the voice and video routes, so a bug or a busy month cannot run up a bill.
 
+## D25 — The desktop app is a thin shell around the hosted Buddy page
+Drawing over other apps needs a native window, but the product should stay a website. So the desktop app is ~100
+lines of Electron that loads the server's own page in a transparent, click-through, always-on-top window and adds
+three things a browser can't: a screenshot without a share dialog (with its own window excluded via content
+protection), letting clicks through except on the panel, and global shortcuts. All logic, AI and keys stay on the
+server, so a server deploy updates every desktop, and the same page runs in a browser tab. The older
+ai-tutor-platform/desktop app talks to a different backend and is left as it was.
+

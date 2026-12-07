@@ -1,0 +1,36 @@
+{
+  "name": "liveboard-desktop",
+  "productName": "LiveBoard",
+  "version": "0.1.0",
+  "description": "LiveBoard Buddy over your whole screen: points, draws and shows 3D models over any app",
+  "main": "main.cjs",
+  "private": true,
+  "license": "UNLICENSED",
+  "scripts": {
+    "start": "electron .",
+    "dist:win": "electron-builder --win --x64 --publish never",
+    "dist:mac": "electron-builder --mac --publish never"
+  },
+  "devDependencies": {
+    "electron": "45.3.2",
+    "electron-builder": "26.18.1"
+  },
+  "build": {
+    "appId": "in.weltec.liveboard",
+    "productName": "LiveBoard",
+    "directories": { "output": "release" },
+    "files": ["main.cjs", "preload.cjs", "setup-preload.cjs", "setup.html", "package.json"],
+    "asar": true,
+    "win": { "target": [{ "target": "nsis", "arch": ["x64"] }], "requestedExecutionLevel": "asInvoker" },
+    "nsis": { "oneClick": false, "perMachine": false, "allowToChangeInstallationDirectory": true, "createDesktopShortcut": true, "shortcutName": "LiveBoard", "runAfterFinish": true },
+    "mac": {
+      "category": "public.app-category.education",
+      "target": [{ "target": "dmg", "arch": ["arm64", "x64"] }],
+      "hardenedRuntime": true,
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "LiveBoard listens when you press Talk, so you can ask the buddy by voice.",
+        "NSScreenCaptureUsageDescription": "LiveBoard looks at your screen when you ask a question, to point at and explain what is on it."
+      }
+    }
+  }
+}

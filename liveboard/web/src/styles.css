@@ -262,3 +262,16 @@ label.inline { display: inline-flex; align-items: center; gap: .3rem; margin: 0;
 .key-group .tests { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; align-items: flex-start; }
 .key-group .test { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
 .key-group .ok { color: var(--ok); }
+
+/* LiveBoard desktop app: the page covers the whole screen, see-through; only the panel and a 3D model take clicks. */
+html.lb-desktop, html.lb-desktop body, html.lb-desktop #root { background: transparent !important; overflow: hidden; }
+.buddy-desktop { position: fixed; inset: 0; pointer-events: none; }
+.buddy-desktop .buddy-ink-layer { position: absolute; inset: 0; width: 100%; height: 100%; }
+.buddy-desktop .buddy-model, .buddy-desktop .buddy-panel { pointer-events: auto; }
+.buddy-panel { position: absolute; right: 20px; bottom: 20px; width: min(420px, calc(100vw - 40px)); max-height: 60vh; overflow: auto;
+  padding: 12px 14px; border-radius: 16px; background: color-mix(in srgb, var(--panel) 92%, transparent); color: var(--ink);
+  border: 1px solid var(--line); box-shadow: 0 12px 40px rgb(0 0 0 / 0.28); backdrop-filter: blur(12px); }
+.buddy-panel header { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+.buddy-panel header .grow { flex: 1; }
+.buddy-panel header button { padding: 2px 8px; }
+.buddy-panel .buddy-ask { flex-wrap: wrap; }
