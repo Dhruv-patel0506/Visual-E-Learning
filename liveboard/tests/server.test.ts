@@ -125,6 +125,7 @@ test("demo mode: with no key, lessons, 3D models and the buddy work from samples
     assert.deepEqual(buddy.body.answer.marks[0], { kind: "point", x: 500, y: 225, label: "Look here" }, "sample marks scale to the screen");
     const usage = await (await fetch(`${base}/api/admin/usage`, { headers: { authorization: `Bearer ${"t".repeat(20)}` } })).json();
     assert.equal(usage.rows.length, 0, "demo answers cost nothing and are not billed");
+    assert.equal((await post("clip", { topic: "Volcanoes" })).body.status, "working", "demo: a free sample video, after a short wait");
     // the class notes: written when the lesson ends, kept on the student's link; a transcript rewrites them
     const sum = () => fetch(`${base}/api/sessions/${session.id}/summary`).then((r) => r.json());
     assert.equal((await post("notes", { text: "short" })).status, 400);

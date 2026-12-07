@@ -54,6 +54,7 @@ async function writeNotes(s: Session) {
     sessions.saveNotes(s.id, { notesStatus: "failed", notesError: router.whyUnavailable() || "The AI could not write the notes. The teacher can try again by adding the transcript." });
   }
 }
+const demoClips = new Map<string, number>(); // demo mode: topic -> when its sample video was asked for
 const clips = new Clips(join(config.dataDir, "clips")); clips.onUsage = (u) => ledger.add(u);
 const allKeys = (): Record<string, string | undefined> => ({ ...process.env, ...storedKeys() }); // admin page wins over env
 const planner = new Planner(router, new PlanCache(), { timeoutMs: config.aiTimeoutMs, maxTokens: config.aiMaxOutputTokens });
@@ -245,6 +246,12 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     if (action === "/clip") { // a cinematic clip for a topic (Higgsfield): made once per topic, then reused by every class
       const topic = String((req.method === "POST" ? (await jsonBody(req, 4000)).topic : url.searchParams.get("topic")) ?? "").trim().slice(0, 160);
       if (topic.length < 2) return json(res, 400, { error: "Give the topic of the clip." });
+      if (!clipConfig(allKeys()) && router.report().some((p) => p.name === "demo")) { // demo: a sample video after a short wait, free
+        if (demoClips.size > 500) demoClips.clear();
+        if (req.method === "POST" && !demoClips.has(topic)) demoClips.set(topic, Date.now());
+        const t0 = demoClips.get(topic);
+        return json(res, 200, !t0 ? { status: "none" } : Date.now() - t0 < 12_000 ? { status: "working" } : { status: "ready", url: "/demo/clip.mp4" });
+      }
       const now = clips.state(topic);
       if (req.method !== "POST" || now?.status === "ready" || now?.status === "working") return json(res, 200, now ?? { status: "none" });
       const cfg = clipConfig(allKeys());
