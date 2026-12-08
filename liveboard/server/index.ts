@@ -128,14 +128,14 @@ const teacherOnly = (s: Session, req: IncomingMessage) => sessions.isTeacher(s, 
 
 const MIME: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml",
   ".json": "application/json", ".png": "image/png", ".ico": "image/x-icon", ".woff2": "font/woff2", ".txt": "text/plain",
-  ".mjs": "text/javascript", ".wasm": "application/wasm", ".zip": "application/zip" };
+  ".mjs": "text/javascript", ".wasm": "application/wasm", ".zip": "application/zip", ".webmanifest": "application/manifest+json" };
 function serveStatic(req: IncomingMessage, res: ServerResponse, path: string) {
   if (!existsSync(DIST)) return json(res, 404, { error: "Frontend not built. Run: npm run build (or use npm run dev)." });
   let file = normalize(join(DIST, decodeURIComponent(path)));
   if (!file.startsWith(DIST) || !existsSync(file) || statSync(file).isDirectory()) file = join(DIST, "index.html"); // SPA routes
-  const ext = extname(file), html = ext === ".html";
+  const ext = extname(file), html = ext === ".html", fixedName = html || ext === ".webmanifest" || /\/icon-\d+\.png$/.test(file); // not content-hashed
   res.writeHead(200, { "content-type": MIME[ext] ?? "application/octet-stream", ...SECURITY_HEADERS,
-    "cache-control": html ? "no-cache" : "public, max-age=31536000, immutable",
+    "cache-control": fixedName ? "no-cache" : "public, max-age=31536000, immutable",
     ...(html ? { "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ws: wss:; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'" } : {}) });
   createReadStream(file).pipe(res);
 }
@@ -358,6 +358,18 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
         if (s.institutionId) meter?.record(s, "lesson", { provider: out.provider, tokensIn, tokensOut });
         return json(res, 200, out);
       } catch (e) { console.error(`explainer ${action} failed:`, (e as Error).message); return json(res, 502, { error: router.whyUnavailable() || "The AI could not build the course plan. Try again." }); }
+    }
+    if (action === "/grill" && req.method === "POST") { // 5 questions (with default answers) before a course is planned
+      const b = await jsonBody(req, 4_000), r = parsePlanRequest(b);
+      if (typeof r === "string") return json(res, 400, { error: r });
+      const stop = await aiGate(s, (s.lessons ?? 0) >= config.lessonsPerSession && `This session already planned ${config.lessonsPerSession} courses or lessons.`);
+      if (stop) return json(res, stop.status, { error: stop.error });
+      s.aiCalls++;
+      try {
+        const { tokensIn, tokensOut, ...out } = await explainer.grill(router, r.topic, r.level);
+        if (s.institutionId) meter?.record(s, "lesson", { provider: out.provider, tokensIn, tokensOut });
+        return json(res, 200, out);
+      } catch (e) { console.error("grill failed:", (e as Error).message); return json(res, 502, { error: router.whyUnavailable() || "The AI could not suggest questions. Plan without them, or try again." }); }
     }
     if (action === "/notes" && req.method === "POST") { // the teacher adds a lecture transcript to today's notes
       const text = String((await jsonBody(req, MAX_TRANSCRIPT * 4)).text ?? "").trim();

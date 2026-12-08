@@ -37,7 +37,7 @@ label { display: grid; gap: .25rem; margin: .6rem 0; } label.check { display: fl
 .board-text { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; dominant-baseline: middle; }
 .student { max-width: 1200px; margin: 0 auto; } .student .board { padding: 16px; }
 .teacher .layout { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 1rem; padding: 1rem 16px; }
-@media (max-width: 900px) { .teacher .layout { grid-template-columns: 1fr; } }
+@media (max-width: 900px) { .teacher .layout { grid-template-columns: minmax(0, 1fr); } }
 .templates form { display: flex; gap: .4rem; flex-wrap: wrap; } .templates form input { flex: 1 1 10rem; }
 .chips { display: flex; flex-wrap: wrap; gap: .35rem; margin-top: .6rem; } .chips button { font-size: .85rem; padding: .3rem .6rem; }
 .log .lines { max-height: 12rem; overflow: auto; font-size: .9rem; } .log .lines p { margin: .2rem 0; }
@@ -139,7 +139,7 @@ svg.sketch .el.focus { filter: drop-shadow(0 0 6px #f59e0b) drop-shadow(0 0 2px 
 .explain-stage:fullscreen { overflow: auto; padding: 1.2rem 2rem; background-color: var(--bg); }
 .course-progress { height: 6px; border-radius: 99px; background: var(--line); overflow: hidden; margin-bottom: .7rem; }
 .course-progress div { height: 100%; background: var(--vivid); transition: width .6s ease; }
-.player { display: grid; gap: 1rem; align-items: start; }
+.player { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; align-items: start; }
 @media (min-width: 1000px) { .player { grid-template-columns: minmax(300px, 2fr) minmax(0, 3fr); } }
 .student .player { margin: 1rem 16px; }
 .lesson-card { --ph: #6366f1; background: var(--panel); border: 1px solid var(--line); border-top: 5px solid var(--ph); border-radius: 14px; padding: 1.1rem 1.2rem;
@@ -156,7 +156,7 @@ svg.sketch .el.focus { filter: drop-shadow(0 0 6px #f59e0b) drop-shadow(0 0 2px 
 .phase-why { --ph: #f43f5e; } .phase-what { --ph: #3b82f6; } .phase-how { --ph: #8b5cf6; } .phase-example { --ph: #0d9488; }
 .phase-code { --ph: #d97706; } .phase-inside { --ph: #db2777; } .phase-mistake { --ph: #dc2626; } .phase-recap { --ph: #16a34a; }
 .visual { min-width: 0; }
-.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 99px; padding: 3px; gap: 2px; background: var(--panel); margin-bottom: .2rem; }
+.seg { display: inline-flex; flex-wrap: wrap; max-width: 100%; border: 1px solid var(--line); border-radius: 99px; padding: 3px; gap: 2px; background: var(--panel); margin-bottom: .2rem; }
 .seg button { border: 0; border-radius: 99px; padding: .3rem .8rem; font-size: .85rem; background: transparent; }
 .seg button.on { background: var(--vivid, var(--accent)); color: #fff; }
 svg.sketch { box-shadow: 0 12px 30px -20px #0f172a88; }
@@ -185,7 +185,7 @@ svg.sketch { box-shadow: 0 12px 30px -20px #0f172a88; }
 @media (max-width: 700px) { .modes { grid-template-columns: 1fr; } .modes button span { display: none; } }
 .layout:not(.mode-board) .board-only { display: none; }
 .teacher .layout.mode-tutor, .teacher .layout.mode-mat { grid-template-columns: minmax(0, 1fr) 280px; }
-@media (max-width: 900px) { .teacher .layout.mode-tutor, .teacher .layout.mode-mat { grid-template-columns: 1fr; } }
+@media (max-width: 900px) { .teacher .layout.mode-tutor, .teacher .layout.mode-mat { grid-template-columns: minmax(0, 1fr); } }
 label.inline { display: inline-flex; align-items: center; gap: .3rem; margin: 0; }
 
 /* Course Mat */
@@ -275,3 +275,9 @@ label.inline { display: inline-flex; align-items: center; gap: .3rem; margin: 0;
 @media print { .no-print, .review > h3, .review .board { display: none !important; } .notes details { display: block; } .notes details > * { display: block; } body { background: #fff; color: #000; } }
 .player-nav .prep { color: var(--muted, #64748b); } .player-nav .ready { color: #15803d; font-weight: 600; }
 kbd { font: .8em ui-monospace, monospace; padding: .05rem .35rem; border: 1px solid currentColor; border-radius: 4px; opacity: .8; }
+
+/* Grilling: the AI's 5 questions before a course is planned, each with a suggested answer */
+.grill { display: grid; gap: .6rem; margin: .6rem 0; padding-left: 1.3rem; }
+.grill label { display: grid; gap: .3rem; font-weight: 600; } .grill textarea { font-weight: 400; width: 100%; resize: vertical; }
+/* Phones: nothing wider than the screen */
+@media (max-width: 600px) { .explainer, .explain-stage { min-width: 0; } .explain-stage { padding: .5rem; } .flowmap { max-width: 100%; overflow-x: auto; } }

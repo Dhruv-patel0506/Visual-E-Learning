@@ -54,6 +54,9 @@ export const Output = (max: number) => z.string().max(max * 4).transform((t) =>
   // eslint-disable-next-line no-control-regex
   t.replace(/\t/g, "  ").replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, "").replace(/\s+$/, "").slice(0, max));
 export const MAX_CODE_LINES = 200;
+/** How a 5-minute part is shown: a drawing, a code walk, a drawing that hands over to a 3D model, or video then 3D x-ray. */
+export const MODES = ["draw", "code", "3d", "video3d"] as const;
+export type Mode = (typeof MODES)[number];
 
 const Step = obj({
   say: Label(600),                                                      // what the narrator says (also the caption)
@@ -79,6 +82,7 @@ export interface Scene {
   title: string; steps: SketchStep[]; elements: SketchElement[];
   overlay?: Overlay; check?: z.infer<typeof Check>; dropped: number;
   code?: string[]; ran?: string; // a learner's own program, and how it was really run (then line/vars/out are real)
+  view3d?: number; // the step where the player switches to the 3D model (scheduled 3D, made ahead so it shows at once)
 }
 const CodeLines = z.array(CodeText(120)).min(1).max(MAX_CODE_LINES);
 
@@ -109,6 +113,7 @@ export function parseScene(v: unknown): { scene: Scene } | { error: string } {
   if (code?.success) { scene.code = code.data; if (ran.success && ran.data) scene.ran = ran.data; }
   if (o.overlay !== undefined) { const r = Overlay.safeParse(o.overlay); if (r.success) scene.overlay = r.data; else dropped++; }
   if (o.check !== undefined) { const r = Check.safeParse(o.check); if (r.success) scene.check = r.data; else dropped++; }
+  const v3 = Number(o.view3d); if (o.view3d !== undefined && Number.isInteger(v3) && v3 >= 0 && v3 < steps.length) scene.view3d = v3;
   // Must fit one live message (the WebSocket limit is 64 kB): the longest freehand paths go first.
   while (JSON.stringify(scene).length > MAX_SCENE_JSON && scene.elements.some((e) => e.kind === "path")) {
     const longest = scene.elements.reduce((a, e) => (e.kind === "path" && (a.kind !== "path" || e.d.length > a.d.length) ? e : a));

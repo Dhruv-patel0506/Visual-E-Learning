@@ -1,0 +1,7 @@
+{ "questions": [
+  { "q": "Who are the learners for {{topic}}, and what do they already know?", "answer": "First-year students with school maths and no programming." },
+  { "q": "What must they be able to do at the end?", "answer": "Explain the idea in their own words and solve a typical exam problem." },
+  { "q": "How deep should the maths and code go?", "answer": "Formulas explained term by term; short Python examples, no proofs." },
+  { "q": "Which real-world setting should the examples come from?", "answer": "Everyday technology and local industry." },
+  { "q": "Which tools or standards should be taught?", "answer": "Python 3 with NumPy and scikit-learn where code is needed." }
+] }

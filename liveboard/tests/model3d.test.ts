@@ -87,3 +87,15 @@ test("realism: particle clouds, expand/orbit animations and a backdrop parse; un
   const plain = parseModel({ title: "x", backdrop: "disco", parts: [{ id: "a", shape: "box" }, { id: "b", shape: "box" }] });
   assert.ok("model" in plain && plain.model.backdrop === undefined);
 });
+
+test("teaching primitives: grid, stack, surface + roll, colorspace and panel parse; bad ones are dropped", () => {
+  const m = parseModel({ title: "GD", parts: [
+    { id: "w", shape: "grid", dims: [4, 3, 1] }, { id: "n", shape: "stack", layers: 99 }, { id: "l", shape: "surface", fn: "bowl" },
+    { id: "c", shape: "colorspace", space: "hsl" }, { id: "p", shape: "panel", lines: ["w = w - lr * g"] },
+    { id: "g0", shape: "grid" }, { id: "p0", shape: "panel" }, { id: "s0", shape: "surface", fn: "doom" }],
+    anims: [{ id: "r", part: "l", kind: "roll", to: [2, 0, 2] }, { id: "r2", part: "w", kind: "roll" }] });
+  assert.ok("model" in m);
+  assert.deepEqual(m.model.parts.map((p) => p.id), ["w", "n", "l", "c", "p"], "a grid needs dims, a panel needs lines, a surface a known fn");
+  assert.equal(m.model.parts[1].layers, 24, "layers are capped");
+  assert.deepEqual(m.model.anims.map((a) => a.id), ["r"], "roll works only on a surface");
+});

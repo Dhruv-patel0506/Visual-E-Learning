@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { MAX_SCENE_JSON, parseScene } from "../shared/sketch.ts";
-import { Explainer, acceptPlan, acceptScene, isCoding, chunks, parseSceneRequest, sceneUserPrompt, transcriptText } from "../server/explainer.ts";
+import { Explainer, acceptGrill, acceptPlan, acceptScene, isCoding, chunks, parsePlanRequest, parseSceneRequest, sceneUserPrompt, transcriptText } from "../server/explainer.ts";
 import { Router, ProviderError, type Provider } from "../server/router.ts";
 
 const SCENE = {
@@ -83,9 +83,9 @@ test("transcripts: subtitle files become plain text; long text splits at sentenc
 test("scene requests are bounded, and source text is quoted as material", () => {
   assert.equal(typeof parseSceneRequest({ topic: "x" }), "string");
   assert.equal(typeof parseSceneRequest({ topic: "Loops", source: "a".repeat(12_001) }), "string");
-  const r = parseSceneRequest({ topic: "Loops", part: 99, of: -1, covered: Array(30).fill("c"), question: "why?", source: "lecture" });
+  const r = parseSceneRequest({ topic: "Loops", part: 999, of: -1, covered: Array(30).fill("c"), question: "why?", source: "lecture" });
   assert.ok(typeof r === "object");
-  assert.deepEqual([r.part, r.of, r.covered.length, r.level], [48, 1, 10, "beginner"]);
+  assert.deepEqual([r.part, r.of, r.covered.length, r.level], [240, 1, 10, "beginner"]);
   assert.match(sceneUserPrompt(r), /A STUDENT ASKED[^\n]*<<<why\?>>>[\s\S]*SOURCE[\s\S]*<<<\nlecture\n>>>/);
 });
 
@@ -177,4 +177,37 @@ test("code labs: requests are checked, programs are bounded, the trace shows eac
   assert.throws(() => acceptLab(JSON.stringify({ code: "print(1)\n".repeat(201) })), /too long/);
   const run = CodeRunSchema.parse({ steps: [{ line: 1, fn: "<module>" }, { line: 2, fn: "<module>", vars: { xs: "[1, 2]" } }, { line: 2, fn: "<end>", out: "[1, 2]\n" }] });
   assert.match(traceText(run, ["xs = [1, 2]", "print(xs)"]), /#1 about to run line 2: print\(xs\).*values now: xs=\[1, 2\]\n#2 program finished/);
+});
+
+test("multi-day course: an arc, then every day planned with the days before it; modes and the brief reach the AI", async () => {
+  const users: string[] = [];
+  const p: Provider = { name: "claude", model: "c", configured: true, dailyLimit: 100, async complete(r) {
+    if (r.system.includes("split a multi-day course")) return { text: JSON.stringify({ title: "ML", days: [{ title: "Basics" }, { title: "Models" }, { title: "Project" }], concepts: [{ term: "loss", meaning: "error" }] }), tokensIn: 2, tokensOut: 2 };
+    users.push(r.user);
+    const day = /THIS IS DAY (\d)/.exec(r.user)?.[1] ?? "1";
+    return { text: JSON.stringify({ title: "x", modules: [{ title: `M${day}`, parts: [{ title: `a${day}`, mode: "3d" }, { title: `b${day}`, mode: "hologram" }] }] }), tokensIn: 1, tokensOut: 1 };
+  } };
+  const router = new Router([p], new Set(), () => 0), ex = new Explainer(undefined, 0);
+  const r = parsePlanRequest({ topic: "Machine learning", days: 3, hours: 2, brief: "Learners: 2nd-year engineers" }) as Exclude<ReturnType<typeof parsePlanRequest>, string>;
+  const out = await ex.plan(router, r);
+  assert.deepEqual(out.plan.parts.map((x) => x.module), ["Day 1 · M1", "Day 1 · M1", "Day 2 · M2", "Day 2 · M2", "Day 3 · M3", "Day 3 · M3"]);
+  assert.deepEqual(out.plan.parts.map((x) => x.mode), ["3d", undefined, "3d", undefined, "3d", undefined], "unknown modes are dropped");
+  assert.equal(out.plan.concepts[0].term, "loss");
+  assert.equal(out.tokensIn, 2 + 3);
+  assert.ok(users.every((u) => u.includes("2nd-year engineers")), "the brief goes into every day");
+  assert.match(users.find((u) => u.includes("DAY 3"))!, /EARLIER DAYS.*Day 1: Basics; Day 2: Models/);
+  assert.equal((parsePlanRequest({ topic: "x y", days: 99 }) as { days: number }).days, 10);
+});
+
+test("grilling: 3-5 questions with default answers; a scene request keeps its cache key unless mode or variant is set", () => {
+  const g = acceptGrill(JSON.stringify({ questions: Array.from({ length: 7 }, (_, i) => ({ q: `Q${i}?`, answer: "A" })) }));
+  assert.equal(g.questions.length, 5);
+  assert.throws(() => acceptGrill(JSON.stringify({ questions: [{ q: "only one" }] })), /fewer than 3/);
+  const plain = parseSceneRequest({ topic: "Loops" }) as Exclude<ReturnType<typeof parseSceneRequest>, string>;
+  assert.ok(!("mode" in plain) && !("variant" in plain), "old saved scenes keep their key");
+  const fresh = parseSceneRequest({ topic: "Loops", mode: "3d", variant: 7 }) as Exclude<ReturnType<typeof parseSceneRequest>, string>;
+  assert.deepEqual([fresh.mode, fresh.variant], ["3d", 7]);
+  assert.match(sceneUserPrompt(fresh), /VISUAL MODE: 3d[\s\S]*DESIGN VARIANT/);
+  const s = parseScene({ ...SCENE, view3d: 3 }), bad = parseScene({ ...SCENE, view3d: 40 });
+  assert.ok("scene" in s && s.scene.view3d === 3 && "scene" in bad && bad.scene.view3d === undefined);
 });

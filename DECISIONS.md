@@ -182,3 +182,26 @@ The Live Tutor asks for the drawing, the 3D model and the video of a part at the
 models at once; code labs stay in order because each builds on the one before). A part is "ready" when all three are
 done or failed. Quick explains no longer start talking on their own: the teacher introduces the topic while it is
 made, then presses Start (Space). W/T switch between the whiteboard and the tutor at any time.
+
+## D29 — Our own 3D engine renders JSON; the AI never writes 3D code
+The AI returns a checked JSON scene (shared/model3d.ts) and our engine (web/src/engine3d.ts, three.js) draws it.
+Teaching primitives were added: "grid" (tensors, matrices, images), "stack" (network or protocol layers), "surface"
+(a loss or any f(x,z), with a "roll" animation that runs real gradient descent on it), "colorspace" (RGB/HSL/HSV)
+and "panel" (a floating code or formula slate). The engine picks a device tier (phone, mid, desktop) for pixel
+ratio, shadows, glow and particle counts, frames portrait screens wider, and shows at most 5 labels on phones.
+Generated code (React Three Fiber, Remotion) was rejected: it cannot be checked, can break the page, and is slow
+on phones.
+
+## D30 — Grilling, multi-day courses and a visual mode per 5-minute part
+Before planning, the AI asks 5 questions with suggested answers (can be switched off); the answers go into the plan
+as a brief. A course can run 1-10 days: one call splits it into days, then every day is planned at the same time.
+Each part gets a mode: draw, code, 3d or video3d. Only 3d/video3d parts get a 3D model, only video3d parts get a
+video (no mode: both, as before), and a 3d part names the step ("view3d") where the player switches to the model,
+which was made ahead so there is no wait. "Explain in 3D" (X) builds a model of the step on screen now, ahead of
+the queue (about 5-15 s with a real AI). "♻️ Reuse saved designs" off gives every part a new design and a new way of
+teaching (and its own saved copy); on (default) reuses what earlier classes made, at no cost.
+
+## D31 — One installable web app for phones and computers
+LiveBoard is installable from the browser (web manifest, icons, iOS meta tags) on Android, iOS, Windows and Mac: no
+store, no download, one codebase. Not Tauri, Capacitor or Electron (D14: no desktop app). On iOS a web app cannot
+draw over other apps.

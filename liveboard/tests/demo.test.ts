@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { demoProvider, useDemo } from "../server/demo.ts";
-import { acceptCodeWalk, acceptLab, acceptModel, acceptPlan, acceptScene, CODE_PROMPT, LAB_PROMPT, MODEL_PROMPT, parseCodeRequest, PLAN_PROMPT, SCENE_PROMPT, TRANSLATE_PROMPT } from "../server/explainer.ts";
+import { acceptArc, acceptGrill, ARC_PROMPT, GRILL_PROMPT, acceptCodeWalk, acceptLab, acceptModel, acceptPlan, acceptScene, CODE_PROMPT, LAB_PROMPT, MODEL_PROMPT, parseCodeRequest, PLAN_PROMPT, SCENE_PROMPT, TRANSLATE_PROMPT } from "../server/explainer.ts";
 import { acceptPlan as acceptBoard, SYSTEM_PROMPT as BOARD_PROMPT } from "../server/planner.ts";
 import { acceptBuddy } from "../server/buddy.ts";
 import { BUDDY_PROMPT } from "../shared/buddy.ts";
@@ -19,6 +19,8 @@ test("every demo sample passes the real checks, with the topic filled in", async
   assert.ok(acceptModel(await say(MODEL_PROMPT, "TOPIC: Black holes")).parts.length >= 4);
   assert.ok(acceptPlan(await say(PLAN_PROMPT, "TOPIC: Black holes")).parts.length >= 3);
   assert.match(acceptLab(await say(LAB_PROMPT, "x")).code, /print/);
+  assert.match(acceptGrill(await say(GRILL_PROMPT, "TOPIC: Black holes")).questions[0].q, /Black holes/);
+  assert.equal(acceptArc(await say(ARC_PROMPT, "TOPIC: Black holes\nDAYS: 3, 2 hours each"), 3).days.length, 3);
   assert.match(await say(CLIP_PROMPT, "TOPIC: Black holes"), /Black holes/);
   const notes = acceptNotes(await say(NOTES_PROMPT, "SUBJECT: Black holes\nMATERIAL: <<<x>>>"));
   assert.match(notes.title, /Black holes/); assert.ok(notes.questions.length >= 4);

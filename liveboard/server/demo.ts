@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { BUDDY_PROMPT } from "../shared/buddy.ts";
 import { CLIP_PROMPT } from "./clips.ts";
 import { NOTES_PROMPT } from "./notes.ts";
-import { CODE_PROMPT, LAB_PROMPT, MODEL_PROMPT, PLAN_PROMPT, SCENE_PROMPT, TRANSLATE_PROMPT } from "./explainer.ts";
+import { ARC_PROMPT, CODE_PROMPT, GRILL_PROMPT, LAB_PROMPT, MODEL_PROMPT, PLAN_PROMPT, SCENE_PROMPT, TRANSLATE_PROMPT } from "./explainer.ts";
 import { SYSTEM_PROMPT as BOARD_PROMPT } from "./planner.ts";
 import { ProviderError, type CompletionRequest, type Provider } from "./router.ts";
 
@@ -25,6 +25,9 @@ export function demoProvider(dir = DEMO_DIR): Provider {
       case is(MODEL_PROMPT): return fill(read(dir, "model.json"), topic);
       case is(PLAN_PROMPT): return fill(read(dir, "plan.json"), topic === "this topic" ? "your lecture" : topic);
       case is(LAB_PROMPT): return read(dir, "lab.json");
+      case is(GRILL_PROMPT): return fill(read(dir, "grill.json"), topic);
+      case is(ARC_PROMPT): { const n = Number(/^DAYS: (\d+)/m.exec(r.user)?.[1]) || 2;
+        return JSON.stringify({ title: `${topic} in ${n} days (demo)`, summary: "A sample multi-day course.", days: Array.from({ length: n }, (_, i) => ({ title: `Day ${i + 1} of ${topic}`, goal: "A sample day." })) }); }
       case is(BOARD_PROMPT): { // the live board: the example drawing whose name the teacher said, else the first
         const files = readdirSync(EXAMPLES).filter((f) => f.endsWith(".json")).sort(), said = r.user.toLowerCase();
         return read(EXAMPLES, files.find((f) => said.includes(f.replace(/\.json$/, "").split("-")[0])) ?? files[0]);
