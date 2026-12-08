@@ -205,3 +205,10 @@ teaching (and its own saved copy); on (default) reuses what earlier classes made
 LiveBoard is installable from the browser (web manifest, icons, iOS meta tags) on Android, iOS, Windows and Mac: no
 store, no download, one codebase. Not Tauri, Capacitor or Electron (D14: no desktop app). On iOS a web app cannot
 draw over other apps.
+
+## D32 — Monthly plans priced on the worst case
+Plans sell "fresh hours" (teaching made new); reused designs are unlimited. Worst-case cost per fresh hour: $7.35 with
+Veo Fast, $11.67 with Higgsfield (Sonnet teaching, Gemini Flash 3D, maximum output, retries, no reuse); defaults
+cost $3.63. Starter $499 (25 h), School $1,499 (80 h), Institution $4,499 (250 h), extra hours $18: at least 1.4×
+margin in the worst case. Details and assumptions: liveboard/docs/PRICING.md. Video and Gemini prices are estimates
+until checked against real invoices.
