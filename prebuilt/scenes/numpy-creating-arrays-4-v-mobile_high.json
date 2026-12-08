@@ -1,0 +1,424 @@
+{
+  "scene": {
+    "version": 1,
+    "title": "NumPy Array Shapes & Axes",
+    "art_direction_seed": "numpy_cyan_purple",
+    "primitives": [
+      {
+        "id": "sales_matrix",
+        "position": [
+          -0.5,
+          1.2,
+          0
+        ],
+        "type": "TensorBlock",
+        "shape": [
+          7,
+          3
+        ],
+        "values": [
+          12,
+          30,
+          7,
+          15,
+          28,
+          9,
+          11,
+          35,
+          6,
+          18,
+          40,
+          10,
+          22,
+          44,
+          12,
+          30,
+          52,
+          15,
+          27,
+          49,
+          14
+        ],
+        "highlight": [
+          [
+            0,
+            0
+          ],
+          [
+            1,
+            0
+          ],
+          [
+            2,
+            0
+          ],
+          [
+            3,
+            0
+          ],
+          [
+            4,
+            0
+          ],
+          [
+            5,
+            0
+          ],
+          [
+            6,
+            0
+          ]
+        ],
+        "ghost": false
+      },
+      {
+        "id": "axis0_arrow",
+        "position": [
+          -2.1,
+          2.4,
+          0
+        ],
+        "type": "VectorArrow",
+        "to": [
+          -2.1,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "axis1_arrow",
+        "position": [
+          -1.2,
+          2.6,
+          0
+        ],
+        "type": "VectorArrow",
+        "to": [
+          0.2,
+          2.6,
+          0
+        ]
+      },
+      {
+        "id": "sum_flow",
+        "position": [
+          -0.5,
+          0,
+          0
+        ],
+        "type": "FlowSpline",
+        "points": [
+          [
+            -0.5,
+            0,
+            0
+          ],
+          [
+            -0.5,
+            -1,
+            0
+          ],
+          [
+            -0.5,
+            -1.8,
+            0
+          ]
+        ],
+        "particles": 30,
+        "speed": 1.5
+      },
+      {
+        "id": "sum_result",
+        "position": [
+          -0.5,
+          -2.5,
+          0
+        ],
+        "type": "TensorBlock",
+        "shape": [
+          3
+        ],
+        "values": [
+          135,
+          278,
+          73
+        ],
+        "ghost": false
+      },
+      {
+        "id": "ndmin_1d",
+        "position": [
+          2.2,
+          1.5,
+          0
+        ],
+        "type": "TensorBlock",
+        "shape": [
+          3
+        ],
+        "values": [
+          1,
+          2,
+          3
+        ],
+        "ghost": false
+      },
+      {
+        "id": "ndmin_flow",
+        "position": [
+          2.2,
+          0.2,
+          0
+        ],
+        "type": "FlowSpline",
+        "points": [
+          [
+            2.2,
+            1,
+            0
+          ],
+          [
+            2.2,
+            0.2,
+            0
+          ],
+          [
+            2.2,
+            -0.6,
+            0
+          ]
+        ],
+        "particles": 20,
+        "speed": 1
+      },
+      {
+        "id": "ndmin_2d",
+        "position": [
+          2.2,
+          -1.2,
+          0
+        ],
+        "type": "TensorBlock",
+        "shape": [
+          1,
+          3
+        ],
+        "values": [
+          1,
+          2,
+          3
+        ],
+        "ghost": false
+      }
+    ],
+    "steps": [
+      {
+        "label": "2D Array Axes & Layout",
+        "caption": "In NumPy, axis 0 runs down rows (7 days) and axis 1 runs across columns (3 stores).",
+        "focus": [
+          "sales_matrix",
+          "axis0_arrow",
+          "axis1_arrow"
+        ],
+        "pins": [
+          {
+            "target": "sales_matrix",
+            "text": "sales array: shape (7, 3)"
+          },
+          {
+            "target": "axis0_arrow",
+            "text": "Axis 0: 7 days down"
+          },
+          {
+            "target": "axis1_arrow",
+            "text": "Axis 1: 3 stores across"
+          },
+          {
+            "target": "ndmin_1d",
+            "text": "1D vector [1, 2, 3]"
+          },
+          {
+            "target": "ndmin_2d",
+            "text": "2D reshaped with ndmin=2"
+          }
+        ],
+        "animate": [
+          {
+            "target": "sales_matrix",
+            "action": "reveal"
+          },
+          {
+            "target": "axis0_arrow",
+            "action": "pulse"
+          },
+          {
+            "target": "axis1_arrow",
+            "action": "pulse"
+          }
+        ]
+      },
+      {
+        "label": "Summing Over Axis 0",
+        "caption": "sales.sum(axis=0) collapses along axis 0, summing each column into total store sales.",
+        "focus": [
+          "sales_matrix",
+          "sum_flow",
+          "sum_result"
+        ],
+        "pins": [
+          {
+            "target": "sales_matrix",
+            "text": "7 rows collapse vertically"
+          },
+          {
+            "target": "sum_flow",
+            "text": "Values sum along Axis 0"
+          },
+          {
+            "target": "sum_result",
+            "text": "Totals per store: [135, 278, 73]"
+          },
+          {
+            "target": "axis0_arrow",
+            "text": "Direction of summation"
+          },
+          {
+            "target": "ndmin_1d",
+            "text": "Original shape (3,)"
+          }
+        ],
+        "animate": [
+          {
+            "target": "sum_flow",
+            "action": "flow"
+          },
+          {
+            "target": "sum_result",
+            "action": "reveal"
+          },
+          {
+            "target": "sales_matrix",
+            "action": "highlight"
+          }
+        ]
+      },
+      {
+        "label": "Prepending Dimensions with ndmin",
+        "caption": "Setting ndmin=2 prepends a leading dimension of size 1, turning shape (3,) into (1, 3).",
+        "focus": [
+          "ndmin_1d",
+          "ndmin_flow",
+          "ndmin_2d"
+        ],
+        "pins": [
+          {
+            "target": "ndmin_1d",
+            "text": "Input shape (3,)"
+          },
+          {
+            "target": "ndmin_flow",
+            "text": "Prepends leading dimension"
+          },
+          {
+            "target": "ndmin_2d",
+            "text": "New shape (1, 3)"
+          },
+          {
+            "target": "sum_result",
+            "text": "Compare with 1D result (3,)"
+          },
+          {
+            "target": "sales_matrix",
+            "text": "Original 2D matrix (7, 3)"
+          }
+        ],
+        "animate": [
+          {
+            "target": "ndmin_flow",
+            "action": "flow"
+          },
+          {
+            "target": "ndmin_2d",
+            "action": "reveal"
+          },
+          {
+            "target": "ndmin_1d",
+            "action": "pulse"
+          }
+        ]
+      },
+      {
+        "label": "Complete Overview",
+        "caption": "Choosing axes and dimensions determines how NumPy aggregates and shapes your data.",
+        "focus": [
+          "sales_matrix",
+          "sum_result",
+          "ndmin_2d"
+        ],
+        "pins": [
+          {
+            "target": "sales_matrix",
+            "text": "2D sales data (7, 3)"
+          },
+          {
+            "target": "sum_result",
+            "text": "Collapsed store totals (3,)"
+          },
+          {
+            "target": "ndmin_2d",
+            "text": "Matrix with ndmin=2 (1, 3)"
+          },
+          {
+            "target": "axis0_arrow",
+            "text": "Axis 0 direction"
+          },
+          {
+            "target": "axis1_arrow",
+            "text": "Axis 1 direction"
+          }
+        ],
+        "animate": [
+          {
+            "target": "sales_matrix",
+            "action": "pulse"
+          },
+          {
+            "target": "sum_result",
+            "action": "pulse"
+          },
+          {
+            "target": "ndmin_2d",
+            "action": "pulse"
+          }
+        ]
+      }
+    ],
+    "camera": {
+      "desktop_16_9": {
+        "position": [
+          0,
+          0,
+          7.5
+        ],
+        "target": [
+          0,
+          0,
+          0
+        ]
+      },
+      "mobile_9_16": {
+        "position": [
+          0,
+          0,
+          11
+        ],
+        "target": [
+          0,
+          0,
+          0
+        ]
+      }
+    }
+  },
+  "engine": "Gemini · gemini-3.5-flash"
+}

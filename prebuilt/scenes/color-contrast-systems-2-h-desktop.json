@@ -1,0 +1,338 @@
+{
+  "scene": {
+    "version": 1,
+    "title": "Color Systems and Accessible Contrast",
+    "art_direction_seed": "design_contrast_hsl_rgb",
+    "primitives": [
+      {
+        "id": "hsl_vol",
+        "position": [
+          -3,
+          0,
+          0
+        ],
+        "type": "ColorVolume",
+        "mode": "hsl_cylinder",
+        "marker_hex": [
+          "#facc15",
+          "#111827",
+          "#767676normal ",
+          "#767676",
+          "#111827",
+          "#facc15"
+        ]
+      },
+      {
+        "id": "rgb_vol",
+        "position": [
+          3,
+          0,
+          0
+        ],
+        "type": "ColorVolume",
+        "mode": "rgb_cube",
+        "marker_hex": [
+          "#facc15",
+          "#111827",
+          "#767676"
+        ]
+      },
+      {
+        "id": "yellow_tensor",
+        "position": [
+          -4.5,
+          2.5,
+          0
+        ],
+        "type": "TensorBlock",
+        "shape": [
+          3
+        ],
+        "values": [
+          250,
+          204,
+          21
+        ],
+        "highlight": [
+          [
+            0
+          ],
+          [
+            1
+          ],
+          [
+            2
+          ]
+        ],
+        "ghost": false
+      },
+      {
+        "id": "grey_tensor",
+        "position": [
+          0,
+          2.5,
+          0
+        ],
+        "type": "TensorBlock",
+        "shape": [
+          3
+        ],
+        "values": [
+          118,
+          118,
+          118
+        ],
+        "highlight": [
+          [
+            0
+          ],
+          [
+            1
+          ],
+          [
+            2
+          ]
+        ],
+        "ghost": false
+      },
+      {
+        "id": "black_tensor",
+        "position": [
+          4.5,
+          2.5,
+          0
+        ],
+        "type": "TensorBlock",
+        "shape": [
+          3
+        ],
+        "values": [
+          17,
+          24,
+          39
+        ],
+        "highlight": [
+          [
+            0
+          ],
+          [
+            1
+          ],
+          [
+            2
+          ]
+        ],
+        "ghost": false
+      },
+      {
+        "id": "lightness_arrow",
+        "position": [
+          -4.8,
+          -1.8,
+          0
+        ],
+        "type": "VectorArrow",
+        "to": [
+          -4.8,
+          1.8,
+          0
+        ]
+      },
+      {
+        "id": "flow_yellow",
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "type": "FlowSpline",
+        "points": [
+          [
+            -3,
+            1.2,
+            0
+          ],
+          [
+            0,
+            1.8,
+            0
+          ],
+          [
+            3,
+            1.2,
+            0
+          ]
+        ],
+        "particles": 30,
+        "speed": 1
+      },
+      {
+        "id": "code_slate",
+        "position": [
+          0,
+          -2.5,
+          0
+        ],
+        "type": "CodeDiffSlate",
+        "title": "WCAG Contrast Outputs",
+        "code": "print(contrast('#767676', '#ffffff'))  # 4.54:1 AA pass\nprint(contrast('#facc15', '#ffffff'))  # 1.38:1 fail\nprint(contrast('#111827', '#facc15'))  # 13.98:1 pass",
+        "highlight_lines": [
+          2,
+          3
+        ]
+      }
+    ],
+    "steps": [
+      {
+        "label": "Dual Color Spaces",
+        "caption": "HSL maps color as hue angle and lightness height, while RGB maps red, green, and blue axes.",
+        "focus": [
+          "hsl_vol",
+          "rgb_vol",
+          "lightness_arrow"
+        ],
+        "pins": [
+          {
+            "target": "hsl_vol",
+            "text": "Hue is angle lightness is height"
+          },
+          {
+            "target": "rgb_vol",
+            "text": "3D cube of RGB values"
+          },
+          {
+            "target": "lightness_arrow",
+            "text": "Height represents lightness level"
+          },
+          {
+            "target": "yellow_tensor",
+            "text": "Yellow hex facc15 RGB values"
+          },
+          {
+            "target": "black_tensor",
+            "text": "Dark hex 111827 RGB values"
+          }
+        ],
+        "animate": [
+          {
+            "target": "hsl_vol",
+            "action": "reveal"
+          },
+          {
+            "target": "rgb_vol",
+            "action": "reveal"
+          }
+        ]
+      },
+      {
+        "label": "Yellow Lightness & Contrast",
+        "caption": "Yellow sits near top white in both models, making white text on yellow fail WCAG contrast.",
+        "focus": [
+          "hsl_vol",
+          "yellow_tensor",
+          "flow_yellow"
+        ],
+        "pins": [
+          {
+            "target": "hsl_vol",
+            "text": "Yellow sits high near top"
+          },
+          {
+            "target": "yellow_tensor",
+            "text": "High RGB lightness value"
+          },
+          {
+            "target": "flow_yellow",
+            "text": "Equivalent point in both spaces"
+          },
+          {
+            "target": "grey_tensor",
+            "text": "Mid grey passes AA threshold"
+          },
+          {
+            "target": "code_slate",
+            "text": "Yellow on white gives 1.38:1"
+          }
+        ],
+        "animate": [
+          {
+            "target": "flow_yellow",
+            "action": "flow"
+          },
+          {
+            "target": "yellow_tensor",
+            "action": "pulse"
+          }
+        ]
+      },
+      {
+        "label": "Lightness Drives Contrast",
+        "caption": "Switching background to dark #111827 restores contrast to 13.98:1 without changing yellow hue.",
+        "focus": [
+          "black_tensor",
+          "yellow_tensor",
+          "code_slate"
+        ],
+        "pins": [
+          {
+            "target": "black_tensor",
+            "text": "Dark base creates high contrast"
+          },
+          {
+            "target": "yellow_tensor",
+            "text": "Yellow preserved as bright accent"
+          },
+          {
+            "target": "code_slate",
+            "text": "Dark on yellow reaches 13.98:1"
+          },
+          {
+            "target": "hsl_vol",
+            "text": "Vertical distance determines contrast ratio"
+          },
+          {
+            "target": "rgb_vol",
+            "text": "Cube distance mirrors lightness gap"
+          }
+        ],
+        "animate": [
+          {
+            "target": "code_slate",
+            "action": "highlight"
+          },
+          {
+            "target": "black_tensor",
+            "action": "pulse"
+          }
+        ]
+      }
+    ],
+    "camera": {
+      "desktop_16_9": {
+        "position": [
+          0,
+          0,
+          8.5
+        ],
+        "target": [
+          0,
+          0,
+          0
+        ]
+      },
+      "mobile_9_16": {
+        "position": [
+          0,
+          0,
+          12.3
+        ],
+        "target": [
+          0,
+          0,
+          0
+        ]
+      }
+    }
+  },
+  "engine": "Gemini · gemini-3.5-flash"
+}

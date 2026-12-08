@@ -1,7 +1,0 @@
-{% extends "base.html" %}{% block title %}Audit log{% endblock %}
-{% block content %}
-<h1>Audit log</h1><p class="sub">Append-only record of sign-ins, admin actions and content changes (latest 500).</p>
-<div class="tbl"><table><thead><tr><th>When</th><th>Actor</th><th>Action</th><th>Target</th><th>Details</th></tr></thead><tbody>
-{% for a in rows %}<tr><td class="muted">{{ a.created_at|dt }}</td><td>{{ a.actor_email }}</td><td><code>{{ a.action }}</code></td><td class="muted">{{ a.target_type }} {{ a.target_id[:8] }}</td><td class="muted">{{ a.details|tojson }}</td></tr>
-{% endfor %}</tbody></table></div>
-{% endblock %}

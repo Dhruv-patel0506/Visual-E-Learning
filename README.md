@@ -1,124 +1,142 @@
-# Visual E-Learning
+# CourseCanvas
 
-A **production line** that turns classroom recordings into structured, researched, interactive learning content. You feed it transcripts, audio or video, or just topic names. Feed one lecture, or a whole course at once. Each lecture goes through these stages:
+A teaching website for institutes. It works in any modern browser on phones, tablets and laptops, with nothing to install. Teachers get a companion for running classes; students get in-depth lessons and a tutor beside them.
 
-| # | Stage | What happens |
+## What's inside
+
+| Area | What it does |
+|---|---|
+| **Catalog** | 8 curricula: Data Science, Data Analytics, Digital Marketing, Web Development, Node.js, Full Stack, Cybersecurity and Graphic Design. Each has its own cover art, accents and teaching mix. Paced for depth: NumPy alone is a 6-week course, one function family per lesson. |
+| **Lesson player** | Each lesson plays like an animated explainer, one narration line per beat, with captions and an optional browser voice. Scene types: real-world hook, concept, code walkthrough, compare, animated system-design diagram, editable design templates, live calculator, 3D view and recap. Side panel: objectives, **terms in depth** (definition → deep dive → example → misconception), **API reference with every parameter and default**, **market then vs now** with dated sources, and private notes. |
+| **Live tutor** | <kbd>Ctrl/⌘+K</kbd> or the floating **Ask** button. Knows the lesson, the current part, the narration line and the code on screen. Streams Claude answers when the server is connected; otherwise answers from the lesson's own notes. **Show in 3D** opens the overlay. |
+| **3D overlay** | <kbd>X</kbd> anywhere, or a lesson's 3D part. Nothing is hand-made: a lesson stores only a short **brief**, and the server's API engines (Gemini and Qwen first, Claude and GPT Sol as fallbacks) build the scene for the student's screen shape and device. Lesson scenes are pre-built after generation and cached. **Rebuild** asks for a fresh one. Renders validated scene JSON, never generated code. |
+| **Whiteboard** | <kbd>W</kbd> or the floating **Board** button. Pen, highlighter, arrows, boxes, text, eraser, colors, undo. **Board** mode is a clean canvas; **Annotate** inks over the lesson. A hovering **Back to lesson** button returns to the course. Ink is saved per page. |
+| **Workbench** | Drag topics from the catalog onto a board (mouse, pen or touch), connect them into a flow, and set depth, length, 3D, practice count and notes for Claude per topic. **Suggest a flow** builds one from a goal. **Generate content** has Claude write each lesson in teaching order. **Open as course** plays it. |
+| **Practice & sharing** | After each lesson: multiple-choice, predict-the-output, short-answer and hands-on tasks. **Share with students** creates a link with a class name and due date. With the server, submissions are collected on a results page. |
+| **Themes** | Studio, Midnight, Chalkboard, Paper, Neon and High contrast, plus per-curriculum accents. |
+
+## Run it
+
+```bash
+npm install
+npm run dev          # website on http://localhost:5173 (works offline with the ready lessons)
+```
+
+Everything model-made runs on the API server, with keys from its environment. Copy `.env.example` to `.env`, fill in the keys, then start it in a second terminal:
+
+```bash
+cp .env.example .env
+```
+
+```bash
+npm run dev:server   # API on :8787; the dev site proxies /api to it
+```
+
+### Which API key does what
+
+| Feature | Gemini (`GEMINI_API_KEY`) | Qwen3 Coder Flash (`QWEN_API_KEY`) | Claude (`ANTHROPIC_API_KEY`) | GPT Sol (`SOL_API_KEY`) |
+|---|---|---|---|---|
+| Live 3D: <kbd>X</kbd>, **Show in 3D** (latency first) | **1st** | 2nd | 3rd (`claude-haiku-5-5`) | 4th |
+| Lesson 3D parts: pre-built once, cached (geometry first) | 2nd | **1st** | 3rd | 4th |
+| Design and marketing templates | **1st** | not used | 2nd | 3rd |
+| Lesson research and writing, live tutor, **Suggest a flow** | not used | not used | **Always** (`claude-sonnet-5-5`) | not used |
+
+- Set any subset of keys. Engines without a key are skipped. Lessons, the tutor and flow suggestions need the Claude key.
+- Reorder with `SCENE_ENGINES`, `LESSON_SCENE_ENGINES` and `TEMPLATE_ENGINES`, e.g. `gemini,claude`. If an engine fails or its output doesn't pass the scene schema, the next engine is tried.
+- `npm run check:engines` sends one small real request per configured engine and prints speed and result.
+- Keys stay on the server. `/api/health` reports only which engines are on and their model names.
+- Every engine returns the same small, validated scene JSON (`src/shared/sceneSchema.ts`). No engine sends code to students' browsers. This keeps output short, which is cheaper and faster, and safe to render.
+- **Pre-building:** after a lesson is generated, its 3D parts are built in the background for desktop (16:9) and phone (9:16). `npm run prebuild:3d` does the same for every ready and generated lesson, and skips scenes already built. Other screen shapes are built the first time someone opens them. Each scene is cached, so it costs one engine call in total.
+- **Prompt caching:** the engine instructions and primitive library are a fixed system prompt that comes first in every call. Only the short per-request context changes, so the providers' prefix caching applies (Gemini's implicit caching, Claude's `cache_control`).
+- **Provider details to confirm on your account:**
+  - Gemini: native `generateContent` REST with `responseJsonSchema`. If a model rejects that field, the request is retried with the schema in the prompt. The default `GEMINI_MODEL` is `gemini-3.1-flash-lite`; set the exact ID you use. `GEMINI_API_STYLE=openai` switches to Gemini's OpenAI-compatible endpoint, which takes the key as `Authorization: Bearer`.
+  - Qwen: Model Studio's OpenAI-compatible endpoint in JSON mode, with the schema in the prompt. The default `QWEN_BASE_URL` is the Singapore endpoint, and keys are region-specific.
+  - GPT Sol: OpenAI-compatible `chat/completions` with a JSON-schema response format. `SOL_SERVICE_TIER` is sent as `service_tier`.
+
+For production, `npm start` builds the site and serves both the site and the API from one port. To host the site separately (CDN, institute domain), set `VITE_API_BASE` at build time and `CORS_ORIGINS` on the server.
+
+## Deploying on Vercel
+
+The repo deploys as-is: `vercel.json` builds the site with Vite (`dist/`) and serves the API as one serverless function (`api/index.ts` → `src/server/app.ts`). Every push to `main` redeploys.
+
+Set these in Vercel → Project → Settings → Environment Variables:
+
+| Variable | Value |
+|---|---|
+| `GEMINI_API_KEY` | your Google AI Studio key (**secret**, add it yourself) |
+| `GEMINI_API_STYLE` | `openai` |
+| `GEMINI_MODEL` / `GEMINI_REASONING` | `gemini-3.1-flash-lite` / `low` (live 3D and tutor, ~2-5 s) |
+| `GEMINI_LESSON_MODEL` | `gemini-3.5-flash` (lesson 3D parts, richer, built once) |
+| `SCENE_DETAIL` | `max` |
+| `TUTOR_ENGINE`, `SCENE_ENGINES`, `LESSON_SCENE_ENGINES`, `TEMPLATE_ENGINES` | `gemini` |
+| `CLAUDE_ENGINE` | `off` until you add `ANTHROPIC_API_KEY` (lesson generation needs Claude) |
+
+Serverless notes: the function's disk is temporary, so cached scenes and class assignments made on Vercel don't last. Lesson 3D scenes for the ready lessons ship in `prebuilt/scenes/` (made by Gemini with `DATA_DIR=prebuilt npm run prebuild:3d`). Move assignments to a database (e.g. Postgres or Redis from the Vercel Marketplace) before using them with a class.
+
+## How a lesson is generated
+
+`POST /api/lessons/generate` runs as a queued job (`GET /api/jobs/:id` reports the stage):
+
+1. **Research.** Claude with the web search tool collects dated then-vs-now facts, current versions and a real case, each with a source.
+2. **Write.** One structured call returns `Lesson` JSON (`src/shared/lessonSchema.ts`). The system prompt is the `lesson-author` skill, the curriculum's expert skill (`skills/curricula/*.md`) and a finished lesson from that curriculum as the quality bar. It is cached across calls.
+3. **Verify.** Every Python and JavaScript sample is executed and its real stdout replaces the model's. `verified` is set only if the sample ran.
+4. **Validate.** The lesson is schema-checked and saved to `data/lessons/`. A 3D part is stored as a brief only. Its scene is built later by the 3D engine, when someone opens it.
+
+The Claude models are `claude-sonnet-5-5` for writing and tutoring (the course brain), and `claude-haiku-5-5` as a 3D and template fallback. Both can be overridden with `ORCHESTRATOR_MODEL`, `TUTOR_MODEL` and `LIVE_OVERLAY_MODEL`. Server-side refusal fallbacks are enabled.
+
+### Plugging in another engine
+
+- 3D scenes: set `SCENE_ENGINE_URL` (and `SCENE_ENGINE_TOKEN`). It goes first in the chain. It receives the live request and returns `{ scene }`.
+- Design templates: set `TEMPLATE_ENGINE_URL` (and `TEMPLATE_ENGINE_TOKEN`). It goes first in the chain. It receives `{ brief, schema }` and returns `{ template }`.
+- If an engine fails or returns invalid output, the next engine in the chain is tried.
+
+Every engine's output is re-validated against the same schemas, so any provider can stand in.
+
+## Ready-made lessons (verified)
+
+| Curriculum | Lesson | Highlights |
 |---|---|---|
-| 1 | **ingest** | Parses Teams/Zoom `.vtt` with speaker tags, `.srt`, "Name: text" `.txt` exports, JSON, and audio/video via Whisper. Short cues are merged into speaker turns. |
-| 2 | **clean** (refine) | Recognises the teacher from the batch's faculty list, makes students anonymous, removes fillers, noise and non-teaching talk, and repairs mis-heard technical terms. Every edit is recorded so it can be reversed. |
-| 3 | **translate** | Gujarati, Hindi or Hinglish (including English terms written in Devanagari) to English. The original text is kept alongside. |
-| 4 | **categorize** | Labels every turn (teaching, example, demonstration, question, answer, assignment, recap, admin, chit-chat) and builds the library catalogue entry (subject, topics, keywords, difficulty, Bloom levels, prerequisites). |
-| 5 | **understand** | Finds the topics in the teacher's order, the teacher's flow and examples, and concepts with definitions. It reads teaching segments only. |
-| 6 | **analyze** | Deterministic analytics: talk share, student questions, content mix, teaching density, language mix, topic timeline, quality flags. |
-| 7 | **research** | Discovers sources (Claude web search, or Wikipedia without a key), then the **web scraper** fetches and extracts each page politely and safely, and stores it in the knowledge library. Notes are grounded in the scraped text. |
-| 8 | **compose** | Builds the interactive lesson: a declarative `LessonSpec` using 18 visual block types, checked by a safety validator. |
-| 9 | **package** | Writes the **LessonPackage** JSON. This is what frontends embed (see [`docs/OUTPUT_PACKAGE.md`](docs/OUTPUT_PACKAGE.md)). |
-| 10 | **render** | Optional HTML preview in the reference design. Turn it off with `VEL_RENDER_PREVIEW=false`. |
+| Data Science | Creating arrays: array, zeros, full, arange, linspace | NumPy 2.x signatures with every default, the arange float trap, 3D array view |
+| Data Analytics | Window functions | Running totals and ranks, checked in SQLite; evaluation-order diagram |
+| Digital Marketing | CAC, LTV and ROAS | Live calculator, the ATT data-flow change, two ad templates |
+| Node.js | The event loop | Deterministic output order, 3D phase stack, `nextTick` vs `setImmediate` |
+| Cybersecurity | SQL injection and parameterized queries | Sandboxed bypass and fix, MOVEit case, defense in depth |
+| Graphic Design | Color systems and accessible contrast | WCAG math in code, HSL/RGB in 3D, accessible templates |
 
-Whole course at once: `python -m app.cli import-batch /path/to/Dataset --institution weltec` (reads `_batch.json`, pairs `.vtt`/`.txt`, dates each lecture, skips stubs and duplicates). You can also drop the folder into `storage/inbox/<institution>/`, or use **Admin → Import batch**.
+`npm run verify` re-runs every code sample, API example and predict question against the real interpreters. `npm test` runs the offline smoke tests.
 
-Everything is managed from the **admin panel**: institutions, courses, users, lecture submission, live pipeline progress, per-stage output viewer, lesson library with approve/publish, and the audit log.
+## API
 
-## Two lesson modes
-
-| Mode | Input | Result |
+| Method | Path | Purpose |
 |---|---|---|
-| **Authentic** | Transcript, audio or video | Keeps the teacher's order, voice and examples, and adds research on top |
-| **Topic-driven** | Topic names only | The best teaching order, built entirely from research |
+| GET | `/api/health` | Status and which engines are configured (never the keys) |
+| POST | `/api/lessons/generate` | Queue generation `{ lessonId, depth, minutes, threeD, market, practice, notes, title?, curriculum? }` |
+| GET | `/api/jobs/:id` | Job state, stage and the finished lesson |
+| GET | `/api/lessons/:id` | Ready or generated lesson |
+| POST | `/api/ask` | Tutor answer as server-sent events |
+| POST | `/api/overlay/scene` | Build (or return the cached) scene for a lesson's 3D part `{ lessonId, index, aspect, tier, fresh? }` |
+| POST | `/api/overlay/live` | Build a 3D scene for what's on screen |
+| POST | `/api/flows/suggest` | Ordered lessons for a teacher's goal |
+| POST | `/api/templates/generate` | One design template from a brief |
+| POST | `/api/assignments` · GET `/:id` · POST `/:id/submit` · GET `/:id/results` | Shared practice and class results |
 
-## Quick start (local)
+## Before production
 
-```bash
-cd backend
-python3 -m venv .venv && . .venv/bin/activate
-pip install -r requirements-dev.txt          # add requirements-asr.txt for audio/video
-cp ../.env.example ../.env                    # set VEL_ADMIN_PASSWORD, VEL_SESSION_SECRET, ANTHROPIC_API_KEY
-uvicorn app.main:app --reload                 # admin panel: http://localhost:8000/admin
-python -m app.worker                          # second terminal: processes the queue + inbox folder
-```
+- **Code execution.** Generated samples run in a temp directory with an empty environment and a 15 s timeout. On a shared server, run verification in an isolated container, or set `CODE_RUNNER=off`.
+- **Storage.** Lessons and assignments are JSON files in `DATA_DIR`. Move them to a database for multi-institute use, and add authentication (teacher accounts, student roster) before collecting real student data.
+- **Costs.** Generation is the expensive step, and each lesson is generated once and cached. Tutor answers use low effort with a cached system prompt.
 
-Without `ANTHROPIC_API_KEY` the engine runs a clearly labelled **offline baseline**. It does rule-based cleaning and segmentation, with **no translation and no web research**. Use it for development and tests, not for real lessons.
-
-### Getting lectures in (any volume)
-
-* **Admin panel**: *New lecture* → upload one file or paste text.
-* **Inbox folder**: drop a course folder into `storage/inbox/<institution-slug>/`. It can be a batch folder with `_batch.json`, or a folder named by course code. Paired `.vtt`/`.txt` files become one lecture, duplicates are ignored, and `*.topics.txt` runs in topic-only mode. A folder that fails to import moves to `.failed/` and never blocks the queue.
-* **API**: create a key under *Institutions* or *Settings*, then:
-  ```bash
-  curl -H "X-API-Key: $KEY" -F course_code=PHY11 -F input_kind=transcript -F file=@lecture.srt http://host/api/v1/lectures
-  curl -H "X-API-Key: $KEY" http://host/api/v1/lectures/<lecture_id>
-  ```
-* **CLI**: `python -m app.cli import-batch ./transcripts --institution weltec --course PHY11`
-
-### Outputs
-
-Each run writes versioned artifacts to `storage/runs/<institution>/<lecture>/<run>/`:
-`01_raw_transcript.json` → `02_clean_transcript.json` → `03_english_transcript.json` → `04_topic_outline.json` → `05_research_pack.json` → `06_lesson_spec.json` → `lesson.html`.
-A failed run can be retried from the stage that failed. Reprocessing creates a new lesson version; approved versions are never overwritten.
-
-* `/lessons/<id>`: the interactive lesson. Drafts are visible only to that institution's staff; published lessons are visible to everyone.
-* `/lessons/<id>/download`: one self-contained `.html` file with all libraries and fonts inlined. It works offline and can be uploaded to any static host.
-
-## Student portal, payments and training data
-
-* **Students** sign in at `/learn` (the site's home page). They see the published lessons of the courses they are enrolled in, and their progress is saved. Inside every lesson, **💬 Ask** opens the AI librarian. Staff enrol students under **Admin → Courses → Enrol students**; that page can also create accounts with one-time passwords.
-* **Payments**: the librarian is a small paid plan (`/learn/plans`). Prices are set in **Admin → Billing**. Razorpay is the provider (`VEL_PAYMENT_PROVIDER=razorpay` plus keys; webhook URL `https://<your-domain>/api/v1/payments/razorpay/webhook`, event `payment.captured`). Plans activate only after the server has checked the payment signature. Renewals add time to the end of the current plan. `VEL_PAYMENT_PROVIDER=dev` simulates payments for demos and is refused in production.
-* **Training data**: institutions opt in under **Admin → Training data**. `python -m app.cli export-dataset` writes a versioned dataset (refine, translate, categorize, understand, compose JSONL + manifest with checksums), split 80/10/10 by lecture. Offline-baseline outputs are excluded unless you pass `--include-baseline`. Speaker names are never exported.
-* **Librarian index**: rebuilt automatically as lectures are processed. `python -m app.cli reindex` rebuilds it from everything produced so far.
-
-## Visual formats
-
-See [`docs/VISUAL_FORMATS.md`](docs/VISUAL_FORMATS.md) and open `docs/output-contract/visual_formats_gallery.standalone.html` in a browser. That page shows every block type on one real topic.
-
-## Tests
-
-```bash
-cd backend && python -m pytest -q
-```
-
-## Showcase site on Vercel
-
-`site/` is a static showcase built from the real renderer:
-- `index.html`: the 10 designs.
-- `viewer.html`: a device viewer with any design, phone/tablet/laptop/desktop, light or dark.
-- `lesson.html`: the live sample lesson.
-
-Rebuild it after changing the renderer, then commit:
-
-```bash
-backend/.venv/bin/python scripts/build_site.py
-```
-
-Check every design after a design change. This runs every design in light and dark, desktop and phone, through all interactions and a text-contrast check:
-
-```bash
-node scripts/audit_designs.js docs/output-contract/visual_formats_gallery.standalone.html /tmp/audit.jsonl
-```
-
-`vercel.json` serves `site/` with no build step. Deploy it either way:
-- **Vercel dashboard:** import this GitHub repository. Every push to `main` then redeploys.
-- **Vercel CLI:** `npx vercel@65.15.0 deploy site --prod`.
-
-The full platform (admin, pipeline, student portal, payments) needs a server with a database and a background worker, so it stays on the VPS (below). Vercel hosts only the showcase.
-
-## Deploying on Hostinger
-
-Hostinger **shared/web hosting cannot run this backend**, because it needs Python and a long-running worker. Use a **Hostinger VPS** (Ubuntu): see [`deploy/README.md`](deploy/README.md). Exported standalone lesson `.html` files *can* be uploaded to shared hosting as static pages.
-
-## Repository map
+## Project layout
 
 ```
-backend/app/
-  pipeline/contracts.py     versioned data contracts between stages (LessonSpec = output contract)
-  pipeline/stages/          ingest, intelligence (clean/translate/understand/research/compose)
-  pipeline/baseline.py      offline deterministic baseline
-  pipeline/validate.py      deterministic lesson validator
-  pipeline/orchestrator.py  stage runner with per-stage persistence and resume
-  providers/                LLM (Claude) and ASR (faster-whisper) behind interfaces
-  renderer/                 LessonSpec → HTML (template + vetted JS runtime + vendored libs)
-  admin/                    admin panel (server-rendered)
-  worker.py                 durable DB-backed queue worker + inbox watcher
-  main.py                   FastAPI app: admin, API, lesson viewer
-docs/output-contract/       reference tutorial + visual formats gallery
-.claude/skills/             engineering skill (product + architecture spec)
+src/main.ts            app shell, routes (#home, #curriculum-…, #course-…, #lesson-…, #practice-…, #workbench, #assignments, #results-…)
+src/app/               views, lesson scenes, tutor, whiteboard, 3D overlay, themes, local store
+src/content/           catalog (curricula.ts) and ready lessons
+src/shared/            lesson and scene schemas
+src/engine/            three.js overlay engine (lazy-loaded)
+src/server/            API: generation pipeline, tutor stream, assignments
+src/server/engines/    API-key engines: Gemini, Qwen + GPT Sol (OpenAI-compatible), Claude, generic HTTP, and the chains (index.ts)
+src/server/scenes.ts   lesson 3D: brief → engine → cache, pre-building
+scripts/prebuild3d.ts  npm run prebuild:3d
+skills/                lesson-author, ask-tutor, flow-planner, template-designer, curricula/*, live-overlay-compiler
 ```

@@ -1,0 +1,367 @@
+{
+  "scene": {
+    "version": 1,
+    "title": "NumPy Array Dimensions and Axis Sums",
+    "art_direction_seed": "numpy_shapes",
+    "primitives": [
+      {
+        "id": "sales_matrix",
+        "position": [
+          -2.5,
+          0.5,
+          0
+        ],
+        "type": "TensorBlock",
+        "shape": [
+          7,
+          3
+        ],
+        "values": [
+          12,
+          30,
+          7,
+          15,
+          28,
+          9,
+          11,
+          35,
+          6,
+          18,
+          40,
+          10,
+          22,
+          44,
+          12,
+          30,
+          52,
+          15,
+          27,
+          49,
+          14
+        ],
+        "highlight": [
+          [
+            0,
+            0
+          ],
+          [
+            1,
+            0
+          ],
+          [
+            2,
+            0
+          ],
+          [
+            3,
+            0
+          ],
+          [
+            4,
+            0
+          ],
+          [
+            5,
+            0
+          ],
+          [
+            6,
+            0
+          ]
+        ],
+        "ghost": false
+      },
+      {
+        "id": "axis_0_arrow",
+        "position": [
+          -4.2,
+          2,
+          0
+        ],
+        "type": "VectorArrow",
+        "to": [
+          -4.2,
+          -1,
+          0
+        ]
+      },
+      {
+        "id": "axis_1_arrow",
+        "position": [
+          -3.5,
+          2.2,
+          0
+        ],
+        "type": "VectorArrow",
+        "to": [
+          -1.5,
+          2.2,
+          0
+        ]
+      },
+      {
+        "id": "sum_flow",
+        "position": [
+          -2.5,
+          -1.8,
+          0
+        ],
+        "type": "FlowSpline",
+        "points": [
+          [
+            -2.5,
+            -0.8,
+            0
+          ],
+          [
+            -2.5,
+            -1.8,
+            0
+          ],
+          [
+            -2.5,
+            -2.7,
+            0
+          ]
+        ],
+        "particles": 30,
+        "speed": 1.2
+      },
+      {
+        "id": "sum_result",
+        "position": [
+          -2.5,
+          -3.2,
+          0
+        ],
+        "type": "TensorBlock",
+        "shape": [
+          3
+        ],
+        "values": [
+          135,
+          278,
+          73
+        ],
+        "ghost": false
+      },
+      {
+        "id": "ndmin_1d",
+        "position": [
+          3.2,
+          1.5,
+          0
+        ],
+        "type": "TensorBlock",
+        "shape": [
+          3
+        ],
+        "values": [
+          1,
+          2,
+          3
+        ],
+        "ghost": false
+      },
+      {
+        "id": "ndmin_arrow",
+        "position": [
+          3.2,
+          0.7,
+          0
+        ],
+        "type": "VectorArrow",
+        "to": [
+          3.2,
+          -0.3,
+          0
+        ]
+      },
+      {
+        "id": "ndmin_2d",
+        "position": [
+          3.2,
+          -1.2,
+          0
+        ],
+        "type": "TensorBlock",
+        "shape": [
+          1,
+          3
+        ],
+        "values": [
+          1,
+          2,
+          3
+        ],
+        "ghost": false
+      },
+      {
+        "id": "code_view",
+        "position": [
+          3.2,
+          3,
+          0
+        ],
+        "type": "CodeDiffSlate",
+        "title": "NumPy Array Summary",
+        "code": "sales.shape -> (7, 3)\nsales.sum(axis=0) -> [135, 278, 73]\nnp.array([1,2,3], ndmin=2).shape -> (1, 3)",
+        "highlight_lines": [
+          1
+        ]
+      }
+    ],
+    "steps": [
+      {
+        "label": "Axis Orientation",
+        "caption": "The sales matrix has 7 rows along axis 0 and 3 columns along axis 1.",
+        "focus": [
+          "sales_matrix",
+          "axis_0_arrow",
+          "axis_1_arrow"
+        ],
+        "pins": [
+          {
+            "target": "sales_matrix",
+            "text": "7 days by 3 stores"
+          },
+          {
+            "target": "axis_0_arrow",
+            "text": "Axis 0: 7 rows down"
+          },
+          {
+            "target": "axis_1_arrow",
+            "text": "Axis 1: 3 cols across"
+          },
+          {
+            "target": "code_view",
+            "text": "sales shape is (7, 3)"
+          }
+        ],
+        "animate": [
+          {
+            "target": "sales_matrix",
+            "action": "reveal"
+          },
+          {
+            "target": "axis_0_arrow",
+            "action": "pulse"
+          },
+          {
+            "target": "axis_1_arrow",
+            "action": "pulse"
+          }
+        ]
+      },
+      {
+        "label": "Summing Axis 0",
+        "caption": "Calling sales.sum(axis=0) collapses vertical rows into single store totals.",
+        "focus": [
+          "sales_matrix",
+          "sum_flow",
+          "sum_result"
+        ],
+        "pins": [
+          {
+            "target": "sales_matrix",
+            "text": "Sum vertical columns"
+          },
+          {
+            "target": "sum_flow",
+            "text": "Collapsing 7 rows"
+          },
+          {
+            "target": "sum_result",
+            "text": "[135, 278, 73] totals"
+          },
+          {
+            "target": "code_view",
+            "text": "Reduces axis 0 dimension"
+          }
+        ],
+        "animate": [
+          {
+            "target": "sum_flow",
+            "action": "flow"
+          },
+          {
+            "target": "sum_result",
+            "action": "reveal"
+          },
+          {
+            "target": "sales_matrix",
+            "action": "highlight"
+          }
+        ]
+      },
+      {
+        "label": "Expanding Dimensions with ndmin",
+        "caption": "Setting ndmin=2 turns a 1D vector of shape (3,) into a 2D matrix of shape (1, 3).",
+        "focus": [
+          "ndmin_1d",
+          "ndmin_arrow",
+          "ndmin_2d"
+        ],
+        "pins": [
+          {
+            "target": "ndmin_1d",
+            "text": "Original 1D vector (3,)"
+          },
+          {
+            "target": "ndmin_arrow",
+            "text": "Prepends leading axis 1"
+          },
+          {
+            "target": "ndmin_2d",
+            "text": "New 2D matrix (1, 3)"
+          },
+          {
+            "target": "code_view",
+            "text": "ndmin=2 forces 2D shape"
+          }
+        ],
+        "animate": [
+          {
+            "target": "ndmin_1d",
+            "action": "pulse"
+          },
+          {
+            "target": "ndmin_arrow",
+            "action": "pulse"
+          },
+          {
+            "target": "ndmin_2d",
+            "action": "reveal"
+          }
+        ]
+      }
+    ],
+    "camera": {
+      "desktop_16_9": {
+        "position": [
+          0,
+          0,
+          8.5
+        ],
+        "target": [
+          0,
+          0,
+          0
+        ]
+      },
+      "mobile_9_16": {
+        "position": [
+          0,
+          0,
+          12.5
+        ],
+        "target": [
+          0,
+          0,
+          0
+        ]
+      }
+    }
+  },
+  "engine": "Gemini · gemini-3.5-flash"
+}

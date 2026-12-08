@@ -1,0 +1,37 @@
+{
+  "name": "coursecanvas",
+  "version": "1.0.0",
+  "description": "CourseCanvas: AI-orchestrated teaching website with in-depth animated lessons, live tutor, 3D overlays, whiteboard, workbench and shareable practice",
+  "main": "index.js",
+  "scripts": {
+    "dev": "vite",
+    "dev:server": "tsx watch src/server/index.ts",
+    "server": "tsx src/server/index.ts",
+    "build": "vite build",
+    "typecheck": "tsc --noEmit",
+    "test": "tsx tests/smoke.ts",
+    "verify": "tsx scripts/verifyLessons.ts",
+    "preview": "vite preview",
+    "start": "npm run build && tsx src/server/index.ts",
+    "prebuild:3d": "tsx scripts/prebuild3d.ts",
+    "check:engines": "tsx scripts/checkEngines.ts"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.18.0",
+    "express": "^5.3.0",
+    "three": "^0.187.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.6",
+    "@types/node": "^26.6.11",
+    "@types/three": "^0.187.0",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1"
+  },
+  "type": "module"
+}

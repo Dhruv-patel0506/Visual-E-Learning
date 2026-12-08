@@ -1,0 +1,286 @@
+{
+  "scene": {
+    "version": 1,
+    "title": "Node.js Event Loop & Microtask Queues",
+    "art_direction_seed": "nodejs_event_loop_01",
+    "primitives": [
+      {
+        "id": "phases_stack",
+        "position": [
+          -2.2,
+          0,
+          0
+        ],
+        "type": "LayerStack",
+        "layers": [
+          "Close Callbacks",
+          "Check (setImmediate)",
+          "Poll (I/O & FS)",
+          "Idle / Prepare",
+          "Pending Callbacks",
+          "Timers (setTimeout)"
+        ],
+        "orientation": "vertical"
+      },
+      {
+        "id": "nexttick_queue",
+        "position": [
+          2.2,
+          1.4,
+          0
+        ],
+        "type": "TensorBlock",
+        "shape": [
+          1,
+          2
+        ],
+        "values": [
+          3,
+          0
+        ],
+        "highlight": [
+          [
+            0,
+            0
+          ]
+        ],
+        "ghost": false
+      },
+      {
+        "id": "promise_queue",
+        "position": [
+          2.2,
+          0.2,
+          0
+        ],
+        "type": "TensorBlock",
+        "shape": [
+          1,
+          2
+        ],
+        "values": [
+          4,
+          0
+        ],
+        "highlight": [
+          [
+            0,
+            0
+          ]
+        ],
+        "ghost": false
+      },
+      {
+        "id": "loop_flow",
+        "position": [
+          -2.2,
+          0,
+          0
+        ],
+        "type": "FlowSpline",
+        "points": [
+          [
+            -2.2,
+            2.2,
+            0
+          ],
+          [
+            -0.8,
+            0,
+            0
+          ],
+          [
+            -2.2,
+            -2.2,
+            0
+          ],
+          [
+            -3.6,
+            0,
+            0
+          ],
+          [
+            -2.2,
+            2.2,
+            0
+          ]
+        ],
+        "particles": 20,
+        "speed": 1
+      },
+      {
+        "id": "drain_flow",
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "type": "FlowSpline",
+        "points": [
+          [
+            -2.2,
+            0.2,
+            0
+          ],
+          [
+            0.2,
+            1.4,
+            0
+          ],
+          [
+            2.2,
+            1.4,
+            0
+          ],
+          [
+            2.2,
+            0.2,
+            0
+          ],
+          [
+            -2.2,
+            -0.2,
+            0
+          ]
+        ],
+        "particles": 15,
+        "speed": 1.5
+      },
+      {
+        "id": "execution_order",
+        "position": [
+          2.2,
+          -1.8,
+          0
+        ],
+        "type": "CodeDiffSlate",
+        "title": "Console Output Order",
+        "code": "1. sync start\n2. sync end\n3. nextTick (runs first)\n4. promise (microtask)\n5. immediate (check phase)\n6. timeout (timers phase)",
+        "highlight_lines": [
+          3,
+          4,
+          5,
+          6
+        ]
+      }
+    ],
+    "steps": [
+      {
+        "label": "1. The 6 Libuv Loop Phases",
+        "caption": "The event loop continuously cycles through six distinct phase queues, handling timers, I/O callbacks, and check handlers.",
+        "focus": [
+          "phases_stack",
+          "loop_flow"
+        ],
+        "pins": [
+          {
+            "target": "phases_stack",
+            "text": "6 libuv loop phases stacked vertically"
+          },
+          {
+            "target": "loop_flow",
+            "text": "Continuous loop execution order"
+          }
+        ],
+        "animate": [
+          {
+            "target": "loop_flow",
+            "action": "flow"
+          },
+          {
+            "target": "phases_stack",
+            "action": "highlight"
+          }
+        ]
+      },
+      {
+        "label": "2. Microtask Queue Intercept",
+        "caption": "After every single callback completes, process.nextTick drains first, followed by the promise microtask queue.",
+        "focus": [
+          "nexttick_queue",
+          "promise_queue",
+          "drain_flow"
+        ],
+        "pins": [
+          {
+            "target": "nexttick_queue",
+            "text": "process.nextTick queue drains first"
+          },
+          {
+            "target": "promise_queue",
+            "text": "Promise resolve queue drains second"
+          },
+          {
+            "target": "drain_flow",
+            "text": "Drains between every callback execution"
+          }
+        ],
+        "animate": [
+          {
+            "target": "drain_flow",
+            "action": "flow"
+          },
+          {
+            "target": "nexttick_queue",
+            "action": "pulse"
+          },
+          {
+            "target": "promise_queue",
+            "action": "pulse"
+          }
+        ]
+      },
+      {
+        "label": "3. Check vs Timers in I/O",
+        "caption": "Inside an I/O callback, setImmediate in the check phase executes before setTimeout in the next timers phase.",
+        "focus": [
+          "execution_order",
+          "phases_stack"
+        ],
+        "pins": [
+          {
+            "target": "execution_order",
+            "text": "Exact console output line order"
+          },
+          {
+            "target": "phases_stack",
+            "text": "Poll phase enters Check before Timers"
+          }
+        ],
+        "animate": [
+          {
+            "target": "execution_order",
+            "action": "reveal"
+          }
+        ]
+      }
+    ],
+    "camera": {
+      "desktop_16_9": {
+        "position": [
+          0,
+          0,
+          7.5
+        ],
+        "target": [
+          0,
+          0,
+          0
+        ]
+      },
+      "mobile_9_16": {
+        "position": [
+          0,
+          0,
+          11
+        ],
+        "target": [
+          0,
+          0,
+          0
+        ]
+      }
+    }
+  },
+  "engine": "Gemini · gemini-3.5-flash"
+}
